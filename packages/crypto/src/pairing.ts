@@ -16,6 +16,48 @@ const HEX_16 = /^[0-9a-f]{32}$/;
 const HEX_32 = /^[0-9a-f]{64}$/;
 const INVITE_SECRET_REGEX = /^[0-9a-f]{64}$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '10.0.2.2', '[::1]']);
+const BASE45_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+const COMPACT_QR_PREFIX = 'TOKENFLY://P2/';
+
+function encodeBase45(data: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < data.length; i += 2) {
+    if (i + 1 < data.length) {
+      let value = (data[i] << 8) + data[i + 1];
+      const c = value % 45;
+      value = Math.floor(value / 45);
+      const b = value % 45;
+      const a = Math.floor(value / 45);
+      out += BASE45_ALPHABET[c] + BASE45_ALPHABET[b] + BASE45_ALPHABET[a];
+    } else {
+      const value = data[i];
+      out += BASE45_ALPHABET[value % 45] + BASE45_ALPHABET[Math.floor(value / 45)];
+    }
+  }
+  return out;
+}
+
+function decodeBase45(input: string): Buffer {
+  if (input.length % 3 === 1) throw new Error('Invalid compact pairing QR encoding');
+  const bytes: number[] = [];
+  for (let i = 0; i < input.length; i += 3) {
+    const c = BASE45_ALPHABET.indexOf(input[i]);
+    const b = BASE45_ALPHABET.indexOf(input[i + 1]);
+    if (c < 0 || b < 0) throw new Error('Invalid compact pairing QR character');
+    if (i + 2 < input.length) {
+      const a = BASE45_ALPHABET.indexOf(input[i + 2]);
+      if (a < 0) throw new Error('Invalid compact pairing QR character');
+      const value = c + b * 45 + a * 45 * 45;
+      if (value > 0xffff) throw new Error('Compact pairing QR overflow');
+      bytes.push(value >> 8, value & 0xff);
+    } else {
+      const value = c + b * 45;
+      if (value > 0xff) throw new Error('Compact pairing QR overflow');
+      bytes.push(value);
+    }
+  }
+  return Buffer.from(bytes);
+}
 
 export interface PairingQrPayload {
   v: 1;
@@ -90,7 +132,71 @@ export function encodePairingQrUri(qr: PairingQrPayload): string {
   return `tokenfly://pair?${params.toString()}`;
 }
 
+/**
+ * Encodes pairing data into a compact QR-Alphanumeric-friendly URI (`TOKENFLY://P2/<base45>`),
+ * shrinking the QR matrix by ~45% so desktop terminals fit and scan cleanly.
+ */
+export function encodeCompactPairingQrUri(qr: PairingQrPayload): string {
+  validatePairingQrPayload(qr);
+  const isWss = qr.relayUrl.startsWith('wss://');
+  const relayBody = qr.relayUrl.replace(/^wss?:\/\//, '');
+  const hasRelayId = Boolean(qr.relayId);
+  const flags = (hasRelayId ? 0x01 : 0) | (isWss ? 0x02 : 0);
+  const expBuf = Buffer.alloc(6);
+  expBuf.writeUIntBE(qr.expiresAt, 0, 6);
+  const binary = Buffer.concat([
+    Buffer.from([2, flags]),
+    Buffer.from(qr.roomId, 'hex'),
+    Buffer.from(qr.deviceId, 'hex'),
+    Buffer.from(qr.daemonKeyFp, 'hex'),
+    Buffer.from(qr.inviteId, 'hex'),
+    Buffer.from(qr.inviteSecret, 'hex'),
+    expBuf,
+    ...(hasRelayId ? [Buffer.from(qr.relayId!, 'hex')] : []),
+    Buffer.from(relayBody, 'utf8'),
+  ]);
+  return `${COMPACT_QR_PREFIX}${encodeBase45(binary)}`;
+}
+
 export function parsePairingQrUri(uri: string): PairingQrPayload {
+  if (uri.toUpperCase().startsWith(COMPACT_QR_PREFIX)) {
+    const raw = decodeBase45(uri.slice(COMPACT_QR_PREFIX.length).toUpperCase());
+    if (raw.length < 121 || raw[0] !== 2) throw new Error('Unsupported pairing QR version');
+    const flags = raw[1];
+    if ((flags & ~0x03) !== 0) throw new Error('Invalid compact pairing QR flags');
+    const hasRelayId = (flags & 0x01) !== 0;
+    const isWss = (flags & 0x02) !== 0;
+    const minLen = 120 + (hasRelayId ? 16 : 0) + 1;
+    if (raw.length < minLen) throw new Error('Truncated compact pairing QR');
+    let offset = 2;
+    const takeHex = (byteLen: number) => {
+      const hex = raw.subarray(offset, offset + byteLen).toString('hex');
+      offset += byteLen;
+      return hex;
+    };
+    const roomId = takeHex(16);
+    const deviceId = takeHex(16);
+    const daemonKeyFp = takeHex(32);
+    const inviteId = takeHex(16);
+    const inviteSecret = takeHex(32);
+    const expiresAt = raw.readUIntBE(offset, 6);
+    offset += 6;
+    const relayId = hasRelayId ? takeHex(16) : undefined;
+    const relayUrl = `${isWss ? 'wss' : 'ws'}://${raw.subarray(offset).toString('utf8')}`;
+    const payload: PairingQrPayload = {
+      v: 1,
+      relayUrl,
+      ...(relayId ? { relayId } : {}),
+      roomId,
+      deviceId,
+      daemonKeyFp,
+      inviteId,
+      inviteSecret,
+      expiresAt,
+    };
+    validatePairingQrPayload(payload);
+    return payload;
+  }
   let parsed: URL;
   try {
     parsed = new URL(uri);

@@ -5,13 +5,26 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Size
+import android.view.MotionEvent
+import androidx.annotation.OptIn
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.runtime.LaunchedEffect
+import com.google.mlkit.vision.barcode.BarcodeScannerOptions
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.common.InputImage
+import java.util.concurrent.TimeUnit
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -54,7 +67,6 @@ internal object QrCodeDecoder {
     private val decodeHints: Map<DecodeHintType, Any> = EnumMap<DecodeHintType, Any>(DecodeHintType::class.java).apply {
         put(DecodeHintType.POSSIBLE_FORMATS, listOf(BarcodeFormat.QR_CODE))
         put(DecodeHintType.TRY_HARDER, true)
-        put(DecodeHintType.ALSO_INVERTED, true)
         put(DecodeHintType.CHARACTER_SET, "UTF-8")
     }
 
@@ -110,7 +122,18 @@ internal object QrCodeDecoder {
     }
 
     private fun decodeSource(source: com.google.zxing.LuminanceSource): String? {
-        return decodeSinglePolarity(source) ?: decodeSinglePolarity(source.invert())
+        decodeSinglePolarity(source)?.let { return it }
+        decodeSinglePolarity(source.invert())?.let { return it }
+        val minDim = min(source.width, source.height)
+        val cropSize = (minDim * 0.72f).toInt()
+        if (cropSize >= 120 && source.isCropSupported) {
+            val left = (source.width - cropSize) / 2
+            val top = (source.height - cropSize) / 2
+            val cropped = source.crop(left, top, cropSize, cropSize)
+            decodeSinglePolarity(cropped)?.let { return it }
+            decodeSinglePolarity(cropped.invert())?.let { return it }
+        }
+        return null
     }
 
     private fun decodeSinglePolarity(source: com.google.zxing.LuminanceSource): String? {
@@ -196,6 +219,7 @@ internal object QrCodeDecoder {
 /**
  * Live CameraX preview + QR analyzer composable with corner reticle overlay.
  */
+@OptIn(ExperimentalGetImage::class)
 @Composable
 internal fun QrCameraPreview(
     torchEnabled: Boolean,
@@ -218,6 +242,37 @@ internal fun QrCameraPreview(
         }
     }
 
+    fun triggerCenterFocus(camera: Camera?) {
+        val cam = camera ?: return
+        runCatching {
+            val point = previewView.meteringPointFactory.createPoint(previewView.width / 2f, previewView.height / 2f)
+            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(2, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
+        }
+    }
+
+    LaunchedEffect(boundCamera) {
+        triggerCenterFocus(boundCamera)
+    }
+
+    DisposableEffect(previewView, boundCamera) {
+        previewView.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_UP) {
+                runCatching {
+                    val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                    val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                        .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                        .build()
+                    boundCamera?.cameraControl?.startFocusAndMetering(action)
+                }
+            }
+            true
+        }
+        onDispose { previewView.setOnTouchListener(null) }
+    }
+
     DisposableEffect(torchEnabled, boundCamera) {
         runCatching {
             if (boundCamera?.cameraInfo?.hasFlashUnit() == true) {
@@ -231,38 +286,82 @@ internal fun QrCameraPreview(
         val executor = Executors.newSingleThreadExecutor()
         val disposed = AtomicBoolean(false)
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        val mlkitScanner = runCatching {
+            val options = BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+            BarcodeScanning.getClient(options)
+        }.getOrNull()
         var lastRejectedText = ""
         var lastRejectedAt = 0L
+        var lastZxingFallbackAt = 0L
+
+        fun emitCandidate(decoded: String) {
+            val now = System.currentTimeMillis()
+            if (decoded == lastRejectedText && now - lastRejectedAt < 1500L) return
+            lastRejectedText = decoded
+            lastRejectedAt = now
+            ContextCompat.getMainExecutor(context).execute {
+                if (!disposed.get() && latestActive) {
+                    latestOnDetected(decoded)
+                }
+            }
+        }
 
         cameraProviderFuture.addListener({
             if (disposed.get()) return@addListener
             try {
                 val cameraProvider = cameraProviderFuture.get()
-                val preview = Preview.Builder().build().apply {
-                    setSurfaceProvider(previewView.surfaceProvider)
-                }
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    .build()
+                val preview = Preview.Builder()
+                    .setResolutionSelector(resolutionSelector)
+                    .build()
+                    .apply { setSurfaceProvider(previewView.surfaceProvider) }
                 val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(1280, 720))
+                    .setResolutionSelector(resolutionSelector)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
 
                 analysis.setAnalyzer(executor) { image ->
-                    try {
-                        if (!latestActive || disposed.get()) return@setAnalyzer
-                        val decoded = QrCodeDecoder.decodeFromYuvImage(image) ?: return@setAnalyzer
-                        val now = System.currentTimeMillis()
-                        if (decoded == lastRejectedText && now - lastRejectedAt < 1500L) {
-                            return@setAnalyzer
-                        }
-                        lastRejectedText = decoded
-                        lastRejectedAt = now
-                        ContextCompat.getMainExecutor(context).execute {
-                            if (!disposed.get() && latestActive) {
-                                latestOnDetected(decoded)
-                            }
-                        }
-                    } finally {
+                    if (!latestActive || disposed.get()) {
                         image.close()
+                        return@setAnalyzer
+                    }
+                    val mediaImage = image.image
+                    if (mlkitScanner != null && mediaImage != null) {
+                        val input = InputImage.fromMediaImage(mediaImage, image.imageInfo.rotationDegrees)
+                        mlkitScanner.process(input)
+                            .addOnCompleteListener(executor) { task ->
+                                try {
+                                    val raw = if (task.isSuccessful) {
+                                        task.result?.firstOrNull { !it.rawValue.isNullOrBlank() }?.rawValue
+                                    } else {
+                                        null
+                                    }
+                                    if (raw != null) {
+                                        emitCandidate(raw)
+                                    } else {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastZxingFallbackAt >= 250L) {
+                                            lastZxingFallbackAt = now
+                                            runCatching { QrCodeDecoder.decodeFromYuvImage(image) }
+                                                .getOrNull()
+                                                ?.let(::emitCandidate)
+                                        }
+                                    }
+                                } finally {
+                                    image.close()
+                                }
+                            }
+                    } else {
+                        try {
+                            QrCodeDecoder.decodeFromYuvImage(image)?.let(::emitCandidate)
+                        } finally {
+                            image.close()
+                        }
                     }
                 }
 
@@ -289,6 +388,7 @@ internal fun QrCameraPreview(
         onDispose {
             disposed.set(true)
             runCatching { cameraProviderFuture.get().unbindAll() }
+            runCatching { mlkitScanner?.close() }
             boundCamera = null
             executor.shutdown()
         }

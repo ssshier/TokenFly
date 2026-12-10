@@ -33,9 +33,15 @@ internal object PairingQrParser {
     private val hex16 = Regex("^[0-9a-f]{32}$")
     private val hex32 = Regex("^[0-9a-f]{64}$")
     private val loopbackHosts = setOf("127.0.0.1", "localhost", "10.0.2.2", "::1", "[::1]")
+    private const val COMPACT_PREFIX = "TOKENFLY://P2/"
+    private const val BASE45_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:"
 
     fun parse(uriString: String): PairingQrPayload {
-        val uri = Uri.parse(uriString)
+        val trimmed = uriString.trim()
+        if (trimmed.uppercase().startsWith(COMPACT_PREFIX)) {
+            return parseCompact(trimmed.substring(COMPACT_PREFIX.length).uppercase())
+        }
+        val uri = Uri.parse(trimmed)
         require(uri.scheme == "tokenfly" && uri.host == "pair") { "Unsupported pairing URI scheme" }
         val version = uri.getQueryParameter("v")?.toIntOrNull()
         require(version == 1) { "Unsupported pairing QR version" }
@@ -49,6 +55,102 @@ internal object PairingQrParser {
         val inviteId = uri.getQueryParameter("invite").orEmpty()
         val inviteSecret = uri.getQueryParameter("secret").orEmpty()
         val expiresAt = uri.getQueryParameter("exp")?.toLongOrNull() ?: 0L
+        require(hex16.matches(roomId)) { "Invalid room ID" }
+        require(hex16.matches(deviceId)) { "Invalid device ID" }
+        require(hex32.matches(daemonKeyFp)) { "Invalid daemon key fingerprint" }
+        require(hex16.matches(inviteId)) { "Invalid invite ID" }
+        require(hex32.matches(inviteSecret)) { "Invalid invite secret" }
+        require(expiresAt > 0L) { "Invalid invite expiration" }
+        return buildAndValidate(
+            relayUrl = relayUrl,
+            relayId = relayId,
+            roomId = roomId,
+            deviceId = deviceId,
+            daemonKeyFp = daemonKeyFp,
+            inviteId = inviteId,
+            inviteSecret = inviteSecret,
+            expiresAt = expiresAt,
+        )
+    }
+
+    private fun parseCompact(encoded: String): PairingQrPayload {
+        val raw = decodeBase45(encoded)
+        require(raw.size >= 121 && raw[0].toInt() == 2) { "Unsupported pairing QR version" }
+        val flags = raw[1].toInt() and 0xFF
+        require((flags and 0x03.inv()) == 0) { "Invalid compact pairing QR flags" }
+        val hasRelayId = (flags and 0x01) != 0
+        val isWss = (flags and 0x02) != 0
+        val minLen = 120 + (if (hasRelayId) 16 else 0) + 1
+        require(raw.size >= minLen) { "Truncated compact pairing QR" }
+        var offset = 2
+        fun takeHex(len: Int): String {
+            val slice = raw.copyOfRange(offset, offset + len)
+            offset += len
+            return slice.relayHex()
+        }
+        val roomId = takeHex(16)
+        val deviceId = takeHex(16)
+        val daemonKeyFp = takeHex(32)
+        val inviteId = takeHex(16)
+        val inviteSecret = takeHex(32)
+        var expiresAt = 0L
+        for (i in 0 until 6) {
+            expiresAt = (expiresAt shl 8) or (raw[offset + i].toLong() and 0xFFL)
+        }
+        offset += 6
+        val relayId = if (hasRelayId) takeHex(16) else null
+        val hostPath = String(raw, offset, raw.size - offset, Charsets.UTF_8)
+        val relayUrl = "${if (isWss) "wss" else "ws"}://$hostPath"
+        return buildAndValidate(
+            relayUrl = relayUrl,
+            relayId = relayId,
+            roomId = roomId,
+            deviceId = deviceId,
+            daemonKeyFp = daemonKeyFp,
+            inviteId = inviteId,
+            inviteSecret = inviteSecret,
+            expiresAt = expiresAt,
+        )
+    }
+
+    private fun decodeBase45(input: String): ByteArray {
+        require(input.length % 3 != 1) { "Invalid compact pairing QR encoding" }
+        val out = ByteArrayOutputStream()
+        var i = 0
+        while (i < input.length) {
+            val c = BASE45_ALPHABET.indexOf(input[i])
+            val b = BASE45_ALPHABET.indexOf(input[i + 1])
+            require(c >= 0 && b >= 0) { "Invalid compact pairing QR character" }
+            if (i + 2 < input.length) {
+                val a = BASE45_ALPHABET.indexOf(input[i + 2])
+                require(a >= 0) { "Invalid compact pairing QR character" }
+                val value = c + b * 45 + a * 2025
+                require(value <= 0xFFFF) { "Compact pairing QR overflow" }
+                out.write(value ushr 8)
+                out.write(value and 0xFF)
+                i += 3
+            } else {
+                val value = c + b * 45
+                require(value <= 0xFF) { "Compact pairing QR overflow" }
+                out.write(value)
+                i += 2
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun buildAndValidate(
+        relayUrl: String,
+        relayId: String?,
+        roomId: String,
+        deviceId: String,
+        daemonKeyFp: String,
+        inviteId: String,
+        inviteSecret: String,
+        expiresAt: Long,
+    ): PairingQrPayload {
+        require(isValidRelayUrl(relayUrl)) { "Pairing relay URL must use wss:// or loopback ws://" }
+        if (relayId != null) require(hex16.matches(relayId)) { "Invalid relay ID" }
         require(hex16.matches(roomId)) { "Invalid room ID" }
         require(hex16.matches(deviceId)) { "Invalid device ID" }
         require(hex32.matches(daemonKeyFp)) { "Invalid daemon key fingerprint" }

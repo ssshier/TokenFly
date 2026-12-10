@@ -99,7 +99,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
         val trimmed = rawText.trim()
         val parsed = runCatching { PairingQrParser.parse(trimmed) }
         if (parsed.isFailure) {
-            scanFeedback = if (trimmed.startsWith("tokenfly://")) {
+            scanFeedback = if (trimmed.startsWith("tokenfly://", ignoreCase = true)) {
                 parsed.exceptionOrNull()?.message ?: "配对二维码无效"
             } else {
                 "非 TokenFly 配对二维码，请扫描工作设备终端中的配对码"

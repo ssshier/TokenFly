@@ -8,6 +8,7 @@ import {
   ClientE2eeSession,
   PairingManager,
   PairingStore,
+  encodeCompactPairingQrUri,
   encodePairingQrUri,
   generateX25519KeyPair,
   loadOrCreateDaemonIdentity,
@@ -61,6 +62,12 @@ test('validates pairing QR URIs and rejects remote cleartext relays', () => {
   const manager = new PairingManager({ deviceId: daemon.deviceId, keyPair: daemon.keyPair, store });
   const { qr, uri } = manager.createInvite({ relayUrl: 'wss://relay.example.com/ws', relayId: 'a'.repeat(32) });
   assert.deepEqual(parsePairingQrUri(uri), qr);
+  const compact = encodeCompactPairingQrUri(qr);
+  assert.ok(compact.startsWith('TOKENFLY://P2/'));
+  assert.deepEqual(parsePairingQrUri(compact), qr);
+
+  const { qr: noRelayIdQr } = manager.createInvite({ relayUrl: 'ws://127.0.0.1:8788' });
+  assert.deepEqual(parsePairingQrUri(encodeCompactPairingQrUri(noRelayIdQr)), noRelayIdQr);
 
   assert.throws(() => encodePairingQrUri({ ...qr, relayUrl: 'ws://relay.example.com/ws' }), /wss:\/\//i);
   assert.throws(() => parsePairingQrUri('https://example.com/pair'), /Unsupported pairing URI/i);

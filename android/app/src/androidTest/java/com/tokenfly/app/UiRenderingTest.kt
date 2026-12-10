@@ -378,6 +378,24 @@ class UiRenderingTest {
         assertEquals(uri, decodedInverted)
         val parsed = PairingQrParser.parse(decodedStandard!!)
         assertEquals("fedcba9876543210fedcba9876543210", parsed.deviceId)
+
+        val compactUri = "TOKENFLY://P2/KB0L60\$Y88IHO1QL60\$Y88IHO1Q*9WNQN7/E E6*9WNQN7/E E6+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL+PL4728E4CL6GS8KZAO.CS4FWBH:WN:WN:WN:WN:WN:WN:WN:WN:WN:WN:WN:WN:WN:WN:WN:WNE90Q3355AH00PE4XS8-.C4CHCQLK+PS9UZKEPVDHEFB\$CBECP9ERZCUPC6 DO4F"
+        val compactMatrix = QRCodeWriter().encode(compactUri, BarcodeFormat.QR_CODE, 260, 260)
+        val compactBitmap = Bitmap.createBitmap(260, 260, Bitmap.Config.ARGB_8888)
+        for (y in 0 until 260) {
+            for (x in 0 until 260) {
+                compactBitmap.setPixel(x, y, if (compactMatrix.get(x, y)) Color.BLACK else Color.WHITE)
+            }
+        }
+        val decodedCompact = QrCodeDecoder.decodeFromBitmap(compactBitmap)
+        compactBitmap.recycle()
+        assertEquals(compactUri, decodedCompact)
+        val parsedCompact = PairingQrParser.parse(decodedCompact!!)
+        assertEquals("wss://relay.example.com/ws", parsedCompact.relayUrl)
+        assertEquals("00112233445566778899aabbccddeeff", parsedCompact.relayId)
+        assertEquals("0123456789abcdef0123456789abcdef", parsedCompact.roomId)
+        assertEquals("fedcba9876543210fedcba9876543210", parsedCompact.deviceId)
+        assertEquals(1800000000000L, parsedCompact.expiresAt)
     }
 
     @Test fun parsesWebRtcIceServersAndInitializesNativeFactory() {

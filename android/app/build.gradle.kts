@@ -68,6 +68,11 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-view:$cameraXVersion")
     implementation("com.google.zxing:core:3.5.3")
+    // Bundled offline ML Kit barcode scanner (no Google Play Services dependency).
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // Align coroutines & concurrent-futures with AndroidX Test / Compose test classpaths.
+    implementation(platform("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.8.1"))
+    implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))

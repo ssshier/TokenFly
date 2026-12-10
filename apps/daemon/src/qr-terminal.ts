@@ -16,7 +16,7 @@ export function renderTerminalQr(text: string, options: TerminalQrOptions = {}):
   const qr = QRCode.create(text, { errorCorrectionLevel: 'L' });
   const size = qr.modules.size;
   const data = qr.modules.data;
-  const margin = options.margin ?? 2;
+  const margin = options.margin ?? 3;
   const useAnsi = options.ansi ?? Boolean(process.stdout.isTTY);
 
   const isDark = (row: number, col: number): boolean => {
@@ -39,7 +39,18 @@ export function renderTerminalQr(text: string, options: TerminalQrOptions = {}):
     if (row.length !== total) {
       row = row.padEnd(total, ' ');
     }
-    lines.push(useAnsi ? `\u001b[47m\u001b[30m${row}\u001b[0m` : row);
+    lines.push(useAnsi ? `\u001b[107m\u001b[30m${row}\u001b[0m` : row);
   }
   return lines.join('\n');
+}
+
+/** Saves a crisp white-margin QR PNG image so users can scan or share without terminal font distortion. */
+export async function savePairingQrPng(text: string, filePath: string): Promise<void> {
+  if (!text) throw new Error('QR payload must not be empty');
+  await QRCode.toFile(filePath, text, {
+    errorCorrectionLevel: 'L',
+    margin: 2,
+    width: 420,
+    color: { dark: '#000000ff', light: '#ffffffff' },
+  });
 }

@@ -1,15 +1,18 @@
 import { randomBytes } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { SessionManager } from '../../../packages/core/src/sessions.ts';
 import {
   PairingManager,
   PairingStore,
+  encodeCompactPairingQrUri,
   loadOrCreateDaemonIdentity,
 } from '../../../packages/crypto/src/index.ts';
 import { AuthenticatedRelayClient } from '../../../packages/relay-client/src/client.ts';
 import { EncryptedStore, parseStorageKey } from '../../../packages/storage/src/encrypted-store.ts';
 import { DaemonRelayBridge, loadOrCreateRoutingIdentity } from './relay-bridge.ts';
-import { renderTerminalQr } from './qr-terminal.ts';
+import { renderTerminalQr, savePairingQrPng } from './qr-terminal.ts';
 import { createDevServer } from './server.ts';
 import { cleanupWebRtc, mintIceServers, parseIceEnv, parseIceServers } from '../../../packages/transport/src/webrtc.ts';
 
@@ -118,11 +121,16 @@ if (relayUrl && relayId) {
   console.log(`Relay endpointId=${routingIdentity.endpointId}`);
   console.log('Commands: pair | confirm <id-prefix> | reject <id-prefix> | clients | revoke <clientId> | workspaces | add-workspace <dir>');
 
+  const qrPngPath = join(dataDir || tmpdir(), 'tokenfly-pairing-qr.png');
   const printPairingInvite = (): void => {
     if (!relayBridge) return;
     const { qr, uri } = relayBridge.createPairingInvite();
+    const compactUri = encodeCompactPairingQrUri(qr);
     console.log('\nScan this QR code in TokenFly (expires in 5m):');
-    console.log(renderTerminalQr(uri));
+    console.log(renderTerminalQr(compactUri));
+    void savePairingQrPng(compactUri, qrPngPath)
+      .then(() => console.log(`QR image (for clear monitor/album scan): ${qrPngPath}`))
+      .catch(() => {});
     console.log(`Pairing URI (expires in 5m): ${uri}`);
     console.log(`Daemon fingerprint: ${qr.daemonKeyFp}\n`);
   };
