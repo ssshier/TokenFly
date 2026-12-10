@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -32,7 +35,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -62,6 +64,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.CancellationException
@@ -73,6 +79,7 @@ import androidx.compose.ui.unit.sp
 
 private enum class SettingsModal {
     Theme,
+    Language,
     Transport,
     Relay,
     Workspaces,
@@ -106,7 +113,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     BackHandler { model.closeSettings() }
 
     val activeDeviceLabel = remember(state.isRemote, state.activeDeviceId, state.deviceAliases) {
-        if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else "本机 Daemon"
+        if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else tr(R.string.ui_native_daemon_ecaef0)
     }
     val initials = remember(activeDeviceLabel) {
         val letters = activeDeviceLabel.filter { it.isLetterOrDigit() }.take(2).uppercase()
@@ -114,10 +121,10 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     }
     val transportValue = remember(state.isRemote, state.transportMode) {
         when {
-            !state.isRemote -> "本机调试"
-            state.transportMode == TransportMode.WebRtcDirect -> "WebRTC 在线"
-            state.transportMode == TransportMode.WebRtcConnecting -> "WebRTC 协商中"
-            else -> "E2EE 中继"
+            !state.isRemote -> tr(R.string.ui_native_debugging_956e76)
+            state.transportMode == TransportMode.WebRtcDirect -> tr(R.string.ui_webrtc_online_aa0fce)
+            state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_webrtc_negotiating_e66e03)
+            else -> tr(R.string.ui_e2ee_relay_f4718b)
         }
     }
     val workspacesList = remember(state.workspaces, state.workspace) {
@@ -131,15 +138,15 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             ?.removePrefix("wss://")
             ?.removePrefix("ws://")
             ?.takeIf { it.isNotBlank() }
-            ?: "跟随二维码"
+            ?: tr(R.string.ui_follow_the_qr_code_824080)
     }
 
     val accountGroup = listOf(
         SettingsRowModel(
             id = "current_pc",
-            title = "当前工作设备",
+            title = tr(R.string.ui_current_working_equipment_58e519),
             value = activeDeviceLabel,
-            searchTerms = "当前 工作设备 pc 设备 名称 重命名 $activeDeviceLabel",
+            searchTerms = tr(R.string.ui_current_working_device_pc_device_name_83efd6, activeDeviceLabel),
             leading = {
                 Box(
                     modifier = Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF934230)),
@@ -155,17 +162,17 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         ),
         SettingsRowModel(
             id = "switch_pc",
-            title = "切换工作 PC",
-            value = "${state.pinnedDevices.size} 台已配对",
-            searchTerms = "切换 工作 pc 多端 电脑 已配对 列表",
+            title = tr(R.string.ui_switch_work_pc_31169e),
+            value = tr(R.string.ui_station_has_been_paired_745c26, state.pinnedDevices.size),
+            searchTerms = tr(R.string.ui_switch_work_pc_multi_terminal_computer_fd32d8),
             leading = { SettingsSwitchGlyph(colors.ink) },
             onClick = { showDeviceSwitcher = true },
         ),
         SettingsRowModel(
             id = "pair_pc",
-            title = "配对新的工作 PC",
+            title = tr(R.string.ui_pair_a_new_work_pc_28514a),
             titleColor = colors.statusAccentText,
-            searchTerms = "配对 添加 扫码 新设备 pc 二维码",
+            searchTerms = tr(R.string.ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c),
             leading = { SettingsSparkleGlyph(colors.statusAccentText) },
             onClick = { model.startAddDevice() },
         ),
@@ -174,9 +181,9 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     val syncGroup = listOf(
         SettingsRowModel(
             id = "sync_external",
-            title = "同步近 ${state.retentionDays} 天外部会话",
-            subtitle = "OpenCode · Codex · Pi · 工作区",
-            searchTerms = "同步 历史 外部 会话 opencode codex pi 导入 30天",
+            title = tr(R.string.ui_synchronize_external_sessions_in_the_l_f28772, state.retentionDays),
+            subtitle = tr(R.string.ui_opencode_codex_pi_workspace_ccd882),
+            searchTerms = tr(R.string.ui_sync_history_external_session_opencode_d2cfe2),
             leading = { SettingsInboxGlyph(colors.ink) },
             onClick = {
                 showNativeSync = true
@@ -187,60 +194,73 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
 
     val generalGroup = listOf(
         SettingsRowModel(
+            id = "language",
+            title = stringResource(R.string.language_title),
+            value = when (AppLanguage.selectedTag) {
+                "zh" -> "简体中文"
+                "en" -> "English"
+                "ja" -> "日本語"
+                "ko" -> "한국어"
+                else -> stringResource(R.string.language_system)
+            },
+            searchTerms = stringResource(R.string.language_search_terms),
+            leading = { SettingsGlobeGlyph(colors.ink) },
+            onClick = { activeModal = SettingsModal.Language },
+        ),
+        SettingsRowModel(
             id = "theme",
-            title = "外观主题",
-            value = state.themeMode.label,
-            searchTerms = "外观 主题 深色 浅色 跟随系统 夜间",
-            leading = { Icon(Icons.Default.Settings, contentDescription = null, tint = colors.ink, modifier = Modifier.size(22.dp)) },
+            title = tr(R.string.ui_appearance_theme_d32fff),
+            searchTerms = tr(R.string.ui_appearance_theme_dark_light_follow_sys_294fd1),
+            leading = { ThemeModeGlyph(state.themeMode, colors.ink, Modifier.semantics { contentDescription = tr(R.string.ui_current_topic_f2d1bb, state.themeMode.label) }) },
             onClick = { activeModal = SettingsModal.Theme },
         ),
         SettingsRowModel(
             id = "transport",
-            title = "传输通道",
+            title = tr(R.string.ui_transmission_channel_260d31),
             value = transportValue,
-            searchTerms = "传输 通道 webrtc p2p turn coturn 中继 直连 网络",
+            searchTerms = tr(R.string.ui_transmission_channel_webrtc_p2p_turn_c_accc3c),
             leading = { SettingsGlobeGlyph(colors.ink) },
             onClick = { activeModal = SettingsModal.Transport },
         ),
         SettingsRowModel(
             id = "relay_domain",
-            title = "中继域名 (Relay)",
-            subtitle = "配置自托管 wss:// 中继服务器",
+            title = tr(R.string.ui_relay_domain_name_relay_b02a6e),
+            subtitle = tr(R.string.ui_configure_a_self_hosted_wss_relay_serv_decae2),
             value = relaySummary,
-            searchTerms = "中继 域名 relay wss 服务器 地址 端口 配置",
+            searchTerms = tr(R.string.ui_relay_domain_name_relay_wss_server_add_fa8d2a),
             leading = { SettingsRelayGlyph(colors.ink) },
             onClick = { activeModal = SettingsModal.Relay },
         ),
         SettingsRowModel(
             id = "workspaces",
-            title = "已授权工作目录",
-            value = "${workspacesList.size} 个目录",
-            searchTerms = "工作目录 工作区 路径 文件 git",
+            title = tr(R.string.ui_authorized_working_directory_91e81d),
+            value = tr(R.string.ui_directories_bdb564, workspacesList.size),
+            searchTerms = tr(R.string.ui_working_directory_workspace_path_file_7672a0),
             leading = { FolderGlyph(colors.ink, Modifier.size(22.dp)) },
             onClick = { activeModal = SettingsModal.Workspaces },
         ),
         SettingsRowModel(
             id = "retention",
-            title = "会话保留窗口",
-            value = "近 ${state.retentionDays} 天活跃",
-            searchTerms = "保留 窗口 缓存 历史 30天 清理",
+            title = tr(R.string.ui_session_retention_window_3e0f0c),
+            value = tr(R.string.ui_active_in_the_last_days_62adfb, state.retentionDays),
+            searchTerms = tr(R.string.ui_keep_window_cache_history_for_30_days_e70a08),
             leading = { SettingsActivityGlyph(colors.ink) },
             onClick = { activeModal = SettingsModal.Retention },
         ),
         SettingsRowModel(
             id = "security",
-            title = "隐私与端到端加密",
+            title = tr(R.string.ui_privacy_and_end_to_end_encryption_5db720),
             value = "Noise_XX",
-            searchTerms = "隐私 安全 端到端 e2ee noise keystore 密钥 沙箱",
+            searchTerms = tr(R.string.ui_privacy_security_end_to_end_e2ee_noise_146b02),
             leading = { SettingsShieldGlyph(colors.ink) },
             onClick = { activeModal = SettingsModal.Security },
         ),
         SettingsRowModel(
             id = "disconnect",
-            title = "断开当前连接",
+            title = tr(R.string.ui_disconnect_current_connection_a766e7),
             titleColor = colors.errorText,
             showChevron = false,
-            searchTerms = "断开 连接 退出 注销",
+            searchTerms = tr(R.string.ui_disconnect_exit_logout_cbb8ea),
             leading = { SettingsPowerGlyph(colors.errorText) },
             onClick = { model.disconnect() },
         ),
@@ -280,7 +300,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             Spacer(Modifier.height(58.dp))
             if (filteredGroups.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                    Text("未找到匹配「$trimmedQuery」的设置项", color = colors.muted, fontSize = 14.sp)
+                    Text(tr(R.string.ui_no_setting_item_matching_found_62c9ee, trimmedQuery), color = colors.muted, fontSize = 14.sp)
                 }
             } else {
                 filteredGroups.forEach { rows ->
@@ -303,7 +323,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FloatingIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", onClick = { model.closeSettings() })
+                BackIconButton(tr(R.string.ui_return_572cf4), onClick = { model.closeSettings() })
                 Box(
                     modifier = Modifier
                         .height(40.dp)
@@ -311,9 +331,9 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                         .padding(horizontal = 18.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("设置", color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr(R.string.ui_settings_df3d58), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
-                FloatingIconButton(Icons.Default.Info, "隐私与安全说明", onClick = { activeModal = SettingsModal.Security })
+                FloatingIconButton(Icons.Default.Info, tr(R.string.ui_privacy_and_security_statement_224791), onClick = { activeModal = SettingsModal.Security })
             }
         }
 
@@ -337,7 +357,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 Icon(Icons.Default.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (searchQuery.isEmpty()) {
-                        Text("搜索设置", color = colors.muted, fontSize = 16.sp)
+                        Text(tr(R.string.ui_search_settings_287415), color = colors.muted, fontSize = 16.sp)
                     }
                     BasicTextField(
                         value = searchQuery,
@@ -355,7 +375,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 }
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "清除搜索", tint = colors.muted, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_clear_search_ee32f2), tint = colors.muted, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -413,11 +433,47 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     }
 
     when (activeModal) {
+        SettingsModal.Language -> {
+            val choices = listOf(
+                "" to stringResource(R.string.language_system),
+                "zh-CN" to "简体中文",
+                "en" to "English",
+                "ja" to "日本語",
+                "ko" to "한국어",
+            )
+            TokenFlySheetDialog(
+                onDismissRequest = { activeModal = null },
+                title = stringResource(R.string.language_title),
+                secondaryLabel = tr(R.string.ui_close_3fd47e),
+                onSecondaryClick = { activeModal = null },
+            ) {
+                Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    choices.forEach { (tag, label) ->
+                        val selected = if (tag.isEmpty()) AppLanguage.selectedTag.isEmpty() else AppLanguage.selectedTag == tag.substringBefore('-')
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (selected) colors.subtle else colors.canvas)
+                                .border(0.8.dp, if (selected) colors.statusAccent else colors.border, RoundedCornerShape(16.dp))
+                                .testTag("language_option_${tag.ifEmpty { "system" }}")
+                                .selectable(selected = selected, role = Role.RadioButton) { activeModal = null; AppLanguage.select(tag) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(label, color = colors.ink, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                            if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
         SettingsModal.Theme -> {
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
-                title = "外观主题",
-                secondaryLabel = "关闭",
+                title = tr(R.string.ui_appearance_theme_d32fff),
+                secondaryLabel = tr(R.string.ui_close_3fd47e),
                 onSecondaryClick = { activeModal = null },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -437,7 +493,10 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(mode.label, color = colors.ink, fontSize = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ThemeModeGlyph(mode, colors.ink)
+                                Text(mode.label, color = colors.ink, fontSize = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
+                            }
                             if (active) {
                                 Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
                             }
@@ -449,19 +508,19 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         SettingsModal.Transport -> {
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
-                title = "传输通道详情",
-                primaryLabel = "完成",
+                title = tr(R.string.ui_transmission_channel_details_bf6105),
+                primaryLabel = tr(R.string.ui_complete_c0b3fb),
                 onPrimaryClick = { activeModal = null },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("当前模式：$transportValue", color = colors.ink, fontWeight = FontWeight.Medium, fontSize = 15.sp)
+                    Text(tr(R.string.ui_current_mode_cd1e3c, transportValue), color = colors.ink, fontWeight = FontWeight.Medium, fontSize = 15.sp)
                     Text(
                         when {
-                            !state.isRemote -> "本机回环 HTTP（仅调试构建）。"
+                            !state.isRemote -> tr(R.string.ui_native_loopback_http_debug_build_only_745874)
                             state.transportMode == TransportMode.WebRtcDirect ->
-                                "当前通过 WebRTC DataChannel（LAN / P2P / TURN）传输，并使用 Noise_XX 端到端加密。"
+                                tr(R.string.ui_currently_transmitted_via_webrtc_datac_11a415)
                             else ->
-                                "当前通过认证中继转发端到端密文，并在后台协商 WebRTC。跨网络连接可配置 STUN；TURN 需要自托管 coturn。"
+                                tr(R.string.ui_the_end_to_end_ciphertext_is_currently_2f3b3f)
                         },
                         color = colors.muted,
                         fontSize = 13.sp,
@@ -478,8 +537,8 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             var relayError by remember(activeModal) { mutableStateOf<String?>(null) }
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
-                title = "中继域名 (Relay)",
-                primaryLabel = "保存",
+                title = tr(R.string.ui_relay_domain_name_relay_b02a6e),
+                primaryLabel = tr(R.string.ui_save_a3030b),
                 onPrimaryClick = {
                     model.updateConfiguredRelayUrl(
                         rawInput = relayInput,
@@ -488,13 +547,13 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                         onError = { relayError = it },
                     )
                 },
-                secondaryLabel = "取消",
+                secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
                 onSecondaryClick = { activeModal = null },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     activePinnedRelay?.let { current ->
                         Text(
-                            text = "当前设备地址：$current",
+                            text = tr(R.string.ui_current_device_address_d08d17, current),
                             color = colors.muted,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -507,13 +566,13 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                             relayInput = it
                             relayError = null
                         },
-                        label = { Text("中继域名或地址") },
-                        placeholder = { Text("例如 relay.example.com") },
+                        label = { Text(tr(R.string.ui_relay_domain_name_or_address_8e6423)) },
+                        placeholder = { Text(tr(R.string.ui_for_example_relay_example_com_32729b)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("relay_domain_input"),
                     )
                     Text(
-                        text = "输入域名会自动按加密 wss:// 连接（不降级明文）；留空可清除默认覆盖。",
+                        text = tr(R.string.ui_entering_a_domain_name_will_automatica_ba97d4),
                         color = colors.muted,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
@@ -528,7 +587,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(checked = applyToDevices, onCheckedChange = { applyToDevices = it })
-                            Text("同时更新已配对工作设备的连接地址", color = colors.ink, fontSize = 13.sp)
+                            Text(tr(R.string.ui_also_update_the_connection_address_of_17015c), color = colors.ink, fontSize = 13.sp)
                         }
                     }
                     relayError?.let { err ->
@@ -543,12 +602,12 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             val scope = rememberCoroutineScope()
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
-                title = "PC 工作目录",
-                subtitle = "可随时从电脑添加任意文件夹作为会话工作区，默认目录不可移除。",
-                primaryLabel = "+ 选择 PC 目录",
+                title = tr(R.string.ui_pc_working_directory_5a61fa),
+                subtitle = tr(R.string.ui_you_can_add_any_folder_from_your_compu_8861d3),
+                primaryLabel = tr(R.string.ui_select_pc_directory_b4dc8d),
                 primaryEnabled = state.connection == ConnectionStatus.Online,
                 onPrimaryClick = { browsingNewWorkspace = true },
-                secondaryLabel = "关闭",
+                secondaryLabel = tr(R.string.ui_close_3fd47e),
                 onSecondaryClick = { activeModal = null },
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -556,7 +615,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                         Text(err, color = colors.errorText, fontSize = 12.sp)
                     }
                     if (workspacesList.isEmpty()) {
-                        Text("暂未获取工作目录。", color = colors.muted, fontSize = 13.sp)
+                        Text(tr(R.string.ui_the_working_directory_has_not_been_obt_87893c), color = colors.muted, fontSize = 13.sp)
                     } else {
                         workspacesList.forEach { path ->
                             val isDefault = path == state.workspace
@@ -578,10 +637,10 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                                     Text(workspaceShortTitle(path), color = colors.ink, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                                     Text(path, color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Text("浏览", color = colors.statusAccentText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = tr(R.string.ui_browse_catalog_5a4540), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                                 if (!isDefault && state.connection == ConnectionStatus.Online) {
                                     Text(
-                                        text = "移除",
+                                        text = tr(R.string.ui_remove_6135d4),
                                         color = colors.errorText,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Medium,
@@ -592,7 +651,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                                                     model.removePcWorkspace(path)
                                                 } catch (error: Exception) {
                                                     if (error is CancellationException) throw error
-                                                    workspaceActionError = error.message ?: "移除失败"
+                                                    workspaceActionError = error.message ?: tr(R.string.ui_removal_failed_4757fc)
                                                 }
                                             }
                                         },
@@ -607,8 +666,8 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 PcDirectoryPickerDialog(
                     model = model,
                     initialPath = state.workspace.ifBlank { null },
-                    title = "添加 PC 工作目录",
-                    confirmLabel = "添加并使用",
+                    title = tr(R.string.ui_add_pc_working_directory_d7836e),
+                    confirmLabel = tr(R.string.ui_add_and_use_785eee),
                     onSelected = { browsingNewWorkspace = false },
                     onDismiss = { browsingNewWorkspace = false },
                 )
@@ -617,12 +676,12 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         SettingsModal.Retention -> {
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
-                title = "会话同步与保留策略",
-                primaryLabel = "知道了",
+                title = tr(R.string.ui_session_synchronization_and_retention_d4470c),
+                primaryLabel = tr(R.string.ui_got_it_de32e2),
                 onPrimaryClick = { activeModal = null },
             ) {
                 Text(
-                    "TokenFly 仅在本机缓存与外部会话发现中保留近 ${state.retentionDays} 天活跃的会话，避免大历史全量拉取导致卡顿或 OOM；历史消息正文按需分页加载。",
+                    tr(R.string.ui_tokenfly_only_retains_active_sessions_7aea2e, state.retentionDays),
                     color = colors.inkSoft,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -632,12 +691,12 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         SettingsModal.Security -> {
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
-                title = "隐私与端到端加密",
-                primaryLabel = "完成",
+                title = tr(R.string.ui_privacy_and_end_to_end_encryption_5db720),
+                primaryLabel = tr(R.string.ui_complete_c0b3fb),
                 onPrimaryClick = { activeModal = null },
             ) {
                 Text(
-                    "控制通道使用 Noise_XX_25519_ChaChaPoly_SHA256 端到端加密；配对私钥与本机缓存由 AndroidKeyStore AES-GCM 密钥包裹保存在非云备份目录。\n\n中继不持有解密密钥，模型凭据与文件权限保留在工作设备本机。",
+                    tr(R.string.ui_the_control_channel_uses_noise_xx_2551_5cd424),
                     color = colors.inkSoft,
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
@@ -662,6 +721,7 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .testTag("settings_row_${row.id}")
                     .clickable(onClick = row.onClick)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -676,7 +736,7 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
                         color = row.titleColor ?: colors.ink,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Normal,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     row.subtitle?.let { sub ->
@@ -684,7 +744,7 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
                             text = sub,
                             color = colors.muted,
                             fontSize = 13.sp,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = 2.dp),
                         )
@@ -695,9 +755,9 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
                         text = value,
                         color = colors.muted,
                         fontSize = 14.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 8.dp, end = 4.dp),
+                        modifier = Modifier.widthIn(max = 128.dp).padding(start = 8.dp, end = 4.dp),
                     )
                 }
                 if (row.showChevron) {

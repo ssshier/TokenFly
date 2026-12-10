@@ -45,19 +45,19 @@ internal object AttachmentHelper {
                 if (read <= 0) break
                 total += read
                 if (total > MAX_RAW_READ_BYTES) {
-                    throw IllegalArgumentException("所选文件过大（超过 12 MiB），请选择较小文件")
+                    throw IllegalArgumentException(tr(R.string.ui_the_selected_file_is_too_large_more_th_702bd8))
                 }
                 buffer.write(chunk, 0, read)
             }
             buffer.toByteArray()
-        } ?: throw IllegalStateException("无法读取所选文件内容")
+        } ?: throw IllegalStateException(tr(R.string.ui_unable_to_read_selected_file_contents_2b0437))
 
         val isImage = mimeType.startsWith("image/")
         val (finalBytes, finalMime, finalName) = if (isImage) {
             compressImageIfNeeded(rawBytes, mimeType, displayName)
         } else {
             if (rawBytes.size > MAX_UPLOAD_BYTES) {
-                throw IllegalArgumentException("文件超过 2 MiB 上限，请选择 2 MiB 以内的文件")
+                throw IllegalArgumentException(tr(R.string.ui_the_file_exceeds_the_2_mib_limit_pleas_97dfa4))
             }
             Triple(rawBytes, mimeType, displayName)
         }
@@ -88,7 +88,7 @@ internal object AttachmentHelper {
         }
         val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
-            ?: throw IllegalArgumentException("无法解析图片文件")
+            ?: throw IllegalArgumentException(tr(R.string.ui_unable_to_parse_image_file_0f31a0))
         val scaled = if (maxOf(decoded.width, decoded.height) > MAX_IMAGE_EDGE) {
             val scale = MAX_IMAGE_EDGE.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
             Bitmap.createScaledBitmap(
@@ -113,7 +113,7 @@ internal object AttachmentHelper {
         }
         if (scaled !== decoded) scaled.recycle()
         decoded.recycle()
-        throw IllegalArgumentException("图片压缩后仍超过 2 MiB 上限")
+        throw IllegalArgumentException(tr(R.string.ui_image_compression_still_exceeds_2_mib_472560))
     }
 
     private fun queryDisplayName(context: Context, uri: Uri): String? = runCatching {

@@ -180,19 +180,19 @@ internal object PairingQrParser {
             "$scheme://$trimmed"
         }
         val uri = try { Uri.parse(withScheme) } catch (_: Exception) {
-            throw IllegalArgumentException("中继地址格式无效")
+            throw IllegalArgumentException(tr(R.string.ui_relay_address_format_is_invalid_62eaa7))
         }
         val host = uri.host?.lowercase().orEmpty()
         require(uri.userInfo.isNullOrEmpty() && uri.fragment.isNullOrEmpty() && uri.query.isNullOrEmpty() && host.isNotEmpty()) {
-            "中继域名格式无效，请填写域名或 wss:// 地址"
+            tr(R.string.ui_the_relay_domain_name_format_is_invali_96c434)
         }
         val normalizedScheme = when (uri.scheme?.lowercase()) {
             "https", "wss" -> "wss"
             "http", "ws" -> {
-                require(host in loopbackHosts) { "公网中继必须使用加密的 wss://（或 https://）域名，禁止明文连接" }
+                require(host in loopbackHosts) { tr(R.string.ui_public_network_relay_must_use_encrypte_515fb9) }
                 "ws"
             }
-            else -> throw IllegalArgumentException("中继仅支持域名、wss://、https:// 或本机回环调试地址")
+            else -> throw IllegalArgumentException(tr(R.string.ui_relay_only_supports_domain_name_wss_ht_0a93ef))
         }
         val hostPort = if (uri.port > 0) "${uri.host}:${uri.port}" else uri.host
         val path = uri.encodedPath?.trimEnd('/').orEmpty()

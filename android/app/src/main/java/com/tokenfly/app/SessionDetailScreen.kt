@@ -45,6 +45,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -160,11 +161,11 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                 pendingCameraUri = uri
                 takePictureLauncher.launch(uri)
             }
-            .onFailure { model.reportError(it.message ?: "无法创建拍照文件") }
+            .onFailure { model.reportError(it.message ?: tr(R.string.ui_unable_to_create_photo_file_a8b747)) }
     }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startCameraCapture()
-        else model.reportError("需要相机权限才能拍照上传")
+        else model.reportError(tr(R.string.ui_camera_permission_is_required_to_take_ddbea4))
     }
     val pickPhotoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) model.attachFromUri(session.id, uri)
@@ -207,7 +208,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
                             ) {
                                 Text(
-                                    text = if (state.loadingOlderHistory) "正在加载更早消息…" else "加载更早消息",
+                                    text = if (state.loadingOlderHistory) tr(R.string.ui_loading_older_messages_0206ef) else tr(R.string.ui_load_older_messages_5bf3f2),
                                     color = colors.statusAccentText,
                                     fontSize = 12.sp,
                                 )
@@ -215,7 +216,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                         }
                         if (session.historyTruncated) {
                             Text(
-                                text = "较早消息已从缓存边界移除，避免内存占用过高",
+                                text = tr(R.string.ui_older_messages_have_been_removed_from_6c887b),
                                 color = colors.muted,
                                 fontSize = 12.sp,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -244,8 +245,8 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("准备好了，随时开始", color = colors.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        Text("向 ${agentLabel(session.agent)} 描述你的任务", color = colors.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+                        Text(tr(R.string.ui_ready_start_anytime_22a30e), color = colors.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr(R.string.ui_describe_your_mission_to_7c89d9, agentLabel(session.agent)), color = colors.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
                     }
                 }
             }
@@ -285,9 +286,9 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "回到底部", tint = colors.ink, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = tr(R.string.ui_back_to_bottom_2fdb6c), tint = colors.ink, modifier = Modifier.size(16.dp))
                         Text(
-                            text = if (unreadCount > 0) "有 $unreadCount 条新消息" else "回到底部",
+                            text = if (unreadCount > 0) tr(R.string.ui_there_are_new_messages_e78ad7, unreadCount) else tr(R.string.ui_back_to_bottom_2fdb6c),
                             color = colors.ink,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
@@ -303,7 +304,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                     if (session.approvals.isNotEmpty()) {
                         if (keyboardVisible) {
                             TextButton(onClick = { keyboard?.hide() }, modifier = Modifier.padding(horizontal = 12.dp)) {
-                                Text("${session.approvals.size} 项授权待确认 · 收起键盘查看", color = colors.statusWarning, fontSize = 12.sp)
+                                Text(tr(R.string.ui_authorization_pending_confirmation_hid_8c6482, session.approvals.size), color = colors.statusWarning, fontSize = 12.sp)
                             }
                         } else {
                             Column(Modifier.heightIn(max = approvalMaxHeight).verticalScroll(approvalScroll).testTag("approval_list")) {
@@ -317,7 +318,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                                 }
                             }
                             if (approvalScroll.maxValue > 0) {
-                                Text("滑动查看完整授权内容和操作", color = colors.muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
+                                Text(tr(R.string.ui_swipe_to_view_the_complete_authorized_30e1f4), color = colors.muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 16.dp))
                             }
                         }
                     }
@@ -329,13 +330,13 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             enabled = !state.busy && isOnline,
                             modifier = Modifier.padding(horizontal = 12.dp),
                         ) {
-                            Text("尝试按 ACP 能力恢复会话", color = colors.statusAccentText)
+                            Text(tr(R.string.ui_attempt_to_resume_session_by_acp_capab_29b8d4), color = colors.statusAccentText)
                         }
                     }
                     state.error?.let { ErrorBanner(it, modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp), onDismiss = { model.dismissError() }) }
                     if (state.sendUncertain) {
                         Text(
-                            text = "发送结果待确认。请先检查会话输出；再次发送将复用同一操作编号以避免重复创建。",
+                            text = tr(R.string.ui_the_sending_result_is_pending_confirma_4cd939),
                             color = colors.statusWarning,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -347,26 +348,26 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             enabled = !state.busy && isOnline,
                             modifier = Modifier.padding(horizontal = 12.dp),
                         ) {
-                            Text("Agent 没有响应？强制结束进程", color = colors.errorText)
+                            Text(tr(R.string.ui_agent_not_responding_force_end_of_proc_ae2b6f), color = colors.errorText)
                         }
                     }
                     if (session.permissionMode == "read_only") {
                         Text(
-                            text = "只读权限 · 仅查看（禁止发送执行与批准操作，点击左下角图标可切换）",
+                            text = tr(R.string.ui_read_only_permissions_view_only_disabl_3dd950),
                             color = colors.statusAccentText,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     } else if (isActiveTurn) {
                         Text(
-                            text = "Agent 正在运行中，当前输入会作为草稿保留",
+                            text = tr(R.string.ui_the_agent_is_running_and_the_current_i_4cdddc),
                             color = colors.muted,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     } else if (!isOnline) {
                         Text(
-                            text = "当前离线，可继续编辑草稿；连接恢复后再发送",
+                            text = tr(R.string.ui_currently_offline_you_can_continue_edi_2a6574),
                             color = colors.statusWarning,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -414,16 +415,16 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     if (confirmForceStop) {
         TokenFlySheetDialog(
             onDismissRequest = { confirmForceStop = false },
-            title = "结束 Agent 进程？",
-            primaryLabel = "结束 Agent",
+            title = tr(R.string.ui_end_agent_process_915730),
+            primaryLabel = tr(R.string.ui_end_agent_bb8ca6),
             primaryEnabled = !state.busy && isOnline && session.status == "cancelling",
             primaryDestructive = true,
             onPrimaryClick = { confirmForceStop = false; model.forceStop(session.id) },
-            secondaryLabel = "继续等待",
+            secondaryLabel = tr(R.string.ui_keep_waiting_68d85f),
             onSecondaryClick = { confirmForceStop = false },
         ) {
             Text(
-                "任务结果可能无法确认，已启动的命令或子进程也可能继续运行。请回到工作设备检查。",
+                tr(R.string.ui_task_results_may_not_be_confirmed_and_f2c25a),
                 color = colors.inkSoft,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -434,16 +435,16 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     if (confirmClose) {
         TokenFlySheetDialog(
             onDismissRequest = { confirmClose = false },
-            title = "关闭空闲会话？",
-            primaryLabel = "关闭会话",
+            title = tr(R.string.ui_close_idle_session_889141),
+            primaryLabel = tr(R.string.ui_close_session_965df3),
             primaryEnabled = !state.busy && isOnline && session.status == "idle",
             primaryDestructive = true,
             onPrimaryClick = { confirmClose = false; model.closeSession(session.id) },
-            secondaryLabel = "返回",
+            secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
             onSecondaryClick = { confirmClose = false },
         ) {
             Text(
-                "将结束 Agent 进程并保留当前消息。若 Agent 不支持恢复，只能查看历史记录；文件不会自动回滚。",
+                tr(R.string.ui_the_agent_process_will_be_ended_and_th_2283c6),
                 color = colors.inkSoft,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -454,16 +455,16 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     if (confirmDelete) {
         TokenFlySheetDialog(
             onDismissRequest = { confirmDelete = false },
-            title = "从会话列表移除？",
-            primaryLabel = "移除",
+            title = tr(R.string.ui_remove_from_conversation_list_3f6ca3),
+            primaryLabel = tr(R.string.ui_remove_6135d4),
             primaryEnabled = !state.busy && isOnline && !isActiveTurn,
             primaryDestructive = true,
             onPrimaryClick = { confirmDelete = false; model.deleteSession(session.id) },
-            secondaryLabel = "取消",
+            secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
             onSecondaryClick = { confirmDelete = false },
         ) {
             Text(
-                "将移除当前工作设备上的会话记录并在多端同步清理，不会删除你的工作区代码。",
+                tr(R.string.ui_the_session_records_on_the_current_wor_1ded99),
                 color = colors.inkSoft,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
@@ -486,7 +487,6 @@ private fun SessionFloatingHeader(
 ) {
     val colors = LocalTokenFlyColors.current
     var showMenu by remember(session.id) { mutableStateOf(false) }
-    val statusSummary = if (isOnline) sessionStatusLabel(session) else "设备未在线 · 状态未更新"
     val canEditConfig = isOnline && session.status == "idle" && !busy
 
     Column(
@@ -500,21 +500,24 @@ private fun SessionFloatingHeader(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FloatingIconButton(Icons.AutoMirrored.Filled.ArrowBack, "返回", onBack)
+            BackIconButton(tr(R.string.ui_return_572cf4), onBack)
             Column(
                 modifier = Modifier.weight(1f).height(48.dp).floatingSurface(CircleShape).padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
                 Text(session.title, color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${agentLabel(session.agent)} · $statusSummary${if (session.permissionMode != "default") " · ${permissionLabel(session.permissionMode)}" else ""}", color = if (isOnline) colors.muted else colors.statusWarning, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SessionStatusIcon(session, isOnline, modifier = Modifier.size(14.dp))
+                    Text("${agentLabel(session.agent)}${if (session.permissionMode != "default") " · ${permissionLabel(session.permissionMode)}" else ""}", color = if (isOnline) colors.muted else colors.statusWarning, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             Row(modifier = Modifier.floatingSurface(CircleShape), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onWorkspace, enabled = isOnline, modifier = Modifier.size(48.dp).semantics { contentDescription = "文件" }) {
+                IconButton(onClick = onWorkspace, enabled = isOnline, modifier = Modifier.size(48.dp).semantics { contentDescription = tr(R.string.ui_file_39932f) }) {
                     WorkspaceGlyph(if (isOnline) colors.ink else colors.faint)
                 }
                 Box {
                     IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "会话选项", tint = colors.ink)
+                        Icon(Icons.Default.MoreVert, contentDescription = tr(R.string.ui_session_options_e25c1b), tint = colors.ink)
                     }
                     TokenFlyPopupMenu(
                         expanded = showMenu,
@@ -522,21 +525,21 @@ private fun SessionFloatingHeader(
                         modifier = Modifier.widthIn(min = 210.dp),
                     ) {
                         TokenFlyPopupRow(
-                            title = "浏览工作区",
+                            title = tr(R.string.ui_browse_workspace_a360c9),
                             enabled = isOnline,
                             leading = { FolderGlyph(if (isOnline) colors.ink else colors.faint, Modifier.size(19.dp)) },
                             onClick = { showMenu = false; onWorkspace() },
                         )
                         if (session.status == "idle") {
                             TokenFlyPopupRow(
-                                title = "关闭会话",
+                                title = tr(R.string.ui_close_session_965df3),
                                 enabled = isOnline && !busy,
                                 onClick = { showMenu = false; onClose() },
                             )
                         }
                         if (session.status in setOf("idle", "failed", "unknown") && session.approvals.isEmpty()) {
                             TokenFlyPopupRow(
-                                title = "从列表移除",
+                                title = tr(R.string.ui_remove_from_list_e29e4f),
                                 titleColor = colors.errorText,
                                 enabled = isOnline && !busy,
                                 onClick = { showMenu = false; onDelete() },
@@ -597,7 +600,7 @@ private fun TimelineRow(
             }
         }
         "thought", "tool" -> {
-            val label = if (item.kind == "thought") "推理过程" else "工具调用"
+            val label = if (item.kind == "thought") tr(R.string.ui_reasoning_process_649f36) else tr(R.string.ui_tool_call_a8ca3c)
             val clean = remember(item.text) { sanitizeRenderText(item.text) }
             val summary = remember(clean) {
                 clean.lineSequence().firstOrNull { it.isNotBlank() }?.take(80) ?: label
@@ -632,7 +635,7 @@ private fun TimelineRow(
                     }
                     Icon(
                         imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (expanded) "收起" else "展开",
+                        contentDescription = if (expanded) tr(R.string.ui_close_afd4b7) else tr(R.string.ui_expand_00bd39),
                         tint = colors.muted,
                         modifier = Modifier.size(18.dp),
                     )
@@ -694,9 +697,9 @@ private fun ApprovalCard(
             .padding(14.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("需要你的授权确认", color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            Text(tr(R.string.ui_requires_your_authorization_confirmati_61c675), color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             if (!isOnline) {
-                Text("离线已禁用", color = colors.statusWarning, fontSize = 11.sp)
+                Icon(Icons.Default.Warning, contentDescription = tr(R.string.ui_offline_disabled_171bb5), tint = colors.statusWarning, modifier = Modifier.size(18.dp))
             }
         }
         SelectionContainer {
@@ -714,7 +717,7 @@ private fun ApprovalCard(
             )
         }
         approval.options.forEach { option ->
-            val label = option.name + if (option.kind == "allow_always") "（范围由 Agent 管理）" else ""
+            val label = option.name + if (option.kind == "allow_always") tr(R.string.ui_scope_is_managed_by_agent_5b57ce) else ""
             TextButton(
                 onClick = { if (option.kind.startsWith("allow")) selected = option else onAnswer(option.id) },
                 enabled = enabled,
@@ -731,18 +734,18 @@ private fun ApprovalCard(
     selected?.let { option ->
         TokenFlySheetDialog(
             onDismissRequest = { selected = null },
-            title = "确认允许此操作？",
-            primaryLabel = "确认允许",
+            title = tr(R.string.ui_are_you_sure_you_want_to_allow_this_op_debe3d),
+            primaryLabel = tr(R.string.ui_confirm_permission_318a4e),
             primaryEnabled = enabled,
             onPrimaryClick = { selected = null; onAnswer(option.id) },
-            secondaryLabel = "返回",
+            secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
             onSecondaryClick = { selected = null },
         ) {
             Text(
                 text = if (option.kind == "allow_always") {
-                    "「始终允许」的生效范围由 Agent 自身管理，TokenFly 不会默认勾选。请先核对上方的目录与操作详情。"
+                    tr(R.string.ui_the_effective_range_of_always_allow_is_2ecc7a)
                 } else {
-                    "仅针对当前请求授予一次权限；请先核对上方的目录与操作详情。"
+                    tr(R.string.ui_allow_this_request_once_review_the_dir_8d86f4)
                 },
                 color = colors.inkSoft,
                 fontSize = 14.sp,

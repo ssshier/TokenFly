@@ -16,10 +16,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.view.WindowCompat
 
-internal enum class ThemeMode(val label: String) {
-    System("跟随系统"),
-    Dark("深色"),
-    Light("浅色"),
+internal enum class ThemeMode(private val labelProvider: () -> String) {
+    System({ tr(R.string.ui_follow_the_system_217cfe) }),
+    Dark({ tr(R.string.ui_dark_a6b75d) }),
+    Light({ tr(R.string.ui_light_color_aa0819) });
+    val label get() = labelProvider()
 }
 
 internal data class TokenFlyColors(
@@ -69,10 +70,10 @@ private val LightTokenFlyColors = TokenFlyColors(
     dialogSurface = Color.White,
     primaryAction = Color(0xFF0D0D0D),
     onPrimaryAction = Color.White,
-    accent = Color(0xFF2B6CEE),
+    accent = Color(0xFF079DDF),
     onAccent = Color.White,
-    statusAccent = Color(0xFF2B6CEE),
-    statusAccentText = Color(0xFF2563EB),
+    statusAccent = Color(0xFF079DDF),
+    statusAccentText = Color(0xFF087DB2),
     statusWarning = Color(0xFFD97706),
     statusRunning = Color(0xFF10A37F),
     statusNeutralSurface = Color(0xFFE9ECEF),
@@ -92,21 +93,21 @@ private val LightTokenFlyColors = TokenFlyColors(
 
 private val DarkTokenFlyColors = TokenFlyColors(
     isDark = true,
-    canvas = Color(0xFF0D0E11),
+    canvas = Color(0xFF000000),
     ink = Color(0xFFFAFAFA),
     inkSoft = Color(0xFFE4E4E7),
     muted = Color(0xFFA1A1AA),
     faint = Color(0xFF71717A),
-    border = Color(0xFF26282E),
-    subtle = Color(0xFF202228),
-    raisedSurface = Color(0xFF17181C),
-    dialogSurface = Color(0xFF1E2025),
+    border = Color(0xFF484848),
+    subtle = Color(0xFF383838),
+    raisedSurface = Color(0xFF292929),
+    dialogSurface = Color(0xFF292929),
     primaryAction = Color(0xFFFAFAFA),
     onPrimaryAction = Color(0xFF0D0E11),
-    accent = Color(0xFF4F8BFF),
+    accent = Color(0xFF0AA4E8),
     onAccent = Color.White,
-    statusAccent = Color(0xFF4F8BFF),
-    statusAccentText = Color(0xFF74A4FF),
+    statusAccent = Color(0xFF0AA4E8),
+    statusAccentText = Color(0xFF68C9F2),
     statusWarning = Color(0xFFF59E0B),
     statusRunning = Color(0xFF19C37D),
     statusNeutralSurface = Color(0xFF252830),

@@ -117,7 +117,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 attachClient(client, deviceInfo, remote = false, deviceId = null)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                mutableState.update { it.copy(connection = ConnectionStatus.Unpaired, error = error.message ?: "无法连接到本机") }
+                mutableState.update { it.copy(connection = ConnectionStatus.Unpaired, error = error.message ?: tr(R.string.ui_unable_to_connect_to_this_machine_345b30)) }
             }
         }
     }
@@ -167,7 +167,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     it.copy(
                         connection = ConnectionStatus.Unpaired,
                         pendingVerificationCode = null,
-                        error = error.message ?: "配对失败",
+                        error = error.message ?: tr(R.string.ui_pairing_failed_aea73b),
                     )
                 }
             }
@@ -181,7 +181,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
         onError: (String) -> Unit = {},
     ) {
         val normalized = runCatching { PairingQrParser.normalizeRelayUrl(rawInput) }.getOrElse { err ->
-            onError(err.message ?: "中继域名格式无效")
+            onError(err.message ?: tr(R.string.ui_the_relay_domain_name_format_is_invali_708ad0))
             return
         }
         pinStore.saveConfiguredRelayUrl(normalized)
@@ -248,11 +248,11 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 if (fatal) {
                     activePinnedDevice = null
                     mutableState.update {
-                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: "设备授权已失效")
+                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: tr(R.string.ui_device_authorization_has_expired_ddcc0c))
                     }
                 } else {
                     mutableState.update {
-                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: "无法连接到工作设备")
+                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: tr(R.string.ui_can_t_connect_to_work_device_675b32))
                     }
                 }
             }
@@ -380,7 +380,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
     fun attachFromUri(sessionId: String, uri: Uri, fallbackName: String? = null) {
         val currentCount = state.value.attachments[sessionId].orEmpty().size
         if (currentCount >= 5) {
-            mutableState.update { it.copy(error = "每次最多附带 5 个文件") }
+            mutableState.update { it.copy(error = tr(R.string.ui_attach_up_to_5_files_at_a_time_8c1e6c)) }
             return
         }
         viewModelScope.launch {
@@ -388,12 +388,12 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 val attachment = AttachmentHelper.readAttachmentFromUri(getApplication(), uri, fallbackName)
                 mutableState.update { current ->
                     val existing = current.attachments[sessionId].orEmpty()
-                    if (existing.size >= 5) current.copy(error = "每次最多附带 5 个文件")
+                    if (existing.size >= 5) current.copy(error = tr(R.string.ui_attach_up_to_5_files_at_a_time_8c1e6c))
                     else current.copy(attachments = current.attachments + (sessionId to (existing + attachment)), error = null)
                 }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                mutableState.update { it.copy(error = error.message ?: "读取文件失败") }
+                mutableState.update { it.copy(error = error.message ?: tr(R.string.ui_failed_to_read_file_0fec6e)) }
             }
         }
     }
@@ -432,7 +432,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     mutableState.update {
                         it.copy(
                             loadingNewSessionOptions = false,
-                            newSessionOptionsError = error.message ?: "未能读取运行时模型与思考选项",
+                            newSessionOptionsError = error.message ?: tr(R.string.ui_unable_to_read_runtime_model_and_think_15c275),
                         )
                     }
                 }
@@ -464,7 +464,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 val opId = UUID.randomUUID().toString()
                 runCatching { client.prompt(created.id, opId, promptText) }
                     .onFailure { err ->
-                        mutableState.update { it.copy(drafts = it.drafts + (created.id to promptText), error = err.message ?: "首条消息发送失败，已保留在输入框") }
+                        mutableState.update { it.copy(drafts = it.drafts + (created.id to promptText), error = err.message ?: tr(R.string.ui_the_first_message_failed_to_be_sent_an_57216c)) }
                     }
             }
         }
@@ -551,7 +551,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                         loadedSessionId = null
                         refresh()
                     } else {
-                        mutableState.update { it.copy(error = error.message ?: "加载历史消息失败") }
+                        mutableState.update { it.copy(error = error.message ?: tr(R.string.ui_failed_to_load_historical_messages_dba7e5)) }
                     }
                 }
             }
@@ -580,7 +580,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     mutableState.update {
                         it.copy(
                             loadingNativeSessions = false,
-                            nativeSyncError = error.message ?: "未能发现外部历史会话",
+                            nativeSyncError = error.message ?: tr(R.string.ui_unable_to_discover_external_history_se_b01c87),
                         )
                     }
                 }
@@ -600,9 +600,9 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     refresh()
                     val discovered = runCatching { client.discoverNativeSessions(refresh = true) }.getOrNull()
                     val msg = buildString {
-                        append("已一键导入 ${res.importedCount} 条近期会话")
-                        if (res.skippedCount > 0) append("，跳过 ${res.skippedCount} 条已同步")
-                        if (res.failedCount > 0) append("，${res.failedCount} 条不支持/失败")
+                        append(tr(R.string.ui_recent_conversations_have_been_importe_9990cc, res.importedCount))
+                        if (res.skippedCount > 0) append(tr(R.string.ui_skip_items_synchronized_be794e, res.skippedCount))
+                        if (res.failedCount > 0) append(tr(R.string.ui_is_not_supported_failed_c471f4, res.failedCount))
                     }
                     mutableState.update { current ->
                         current.copy(
@@ -619,7 +619,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     mutableState.update {
                         it.copy(
                             batchImportingNative = false,
-                            nativeSyncError = error.message ?: "一键同步导入失败",
+                            nativeSyncError = error.message ?: tr(R.string.ui_one_click_synchronization_import_faile_131e52),
                         )
                     }
                 }
@@ -662,7 +662,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     mutableState.update {
                         it.copy(
                             importingNativeId = null,
-                            nativeSyncError = error.message ?: "导入历史会话失败",
+                            nativeSyncError = error.message ?: tr(R.string.ui_failed_to_import_historical_sessions_801862),
                         )
                     }
                 }
@@ -696,19 +696,19 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
     }
 
     suspend fun browsePcDirectories(path: String? = null, includeHidden: Boolean = false): HostDirectoryListing {
-        val client = api ?: throw IllegalStateException("设备未连接")
+        val client = api ?: throw IllegalStateException(tr(R.string.ui_device_not_connected_5e8b7d))
         return client.browseHostDirectories(path, includeHidden)
     }
 
     suspend fun registerPcWorkspace(path: String): String {
-        val client = api ?: throw IllegalStateException("设备未连接")
+        val client = api ?: throw IllegalStateException(tr(R.string.ui_device_not_connected_5e8b7d))
         val (workspace, updated) = client.registerWorkspace(path)
         mutableState.update { it.copy(workspaces = updated) }
         return workspace
     }
 
     suspend fun removePcWorkspace(path: String) {
-        val client = api ?: throw IllegalStateException("设备未连接")
+        val client = api ?: throw IllegalStateException(tr(R.string.ui_device_not_connected_5e8b7d))
         val updated = client.removeWorkspace(path)
         mutableState.update { current ->
             val currentBrowse = current.workspaceView.workspacePath
@@ -739,7 +739,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(entries = entries, loading = false)) }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: "无法读取目录")) }
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: tr(R.string.ui_unable_to_read_directory_c3126c))) }
             }
         }
     }
@@ -755,7 +755,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(fileContent = content, loading = false)) }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: "无法预览文件")) }
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: tr(R.string.ui_unable_to_preview_file_3fa1ac))) }
             }
         }
     }
@@ -771,7 +771,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(diff = diff, loading = false)) }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: "无法读取改动")) }
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: tr(R.string.ui_unable_to_read_changes_308f97))) }
             }
         }
     }
@@ -851,7 +851,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 onError(error)
-                mutableState.update { it.copy(error = error.message ?: "操作失败") }
+                mutableState.update { it.copy(error = error.message ?: tr(R.string.ui_operation_failed_0c3b4c)) }
             } finally {
                 generation++
                 mutableState.update { it.copy(busy = false) }
@@ -893,7 +893,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
                     candidate?.close()
                     if ((error is ApiException && error.status == 401) || error is SecurityException) {
                         activePinnedDevice = null
-                        resetConnection(error.message ?: "配对授权已失效，请重新配对")
+                        resetConnection(error.message ?: tr(R.string.ui_the_pairing_authorization_has_expired_d4840a))
                         return@launch
                     }
                     mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
@@ -1041,7 +1041,7 @@ internal class TokenFlyViewModel(application: Application) : AndroidViewModel(ap
             if (client === api) {
                 if (error is ApiException && error.status == 401) {
                     activePinnedDevice = null
-                    resetConnection("连接凭据已失效，请重新连接或重新配对。")
+                    resetConnection(tr(R.string.ui_the_connection_credentials_have_expire_9d33d3))
                 } else {
                     mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
                     if (state.value.isRemote) {

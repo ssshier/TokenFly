@@ -73,15 +73,15 @@ internal data class PermissionPreset(
     val isHighRisk: Boolean = false,
 )
 
-internal val PERMISSION_PRESETS = listOf(
-    PermissionPreset("default", "默认权限", "由工作设备与 Agent 审批策略控制"),
-    PermissionPreset("auto_approve", "自动审核", "自动批准工作区常规工具授权"),
-    PermissionPreset("read_only", "只读", "禁止修改文件、运行命令或发送执行"),
-    PermissionPreset("full_access", "完整访问权限", "自动允许全部工具权限（风险较高）", isHighRisk = true),
+internal val PERMISSION_PRESETS: List<PermissionPreset> get() = listOf(
+    PermissionPreset("default", tr(R.string.ui_default_permissions_4dbfbb), tr(R.string.ui_controlled_by_the_work_device_and_agen_512fd5)),
+    PermissionPreset("auto_approve", tr(R.string.ui_auto_approve_548570), tr(R.string.ui_automatically_approve_routine_workspac_974c39)),
+    PermissionPreset("read_only", tr(R.string.ui_read_only_3b5ec3), tr(R.string.ui_do_not_modify_files_run_commands_or_su_44eda0)),
+    PermissionPreset("full_access", tr(R.string.ui_full_access_3f8f3e), tr(R.string.ui_automatically_allow_all_tool_permissio_d6bf47), isHighRisk = true),
 )
 
 internal fun permissionLabel(mode: String): String =
-    PERMISSION_PRESETS.firstOrNull { it.id == mode }?.title ?: "默认权限"
+    PERMISSION_PRESETS.firstOrNull { it.id == mode }?.title ?: tr(R.string.ui_default_permissions_4dbfbb)
 
 @Composable
 internal fun FloatingComposer(
@@ -124,7 +124,7 @@ internal fun FloatingComposer(
     val canSend = !busy && (draft.isNotBlank() || attachments.isNotEmpty()) && session.status == "idle" && isOnline && !isReadOnly
     val canStop = !busy && session.status != "cancelling" && isOnline
     val canAttach = isOnline && !busy && !isReadOnly && attachments.size < 5
-    val workspaceName = session.workspace.substringAfterLast('/').ifBlank { "工作设备" }
+    val workspaceName = session.workspace.substringAfterLast('/').ifBlank { tr(R.string.ui_work_equipment_e90b96) }
     val canEditConfig = isOnline && session.status == "idle" && !busy
     val primaryConfig = remember(session.configOptions) {
         session.configOptions.firstOrNull { it.category == "model" } ?: session.configOptions.firstOrNull()
@@ -144,7 +144,7 @@ internal fun FloatingComposer(
                 enabled = isOnline,
                 modifier = Modifier.size(44.dp).testTag("composer_add_button"),
             ) {
-                Icon(Icons.Default.Add, contentDescription = "更多操作", tint = if (isOnline) colors.ink else colors.faint, modifier = Modifier.size(24.dp))
+                Icon(Icons.Default.Add, contentDescription = tr(R.string.ui_more_actions_9f07d2), tint = if (isOnline) colors.ink else colors.faint, modifier = Modifier.size(24.dp))
             }
             TokenFlyPopupMenu(
                 expanded = showActions,
@@ -153,35 +153,35 @@ internal fun FloatingComposer(
                 modifier = Modifier.widthIn(min = 264.dp, max = 324.dp),
             ) {
                 TokenFlyPopupRow(
-                    title = "拍照",
+                    title = tr(R.string.ui_take_pictures_6e3a10),
                     enabled = canAttach,
                     leading = { CameraGlyph(if (canAttach) colors.ink else colors.faint) },
                     onClick = { showActions = false; onTakePhoto() },
                 )
                 TokenFlyPopupRow(
-                    title = "上传照片",
+                    title = tr(R.string.ui_upload_photos_55c5a7),
                     enabled = canAttach,
                     leading = { PhotoGlyph(if (canAttach) colors.ink else colors.faint) },
                     onClick = { showActions = false; onPickPhoto() },
                 )
                 TokenFlyPopupRow(
-                    title = "上传文件",
-                    subtitle = if (attachments.size >= 5) "已达 5 个附件上限" else null,
+                    title = tr(R.string.ui_upload_files_bb5caa),
+                    subtitle = if (attachments.size >= 5) tr(R.string.ui_limit_of_5_attachments_reached_24a97f) else null,
                     enabled = canAttach,
                     leading = { FileGlyph(if (canAttach) colors.ink else colors.faint) },
                     onClick = { showActions = false; onPickFile() },
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
                 TokenFlyPopupRow(
-                    title = "浏览工作区",
-                    subtitle = "$workspaceName · 文件树与 Git Diff",
+                    title = tr(R.string.ui_browse_workspace_a360c9),
+                    subtitle = tr(R.string.ui_file_tree_and_git_diff_4f7254, workspaceName),
                     enabled = isOnline,
                     leading = { FolderGlyph(if (isOnline) colors.ink else colors.faint, Modifier.size(20.dp)) },
                     onClick = { showActions = false; onWorkspace() },
                 )
                 modeConfig?.let { modeOpt ->
                     TokenFlyPopupRow(
-                        title = "工作模式",
+                        title = tr(R.string.ui_working_mode_e4b76e),
                         subtitle = selectedChoiceName(modeOpt),
                         enabled = canEditConfig,
                         leading = { SlidersGlyph(if (canEditConfig) colors.ink else colors.faint) },
@@ -191,7 +191,7 @@ internal fun FloatingComposer(
                 if (session.configOptions.isNotEmpty()) {
                     HorizontalDivider(thickness = 0.5.dp, color = colors.border, modifier = Modifier.padding(vertical = 4.dp))
                     Text(
-                        text = "模型与配置",
+                        text = tr(R.string.ui_models_and_configurations_3d1683),
                         color = colors.muted,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
@@ -229,7 +229,7 @@ internal fun FloatingComposer(
                 enabled = isOnline && !busy,
                 modifier = Modifier
                     .size(40.dp)
-                    .semantics { contentDescription = "权限选择" }
+                    .semantics { contentDescription = tr(R.string.ui_permission_selection_081d49) }
                     .testTag("permission_picker_button"),
             ) {
                 PermissionModeGlyph(currentMode, iconTint)
@@ -255,7 +255,7 @@ internal fun FloatingComposer(
                             {
                                 Icon(
                                     imageVector = Icons.Default.Check,
-                                    contentDescription = "当前权限",
+                                    contentDescription = tr(R.string.ui_current_permissions_fb871c),
                                     tint = colors.ink,
                                     modifier = Modifier.size(18.dp),
                                 )
@@ -294,7 +294,7 @@ internal fun FloatingComposer(
                 Box(Modifier.fillMaxWidth().heightIn(min = 46.dp), contentAlignment = if (expanded) Alignment.TopStart else Alignment.Center) {
                     if (draft.isEmpty()) {
                         Text(
-                            text = if (isReadOnly) "只读权限 · 仅查看" else "在 $workspaceName 上工作",
+                            text = if (isReadOnly) tr(R.string.ui_read_only_access_view_only_d15666) else tr(R.string.ui_working_on_4bce8b, workspaceName),
                             color = colors.muted,
                             fontSize = 15.sp,
                             maxLines = 1,
@@ -310,7 +310,7 @@ internal fun FloatingComposer(
     @Composable
     fun SubmitButton() {
         val enabled = if (active) canStop else canSend
-        val label = if (active) "停止任务" else "发送"
+        val label = if (active) tr(R.string.ui_stop_task_6687ac) else tr(R.string.ui_send_edecf0)
         IconButton(
             onClick = if (active) onCancel else onSend,
             enabled = enabled,
@@ -367,7 +367,7 @@ internal fun FloatingComposer(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.Default.Close,
-                            contentDescription = "移除 ${att.name}",
+                            contentDescription = tr(R.string.ui_remove_c46b03, att.name),
                             tint = colors.muted,
                             modifier = Modifier
                                 .size(18.dp)

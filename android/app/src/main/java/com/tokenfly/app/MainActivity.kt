@@ -2,13 +2,13 @@ package com.tokenfly.app
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppCompatActivity() {
     private val model by lazy { ViewModelProvider(this)[TokenFlyViewModel::class.java] }
 
     override fun onCreate(savedInstanceState: Bundle?) {

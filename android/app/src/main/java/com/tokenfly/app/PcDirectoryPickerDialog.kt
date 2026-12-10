@@ -39,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,8 +57,8 @@ import kotlinx.coroutines.launch
 internal fun PcDirectoryPickerDialog(
     model: TokenFlyViewModel,
     initialPath: String? = null,
-    title: String = "选择 PC 工作目录",
-    confirmLabel: String = "选择此目录",
+    title: String = tr(R.string.ui_select_pc_working_directory_84c3c4),
+    confirmLabel: String = tr(R.string.ui_select_this_directory_98cad4),
     onSelected: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -79,7 +81,7 @@ internal fun PcDirectoryPickerDialog(
                 pathInput = result.currentPath
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
-                errorMessage = error.message ?: "无法读取 PC 目录"
+                errorMessage = error.message ?: tr(R.string.ui_unable_to_read_pc_directory_e7215a)
             } finally {
                 loading = false
             }
@@ -95,8 +97,8 @@ internal fun PcDirectoryPickerDialog(
     TokenFlySheetDialog(
         onDismissRequest = onDismiss,
         title = title,
-        subtitle = "可自由浏览电脑上的文件夹，或直接输入绝对路径 / ~ 路径。",
-        primaryLabel = if (submitting) "处理中…" else confirmLabel,
+        subtitle = tr(R.string.ui_you_can_freely_browse_the_folders_on_y_240638),
+        primaryLabel = if (submitting) tr(R.string.ui_processing_d3d211) else confirmLabel,
         primaryEnabled = !loading && !submitting && candidateToConfirm.isNotBlank(),
         onPrimaryClick = {
             scope.launch {
@@ -107,13 +109,13 @@ internal fun PcDirectoryPickerDialog(
                     onSelected(registered)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
-                    errorMessage = error.message ?: "无法将该目录设为工作区"
+                    errorMessage = error.message ?: tr(R.string.ui_the_directory_cannot_be_set_as_a_works_e07550)
                 } finally {
                     submitting = false
                 }
             }
         },
-        secondaryLabel = "关闭",
+        secondaryLabel = tr(R.string.ui_close_3fd47e),
         onSecondaryClick = onDismiss,
     ) {
         Column(
@@ -129,14 +131,14 @@ internal fun PcDirectoryPickerDialog(
                     value = pathInput,
                     onValueChange = { pathInput = it },
                     singleLine = true,
-                    placeholder = { Text("例如 ~/Projects 或 /Users/...", fontSize = 12.sp) },
+                    placeholder = { Text(tr(R.string.ui_for_example_projects_or_users_e83417), fontSize = 12.sp) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { loadDirectory(pathInput.trim()) }),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.weight(1f),
                 )
                 TokenFlySecondaryButton(
-                    text = "前往",
+                    text = tr(R.string.ui_go_to_fa9607),
                     enabled = !loading && !submitting && pathInput.isNotBlank(),
                     onClick = { loadDirectory(pathInput.trim()) },
                 )
@@ -176,22 +178,20 @@ internal fun PcDirectoryPickerDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val parent = listing?.parentPath
-                    Text(
-                        text = "↑ 上一级",
-                        color = if (parent != null && !loading && !submitting) colors.statusAccentText else colors.faint,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                    Box(
                         modifier = Modifier
+                            .size(36.dp)
                             .clip(CircleShape)
                             .background(colors.canvas)
                             .border(0.8.dp, colors.border, CircleShape)
+                            .semantics { contentDescription = tr(R.string.ui_return_to_the_previous_directory_a01441) }
                             .clickable(enabled = parent != null && !loading && !submitting) {
                                 if (parent != null) loadDirectory(parent)
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) { BackGlyph(if (parent != null && !loading && !submitting) colors.ink else colors.faint) }
                     Text(
-                        text = if (includeHidden) "隐藏目录：开" else "隐藏目录：关",
+                        text = if (includeHidden) tr(R.string.ui_hidden_directory_on_623d68) else tr(R.string.ui_hidden_directory_off_64afe4),
                         color = if (includeHidden) colors.ink else colors.muted,
                         fontSize = 12.sp,
                         modifier = Modifier
@@ -207,7 +207,7 @@ internal fun PcDirectoryPickerDialog(
                     )
                 }
                 if (listing?.truncated == true) {
-                    Text("仅显示前 400 个", color = colors.muted, fontSize = 11.sp)
+                    Text(tr(R.string.ui_show_only_first_400_737e84), color = colors.muted, fontSize = 11.sp)
                 }
             }
 
@@ -231,7 +231,7 @@ internal fun PcDirectoryPickerDialog(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.ink)
-                            Text("正在读取电脑目录…", color = colors.muted, fontSize = 13.sp)
+                            Text(tr(R.string.ui_reading_computer_directory_a25aba), color = colors.muted, fontSize = 13.sp)
                         }
                     }
                     listing?.directories.isNullOrEmpty() -> {
@@ -240,8 +240,8 @@ internal fun PcDirectoryPickerDialog(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text("该目录下没有子文件夹", color = colors.muted, fontSize = 13.sp)
-                            Text("可直接点击下方「$confirmLabel」使用当前目录", color = colors.faint, fontSize = 11.sp)
+                            Text(tr(R.string.ui_there_are_no_subfolders_in_this_direct_7bda98), color = colors.muted, fontSize = 13.sp)
+                            Text(tr(R.string.ui_you_can_directly_click_below_to_use_th_a102ec, confirmLabel), color = colors.faint, fontSize = 11.sp)
                         }
                     }
                     else -> {
@@ -266,7 +266,7 @@ internal fun PcDirectoryPickerDialog(
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (item.registered) {
-                                        Icon(Icons.Default.Check, contentDescription = "已添加", tint = colors.statusAccentText, modifier = Modifier.size(15.dp))
+                                        Icon(Icons.Default.Check, contentDescription = tr(R.string.ui_added_889839), tint = colors.statusAccentText, modifier = Modifier.size(15.dp))
                                     }
                                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.faint, modifier = Modifier.size(18.dp))
                                 }

@@ -52,7 +52,7 @@ internal class WebRtcDirectTransport(
             withTimeout(budgetMs) {
                 val createdFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
                 synchronized(lock) {
-                    if (closed.get()) { createdFactory.dispose(); throw IllegalStateException("WebRTC 已关闭") }
+                    if (closed.get()) { createdFactory.dispose(); throw IllegalStateException(tr(R.string.ui_webrtc_is_down_f4e9bf)) }
                     factory = createdFactory
                 }
                 val config = PeerConnection.RTCConfiguration(iceServers).apply {
@@ -78,15 +78,15 @@ internal class WebRtcDirectTransport(
                     override fun onRenegotiationNeeded() = Unit
                 }
                 val connection = createdFactory.createPeerConnection(config, observer)
-                    ?: throw IllegalStateException("无法创建 WebRTC 连接")
+                    ?: throw IllegalStateException(tr(R.string.ui_unable_to_create_webrtc_connection_19311a))
                 synchronized(lock) {
-                    if (closed.get()) { connection.dispose(); throw IllegalStateException("WebRTC 已关闭") }
+                    if (closed.get()) { connection.dispose(); throw IllegalStateException(tr(R.string.ui_webrtc_is_down_f4e9bf)) }
                     peer = connection
                 }
                 val createdChannel = connection.createDataChannel(CHANNEL_LABEL, DataChannel.Init().apply { ordered = true })
-                    ?: throw IllegalStateException("无法创建 WebRTC 数据通道")
+                    ?: throw IllegalStateException(tr(R.string.ui_unable_to_create_webrtc_data_channel_8b6d73))
                 synchronized(lock) {
-                    if (closed.get()) { createdChannel.dispose(); throw IllegalStateException("WebRTC 已关闭") }
+                    if (closed.get()) { createdChannel.dispose(); throw IllegalStateException(tr(R.string.ui_webrtc_is_down_f4e9bf)) }
                     channel = createdChannel
                 }
                 createdChannel.registerObserver(object : DataChannel.Observer {
@@ -112,7 +112,7 @@ internal class WebRtcDirectTransport(
                             }
                             if (result.authorized) {
                                 if (noise.getRoomId() != device.roomId || (noise.getRevocationEpoch() ?: -1L) < device.revocationEpoch) {
-                                    throw SecurityException("直连设备身份或授权版本不匹配")
+                                    throw SecurityException(tr(R.string.ui_directly_connected_device_identity_or_62abfc))
                                 }
                                 ready = true
                                 authorized.complete(Unit)
@@ -125,10 +125,10 @@ internal class WebRtcDirectTransport(
                 val offer = createOffer(connection)
                 setDescription(connection, offer, local = true)
                 awaitIceGathering(connection, hasTurn)
-                val localSdp = connection.localDescription?.description ?: throw IllegalStateException("WebRTC offer 不可用")
-                require(localSdp.length <= MAX_SDP_CHARS) { "WebRTC offer 过大" }
+                val localSdp = connection.localDescription?.description ?: throw IllegalStateException(tr(R.string.ui_webrtc_offer_is_not_available_1545fc))
+                require(localSdp.length <= MAX_SDP_CHARS) { tr(R.string.ui_webrtc_offer_is_too_large_57fb41) }
                 val answer = exchangeOffer(localSdp)
-                require(answer.startsWith("v=0") && answer.length <= MAX_SDP_CHARS) { "WebRTC answer 无效" }
+                require(answer.startsWith("v=0") && answer.length <= MAX_SDP_CHARS) { tr(R.string.ui_webrtc_answer_is_invalid_7db66d) }
                 setDescription(connection, SessionDescription(SessionDescription.Type.ANSWER, answer), local = false)
                 authorized.await()
             }
@@ -142,23 +142,23 @@ internal class WebRtcDirectTransport(
 
     fun send(plaintext: ByteArray) {
         synchronized(lock) {
-            check(isReady()) { "WebRTC 加密连接不可用" }
+            check(isReady()) { tr(R.string.ui_webrtc_encrypted_connection_is_not_ava_3e3581) }
             noise.sendBusinessMessage(plaintext).forEach { sendFrameLocked(it) }
         }
     }
 
     private fun sendFrameLocked(frame: ByteArray) {
-        val active = channel ?: throw IllegalStateException("WebRTC 数据通道不可用")
-        check(frame.size <= MAX_CIPHERTEXT_RECORD_BYTES && active.bufferedAmount() <= MAX_BUFFERED_BYTES) { "WebRTC 数据通道拥塞" }
-        check(active.send(DataChannel.Buffer(ByteBuffer.wrap(frame), true))) { "WebRTC 发送失败" }
+        val active = channel ?: throw IllegalStateException(tr(R.string.ui_webrtc_data_channel_is_not_available_873b93))
+        check(frame.size <= MAX_CIPHERTEXT_RECORD_BYTES && active.bufferedAmount() <= MAX_BUFFERED_BYTES) { tr(R.string.ui_webrtc_data_channel_congestion_0cd268) }
+        check(active.send(DataChannel.Buffer(ByteBuffer.wrap(frame), true))) { tr(R.string.ui_webrtc_send_failed_773f34) }
     }
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
-        authorized.completeExceptionally(IllegalStateException("WebRTC 连接已关闭"))
-        gathering.completeExceptionally(IllegalStateException("WebRTC 连接已关闭"))
-        firstCandidate.completeExceptionally(IllegalStateException("WebRTC 连接已关闭"))
+        authorized.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
+        gathering.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
+        firstCandidate.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
         val resources = synchronized(lock) {
             noise.close()
             Triple(channel.also { channel = null }, peer.also { peer = null }, factory.also { factory = null })
@@ -176,7 +176,7 @@ internal class WebRtcDirectTransport(
         connection.createOffer(object : SdpObserver {
             override fun onCreateSuccess(description: SessionDescription) { if (continuation.isActive) continuation.resume(description) }
             override fun onSetSuccess() = Unit
-            override fun onCreateFailure(error: String) { if (continuation.isActive) continuation.resumeWithException(IllegalStateException("WebRTC 创建 offer 失败")) }
+            override fun onCreateFailure(error: String) { if (continuation.isActive) continuation.resumeWithException(IllegalStateException(tr(R.string.ui_webrtc_failed_to_create_offer_135a16))) }
             override fun onSetFailure(error: String) = Unit
         }, MediaConstraints())
     }
@@ -186,7 +186,7 @@ internal class WebRtcDirectTransport(
             override fun onCreateSuccess(description: SessionDescription) = Unit
             override fun onSetSuccess() { if (continuation.isActive) continuation.resume(Unit) }
             override fun onCreateFailure(error: String) = Unit
-            override fun onSetFailure(error: String) { if (continuation.isActive) continuation.resumeWithException(IllegalStateException("WebRTC 设置会话失败")) }
+            override fun onSetFailure(error: String) { if (continuation.isActive) continuation.resumeWithException(IllegalStateException(tr(R.string.ui_webrtc_setup_session_failed_eef2d5))) }
         }
         if (local) connection.setLocalDescription(callback, description) else connection.setRemoteDescription(callback, description)
     }
@@ -202,7 +202,7 @@ internal class WebRtcDirectTransport(
         }
         val sdp = connection.localDescription?.description.orEmpty()
         if (!hasCandidate.get() && !sdp.contains("a=candidate:")) {
-            throw IllegalStateException("未收集到可用 WebRTC 网络候选")
+            throw IllegalStateException(tr(R.string.ui_no_available_webrtc_network_candidates_abe8f2))
         }
     }
 
@@ -228,15 +228,15 @@ internal class WebRtcDirectTransport(
         }
 
         internal fun parseIceServersList(raw: JSONArray): List<PeerConnection.IceServer> {
-            require(raw.length() <= 8) { "ICE 服务器过多" }
+            require(raw.length() <= 8) { tr(R.string.ui_too_many_ice_servers_9b0df4) }
             return List(raw.length()) { index ->
                 val value = raw.getJSONObject(index)
                 val urls = value.getJSONArray("urls")
-                require(urls.length() in 1..8) { "ICE 服务器地址无效" }
+                require(urls.length() in 1..8) { tr(R.string.ui_ice_server_address_is_invalid_dcf6e7) }
                 val list = List(urls.length()) { i ->
                     urls.getString(i).also {
                         require(it.length <= 512 && (it.startsWith("stun:") || it.startsWith("turn:") || it.startsWith("turns:"))) {
-                            "不支持的 ICE 地址"
+                            tr(R.string.ui_unsupported_ice_address_eb8403)
                         }
                     }
                 }

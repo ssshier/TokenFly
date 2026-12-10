@@ -3,9 +3,10 @@ package com.tokenfly.app
 import android.content.Context
 import android.content.SharedPreferences
 
-internal enum class SessionGroupBy(val label: String) {
-    AgentWorkspace("Agent → 目录"),
-    WorkspaceAgent("目录 → Agent"),
+internal enum class SessionGroupBy(private val labelProvider: () -> String) {
+    AgentWorkspace({ tr(R.string.ui_agent_catalog_6aeedc) }),
+    WorkspaceAgent({ tr(R.string.ui_directory_agent_ac3899) });
+    val label get() = labelProvider()
 }
 
 internal data class SessionSubgroup(
@@ -30,7 +31,7 @@ internal data class SessionGroup(
 private val AGENT_ORDER = mapOf("codex" to 0, "opencode" to 1, "pi" to 2)
 
 internal fun workspaceShortTitle(path: String): String =
-    path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { "默认工作目录" }
+    path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { tr(R.string.ui_default_working_directory_3d80c4) }
 
 internal fun groupSessions(
     sessions: List<Session>,
@@ -41,7 +42,7 @@ internal fun groupSessions(
     val remaining = sessions.filterNot { it.id in pinnedIds }
     return buildList {
         if (pinned.isNotEmpty()) {
-            add(SessionGroup(key = "pinned", title = "置顶", sessions = pinned))
+            add(SessionGroup(key = "pinned", title = tr(R.string.ui_pin_to_top_173f88), sessions = pinned))
         }
         when (groupBy) {
             SessionGroupBy.AgentWorkspace -> {
@@ -66,7 +67,7 @@ internal fun groupSessions(
                         SessionGroup(
                             key = "agent:$agent",
                             title = agentLabel(agent),
-                            subtitle = "${agentSessions.size} 个会话 · ${subgroups.size} 个目录",
+                            subtitle = tr(R.string.ui_sessions_directories_c03f22, agentSessions.size, subgroups.size),
                             agent = agent,
                             subgroups = subgroups,
                         ),
@@ -105,7 +106,7 @@ internal fun groupSessions(
 }
 
 internal fun deviceDisplayName(deviceId: String?, aliases: Map<String, String>): String {
-    if (deviceId.isNullOrBlank()) return "本机 Daemon"
+    if (deviceId.isNullOrBlank()) return tr(R.string.ui_native_daemon_ecaef0)
     val alias = aliases[deviceId]?.trim().orEmpty()
     return alias.ifEmpty { "PC ${deviceId.take(8)}…" }
 }

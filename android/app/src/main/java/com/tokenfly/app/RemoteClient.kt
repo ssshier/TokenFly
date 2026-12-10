@@ -58,7 +58,7 @@ internal class RemoteClient(
         clientName: String,
         onVerificationCode: (String) -> Unit,
     ): PinnedDevice {
-        val relayId = qr.relayId ?: throw IllegalArgumentException("二维码缺少中继 ID")
+        val relayId = qr.relayId ?: throw IllegalArgumentException(tr(R.string.ui_qr_code_is_missing_relay_id_c0747e))
         val endpointId = keyStore.loadOrCreateRoutingEndpointId()
         val relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
         relayClient = relay
@@ -79,9 +79,9 @@ internal class RemoteClient(
         )
 
         val daemonPublicKey = session.getDaemonPublicKey()
-            ?: throw SecurityException("配对未返回 Daemon 公钥")
+            ?: throw SecurityException(tr(R.string.ui_pairing_did_not_return_daemon_public_k_df99c5))
         val controlRoomId = session.getRoomId()
-            ?: throw SecurityException("配对未返回控制房间 ID")
+            ?: throw SecurityException(tr(R.string.ui_pairing_not_returning_control_room_id_6f56f0))
         val epoch = session.getRevocationEpoch() ?: 0L
         val pinned = PinnedDevice(
             deviceId = qr.deviceId,
@@ -99,7 +99,7 @@ internal class RemoteClient(
     }
 
     suspend fun connect(device: PinnedDevice, timeoutMs: Long = 15_000L) {
-        val relayId = device.relayId ?: throw IllegalArgumentException("已配对设备缺少中继 ID")
+        val relayId = device.relayId ?: throw IllegalArgumentException(tr(R.string.ui_paired_device_is_missing_relay_id_44eee0))
         val endpointId = keyStore.loadOrCreateRoutingEndpointId()
         val relay = RelayClient(device.relayUrl, relayId, endpointId, relayIdentity)
         relayClient = relay
@@ -144,10 +144,10 @@ internal class RemoteClient(
                             } else false
                         }
                         if (wasActive) {
-                            failPendingRpcs(true, IllegalStateException("WebRTC 连接已中断，请确认请求结果后重试"))
+                            failPendingRpcs(true, IllegalStateException(tr(R.string.ui_webrtc_connection_has_been_interrupted_b69e05)))
                             if (!closed.get()) {
                                 mutableTransportMode.value = TransportMode.Relay
-                                if (!relayAvailable.get()) onDisconnected("WebRTC 与中继连接均已中断")
+                                if (!relayAvailable.get()) onDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
                             }
                         }
                     },
@@ -193,7 +193,7 @@ internal class RemoteClient(
                         }
                     }
                     "peer-offline" -> {
-                        val reason = "工作设备已离线"
+                        val reason = tr(R.string.ui_work_device_is_offline_18ad30)
                         relayAvailable.set(false)
                         if (!established.get()) {
                             failAuth(authDeferred, IllegalStateException(reason), webSocket)
@@ -203,7 +203,7 @@ internal class RemoteClient(
                         }
                     }
                     "peer-unavailable" -> {
-                        val reason = "工作设备当前不在线"
+                        val reason = tr(R.string.ui_the_work_device_is_currently_offline_3e69d6)
                         relayAvailable.set(false)
                         if (!established.get()) {
                             failAuth(authDeferred, IllegalStateException(reason), webSocket)
@@ -235,16 +235,16 @@ internal class RemoteClient(
                     failAuth(authDeferred, error, webSocket)
                     failAllRpcs(error)
                     if (established.get() && !closed.get()) {
-                        onDisconnected(error.message ?: "加密通道校验失败")
+                        onDisconnected(error.message ?: tr(R.string.ui_encrypted_channel_verification_failed_027cbb))
                     }
                 }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 val friendlyReason = when (code) {
-                    4012 -> "中继服务正在重启，正在重连"
-                    4008 -> "中继发送队列积压，正在重连"
-                    else -> reason.ifBlank { "远程连接已关闭" }
+                    4012 -> tr(R.string.ui_the_relay_service_is_restarting_and_re_01d99d)
+                    4008 -> tr(R.string.ui_the_relay_sending_queue_is_backlogged_06428b)
+                    else -> reason.ifBlank { tr(R.string.ui_remote_connection_closed_87ff4c) }
                 }
                 val error = IllegalStateException(friendlyReason)
                 relayAvailable.set(false)
@@ -254,7 +254,7 @@ internal class RemoteClient(
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                val message = if (response?.code == 401) "中继身份未注册或已撤销" else (t.message ?: "连接中继失败")
+                val message = if (response?.code == 401) tr(R.string.ui_the_relay_identity_is_not_registered_o_271b0d) else (t.message ?: tr(R.string.ui_failed_to_connect_to_relay_984175))
                 val error = if (response?.code == 401) ApiException(401, message) else IllegalStateException(message)
                 relayAvailable.set(false)
                 if (!authDeferred.isCompleted) authDeferred.completeExceptionally(error)
@@ -291,7 +291,7 @@ internal class RemoteClient(
                 } else {
                     val errObj = msg.optJSONObject("error")
                     val code = if (errObj?.optString("code") == "NOT_FOUND") 404 else 400
-                    waiter.completeExceptionally(ApiException(code, errObj?.optString("message", "远程请求失败") ?: "远程请求失败"))
+                    waiter.completeExceptionally(ApiException(code, errObj?.optString("message", tr(R.string.ui_remote_request_failed_3f77e4)) ?: tr(R.string.ui_remote_request_failed_3f77e4)))
                 }
             }
             "event" -> {
@@ -330,9 +330,9 @@ internal class RemoteClient(
     }
 
     private suspend fun callOverRelay(method: String, params: JSONObject = JSONObject(), timeoutMs: Long = 30_000L): JSONObject {
-        val activeSocket = socket ?: throw IllegalStateException("远程通道未连接")
-        val activeSession = e2eeSession ?: throw IllegalStateException("加密会话未建立")
-        check(relayAvailable.get()) { "加密中继当前不可用" }
+        val activeSocket = socket ?: throw IllegalStateException(tr(R.string.ui_remote_channel_not_connected_a7e9fd))
+        val activeSession = e2eeSession ?: throw IllegalStateException(tr(R.string.ui_encrypted_session_not_established_b6cb2f))
+        check(relayAvailable.get()) { tr(R.string.ui_encryption_relay_is_currently_unavaila_14872c) }
         val requestId = UUID.randomUUID().toString()
         val request = JSONObject()
             .put("kind", "request")
@@ -347,7 +347,7 @@ internal class RemoteClient(
                 for (frame in frames) {
                     if (!activeSocket.send(frame.toByteString())) {
                         activeSocket.close(1001, "Encrypted frame send failed")
-                        throw IllegalStateException("发送加密帧失败，请确认请求结果后重试")
+                        throw IllegalStateException(tr(R.string.ui_failed_to_send_encrypted_frame_please_494c55))
                     }
                 }
             }
@@ -527,7 +527,7 @@ internal class RemoteClient(
         directTransport?.close()
         directTransport = null
         scope.cancel()
-        failAllRpcs(IllegalStateException("连接已关闭"))
+        failAllRpcs(IllegalStateException(tr(R.string.ui_connection_closed_30f12a)))
         val oldSocket = socket
         socket = null
         e2eeSession?.close()

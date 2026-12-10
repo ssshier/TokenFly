@@ -369,7 +369,7 @@ internal fun QrCameraPreview(
                     cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) -> CameraSelector.DEFAULT_BACK_CAMERA
                     cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) -> CameraSelector.DEFAULT_FRONT_CAMERA
                     else -> {
-                        latestOnError("当前设备未检测到可用摄像头，请从相册选择二维码或使用手动输入")
+                        latestOnError(tr(R.string.ui_the_current_device_does_not_detect_an_5c50e1))
                         return@addListener
                     }
                 }
@@ -381,7 +381,7 @@ internal fun QrCameraPreview(
                     camera.cameraControl.enableTorch(torchEnabled)
                 }
             } catch (error: Exception) {
-                latestOnError(error.message ?: "无法启动相机扫码，请改用相册识别或手动输入")
+                latestOnError(error.message ?: tr(R.string.ui_unable_to_start_camera_scanning_please_9ab7ef))
             }
         }, ContextCompat.getMainExecutor(context))
 

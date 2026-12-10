@@ -130,9 +130,9 @@ internal interface TokenFlyClient {
     suspend fun discoverNativeSessions(agent: String? = null, workspace: String? = null, refresh: Boolean = false): NativeDiscoveryResponse =
         NativeDiscoveryResponse(nativeSessions = emptyList())
     suspend fun importNativeSession(candidate: NativeSessionCandidate): Session =
-        throw UnsupportedOperationException("不支持同步外部会话")
+        throw UnsupportedOperationException(tr(R.string.ui_synchronous_external_sessions_are_not_79bc4c))
     suspend fun importAllNativeSessions(agent: String? = null, workspace: String? = null, refresh: Boolean = false): BatchImportResponse =
-        throw UnsupportedOperationException("不支持批量同步外部会话")
+        throw UnsupportedOperationException(tr(R.string.ui_batch_synchronization_of_external_sess_e0b2ba))
     suspend fun deleteSession(sessionId: String) {}
     suspend fun create(
         agent: String,
@@ -143,7 +143,7 @@ internal interface TokenFlyClient {
     ): Session
     suspend fun setSessionConfig(sessionId: String, configId: String, value: String): Session
     suspend fun setPermissionMode(sessionId: String, mode: String): Session =
-        throw UnsupportedOperationException("不支持切换权限模式")
+        throw UnsupportedOperationException(tr(R.string.ui_switching_permission_mode_is_not_suppo_c80381))
     suspend fun prompt(
         sessionId: String,
         operationId: String,
@@ -159,11 +159,11 @@ internal interface TokenFlyClient {
     suspend fun file(path: String, workspace: String? = null): String
     suspend fun diff(workspace: String? = null): WorkspaceDiff
     suspend fun browseHostDirectories(path: String? = null, includeHidden: Boolean = false): HostDirectoryListing =
-        throw UnsupportedOperationException("不支持浏览 PC 目录")
+        throw UnsupportedOperationException(tr(R.string.ui_browsing_pc_directories_is_not_support_a40775))
     suspend fun registerWorkspace(path: String): Pair<String, List<String>> =
-        throw UnsupportedOperationException("不支持添加工作目录")
+        throw UnsupportedOperationException(tr(R.string.ui_adding_a_working_directory_is_not_supp_15a95d))
     suspend fun removeWorkspace(path: String): List<String> =
-        throw UnsupportedOperationException("不支持移除工作目录")
+        throw UnsupportedOperationException(tr(R.string.ui_removing_the_working_directory_is_not_c80c72))
     fun close() {}
 }
 
@@ -237,8 +237,8 @@ internal object SessionJsonParser {
                 val lacksDetails = toolCall == null || (!toolCall.has("rawInput") && !toolCall.has("locations") && !toolCall.has("content"))
                 Approval(
                     id = item.getString("id"),
-                    details = (toolCall?.toString(2) ?: "Agent 未提供操作详情") +
-                        if (lacksDetails) "\n\nAgent 未提供完整命令或路径，请谨慎确认。" else "",
+                    details = (toolCall?.toString(2) ?: tr(R.string.ui_agent_did_not_provide_operation_detail_bca7d3)) +
+                        if (lacksDetails) tr(R.string.ui_the_agent_did_not_provide_the_full_com_063599) else "",
                     options = List(options.length()) { optionIndex ->
                         val option = options.getJSONObject(optionIndex)
                         ApprovalOption(option.getString("optionId"), option.getString("name"), option.getString("kind"))
@@ -318,7 +318,7 @@ internal object SessionJsonParser {
                     agent = obj.getString("agent"),
                     agentSessionId = obj.getString("agentSessionId"),
                     workspace = obj.getString("workspace"),
-                    title = obj.optString("title", "外部会话"),
+                    title = obj.optString("title", tr(R.string.ui_external_session_5414fd)),
                     updatedAt = obj.optLong("updatedAt", 0L),
                     importedSessionId = obj.optString("importedSessionId").takeIf { it.isNotBlank() && it != "null" },
                 )

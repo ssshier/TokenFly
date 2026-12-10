@@ -23,13 +23,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +52,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -81,31 +93,51 @@ internal fun ConnectionBadge(
     val colors = LocalTokenFlyColors.current
     val (label, dot, text) = when (status) {
         ConnectionStatus.Online -> when {
-            !isRemote -> Triple("本机在线", colors.statusRunning, colors.statusAccentText)
-            transportMode == TransportMode.WebRtcDirect -> Triple("E2EE 直连", colors.statusRunning, colors.statusAccentText)
-            transportMode == TransportMode.WebRtcConnecting -> Triple("E2EE 在线", colors.statusRunning, colors.statusAccentText)
-            else -> Triple("E2EE 中继", colors.statusRunning, colors.statusAccentText)
+            !isRemote -> Triple(tr(R.string.ui_this_machine_is_online_880786), colors.statusRunning, colors.statusAccentText)
+            transportMode == TransportMode.WebRtcDirect -> Triple(tr(R.string.ui_e2ee_direct_connection_4921e7), colors.statusRunning, colors.statusAccentText)
+            transportMode == TransportMode.WebRtcConnecting -> Triple(tr(R.string.ui_e2ee_online_b4832f), colors.statusRunning, colors.statusAccentText)
+            else -> Triple(tr(R.string.ui_e2ee_relay_f4718b), colors.statusRunning, colors.statusAccentText)
         }
-        ConnectionStatus.Reconnecting -> Triple("正在重连…", colors.statusWarning, colors.statusWarning)
-        ConnectionStatus.Connecting -> Triple("连接中…", colors.statusWarning, colors.muted)
-        ConnectionStatus.Unpaired -> Triple("未连接", colors.faint, colors.muted)
+        ConnectionStatus.Reconnecting -> Triple(tr(R.string.ui_reconnecting_e35d50), colors.statusWarning, colors.statusWarning)
+        ConnectionStatus.Connecting -> Triple(tr(R.string.ui_connecting_ee9ebe), colors.statusWarning, colors.muted)
+        ConnectionStatus.Unpaired -> Triple(tr(R.string.ui_not_connected_3d5257), colors.faint, colors.muted)
     }
-    StatusPill(label, dot, text)
+    val icon = when (status) {
+        ConnectionStatus.Unpaired -> Icons.Default.Close
+        ConnectionStatus.Connecting, ConnectionStatus.Reconnecting -> Icons.Default.Refresh
+        ConnectionStatus.Online -> when {
+            !isRemote -> Icons.Default.Home
+            transportMode == TransportMode.WebRtcDirect -> Icons.Default.Share
+            transportMode == TransportMode.WebRtcConnecting -> Icons.Default.Refresh
+            else -> Icons.AutoMirrored.Filled.Send
+        }
+    }
+    StatusPill(label, dot, text, icon)
 }
 
 @Composable
-internal fun StatusPill(text: String, dotColor: Color, textColor: Color) {
+internal fun StatusPill(text: String, dotColor: Color, iconColor: Color, icon: ImageVector = Icons.Default.Check) {
     val colors = LocalTokenFlyColors.current
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(colors.subtle)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-        Text(text, color = textColor, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 40.dp)
+                .widthIn(min = 40.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(colors.subtle)
+                .clickable(role = Role.Button) { expanded = true }
+                .semantics { contentDescription = text }
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(16.dp))
+            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
+        }
+        TokenFlyPopupMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            TokenFlyPopupRow(title = text, onClick = { expanded = false })
+        }
     }
 }
 
@@ -129,13 +161,9 @@ internal fun ErrorBanner(
     ) {
         Text(text, color = colors.errorText, fontSize = 12.sp, modifier = Modifier.weight(1f))
         if (onDismiss != null) {
-            Text(
-                text = "关闭",
-                color = colors.errorText,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(onClick = onDismiss).padding(start = 8.dp),
-            )
+            IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_close_error_message_ee618f), tint = colors.errorText, modifier = Modifier.size(18.dp))
+            }
         }
     }
 }
@@ -148,27 +176,58 @@ internal fun agentLabel(agent: String): String = when (agent) {
 }
 
 internal fun sessionStatusLabel(session: Session): String =
-    if (session.status == "failed" && session.canAttemptResume && session.error.isNullOrBlank()) "历史已同步"
+    if (session.status == "failed" && session.canAttemptResume && session.error.isNullOrBlank()) tr(R.string.ui_history_has_been_synchronized_acc992)
     else statusLabel(session.status)
 
+@Composable
+internal fun SessionStatusIcon(session: Session, isOnline: Boolean, modifier: Modifier = Modifier) {
+    val colors = LocalTokenFlyColors.current
+    val historyOnly = session.status == "failed" && session.canAttemptResume && session.error.isNullOrBlank()
+    val label = when {
+        !isOnline -> tr(R.string.ui_the_device_is_not_online_the_status_is_a100e2)
+        session.approvals.isNotEmpty() -> tr(R.string.ui_waiting_for_confirmation_e5d218)
+        session.error != null && !historyOnly -> tr(R.string.ui_session_error_fc43b4)
+        else -> sessionStatusLabel(session)
+    }
+    val icon = when {
+        !isOnline -> Icons.Default.Close
+        session.approvals.isNotEmpty() || session.status == "waiting_approval" -> Icons.Default.Warning
+        historyOnly -> Icons.Default.Check
+        session.status == "failed" || session.status == "unknown" || session.error != null -> Icons.Default.Warning
+        session.status in setOf("starting", "dispatching") -> Icons.Default.Refresh
+        session.status == "running" -> Icons.Default.PlayArrow
+        session.status == "cancelling" -> Icons.Default.Close
+        session.status == "idle" -> Icons.Default.Check
+        else -> Icons.Default.Info
+    }
+    val tint = when {
+        !isOnline -> colors.statusWarning
+        (session.status in setOf("failed", "unknown") || session.error != null) && !historyOnly -> colors.errorText
+        session.approvals.isNotEmpty() || session.status == "waiting_approval" -> colors.statusWarning
+        session.status in setOf("starting", "dispatching", "running") -> colors.statusRunning
+        else -> colors.muted
+    }
+    Icon(icon, contentDescription = label, tint = tint, modifier = modifier.size(16.dp))
+}
+
 internal fun statusLabel(status: String): String = when (status) {
-    "starting" -> "启动中"
-    "idle" -> "空闲"
-    "dispatching" -> "正在交付"
-    "running" -> "运行中"
-    "waiting_approval" -> "等待确认"
-    "cancelling" -> "正在停止"
-    "failed" -> "Agent 已退出"
-    "unknown" -> "结果待确认"
-    else -> "状态未知"
+    "starting" -> tr(R.string.ui_starting_33439d)
+    "idle" -> tr(R.string.ui_free_dae661)
+    "dispatching" -> tr(R.string.ui_being_delivered_6969b7)
+    "running" -> tr(R.string.ui_running_1f0eb9)
+    "waiting_approval" -> tr(R.string.ui_waiting_for_confirmation_e5d218)
+    "cancelling" -> tr(R.string.ui_stopping_af4815)
+    "failed" -> tr(R.string.ui_agent_has_exited_7a9322)
+    "unknown" -> tr(R.string.ui_result_to_be_confirmed_400d8f)
+    else -> tr(R.string.ui_status_unknown_93e474)
 }
 
 internal fun configCategoryLabel(option: SessionConfigOption): String = when (option.category) {
-    "model" -> "模型"
-    "thought_level" -> "思考"
-    "mode" -> "模式"
-    "collaboration_mode" -> "协作"
-    "speed" -> "速度"
+    "model" -> tr(R.string.ui_model_c98e11)
+    "thought_level" -> tr(R.string.ui_think_8cf010)
+    "mode" -> tr(R.string.ui_mode_47a270)
+    "collaboration_mode" -> tr(R.string.ui_collaboration_19bf53)
+    "speed" -> tr(R.string.ui_speed_0e14d1)
     else -> option.name
 }
 
@@ -420,9 +479,9 @@ internal fun ConfigOptionPickerDialog(
 
     TokenFlySheetDialog(
         onDismissRequest = onDismiss,
-        title = "选择${configCategoryLabel(option)}",
+        title = tr(R.string.ui_select_5dc2d9, configCategoryLabel(option)),
         subtitle = option.description,
-        secondaryLabel = "取消",
+        secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
         onSecondaryClick = onDismiss,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
@@ -430,7 +489,7 @@ internal fun ConfigOptionPickerDialog(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("搜索选项…") },
+                    label = { Text(tr(R.string.ui_search_options_7f8160)) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth(),
@@ -465,7 +524,7 @@ internal fun ConfigOptionPickerDialog(
                         }
                         if (active) {
                             Spacer(Modifier.width(8.dp))
-                            Icon(Icons.Default.Check, contentDescription = "当前", tint = colors.ink, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.Check, contentDescription = tr(R.string.ui_current_cb62eb), tint = colors.ink, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

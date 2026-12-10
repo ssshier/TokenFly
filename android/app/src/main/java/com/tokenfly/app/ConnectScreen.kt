@@ -29,10 +29,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -52,6 +57,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -100,9 +107,9 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
         val parsed = runCatching { PairingQrParser.parse(trimmed) }
         if (parsed.isFailure) {
             scanFeedback = if (trimmed.startsWith("tokenfly://", ignoreCase = true)) {
-                parsed.exceptionOrNull()?.message ?: "配对二维码无效"
+                parsed.exceptionOrNull()?.message ?: tr(R.string.ui_invalid_pairing_qr_code_043cf5)
             } else {
-                "非 TokenFly 配对二维码，请扫描工作设备终端中的配对码"
+                tr(R.string.ui_non_tokenfly_pairing_qr_code_please_sc_3e1611)
             }
             return
         }
@@ -118,7 +125,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCameraPermission = granted
         if (!granted) {
-            cameraError = "未获得相机权限，可授予权限后扫码，或从相册选择二维码 / 手动输入链接"
+            cameraError = tr(R.string.ui_if_you_have_not_obtained_camera_permis_5e1147)
         } else {
             cameraError = null
             scanFeedback = null
@@ -132,7 +139,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                 runCatching { QrCodeDecoder.decodeFromUri(context, imageUri) }.getOrNull()
             }
             if (decoded == null) {
-                scanFeedback = "未在图片中识别到有效二维码"
+                scanFeedback = tr(R.string.ui_no_valid_qr_code_was_found_in_the_imag_040c4f)
             } else {
                 handleDiscoveredQr(decoded, fromCamera = false)
             }
@@ -159,9 +166,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
     ) {
         if (state.addingNewDevice) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-                TextButton(onClick = { model.cancelAddDevice() }) {
-                    Text("← 返回当前工作 PC", color = colors.statusAccentText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                }
+                BackIconButton(tr(R.string.ui_return_to_current_working_pc_7a826d), onClick = { model.cancelAddDevice() })
             }
         }
         Row(
@@ -171,32 +176,34 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
         ) {
             Column {
                 Text("TokenFly", color = colors.ink, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                Text("远程 Coding Agent 控制台", color = colors.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+                Text(tr(R.string.ui_remote_coding_agent_console_56702c), color = colors.muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
             }
-            TextButton(onClick = {
+            IconButton(onClick = {
                 val next = when (state.themeMode) {
                     ThemeMode.Dark -> ThemeMode.Light
                     ThemeMode.Light -> ThemeMode.System
                     ThemeMode.System -> ThemeMode.Dark
                 }
                 model.setThemeMode(next)
-            }, modifier = Modifier.floatingSurface(CircleShape)) {
-                Text(state.themeMode.label, color = colors.muted, fontSize = 12.sp)
+            }, modifier = Modifier.size(48.dp).floatingSurface(CircleShape).semantics {
+                contentDescription = tr(R.string.ui_switch_theme_current_03d120, state.themeMode.label)
+            }) {
+                ThemeModeGlyph(state.themeMode, colors.ink)
             }
         }
 
         Spacer(Modifier.height(if (compactHeight) 14.dp else 22.dp))
         if (BuildConfig.DEBUG) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TokenFlyOptionPill(label = "远程配对 (E2EE)", selected = mode == "remote", onClick = { mode = "remote" })
-                TokenFlyOptionPill(label = "本机开发", selected = mode == "local", onClick = { mode = "local" })
+                TokenFlyOptionPill(label = tr(R.string.ui_remote_pairing_e2ee_2f8aa2), selected = mode == "remote", onClick = { mode = "remote" })
+                TokenFlyOptionPill(label = tr(R.string.ui_native_development_33e832), selected = mode == "local", onClick = { mode = "local" })
             }
             Spacer(Modifier.height(if (compactHeight) 12.dp else 18.dp))
         }
 
         if (mode == "remote" || !BuildConfig.DEBUG) {
             if (state.pinnedDevices.isNotEmpty()) {
-                Text("已配对设备", color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text(tr(R.string.ui_paired_device_ed269d), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(10.dp))
                 state.pinnedDevices.forEach { device ->
                     Column(
@@ -210,7 +217,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(deviceDisplayName(device.deviceId, state.deviceAliases), color = colors.ink, fontWeight = FontWeight.Medium)
-                            StatusPill("E2EE 已固定", colors.statusAccent, colors.statusAccentText)
+                            StatusPill(tr(R.string.ui_e2ee_fixed_0a9321), colors.statusAccent, colors.statusAccentText, Icons.Default.Lock)
                         }
                         Text(
                             device.relayUrl,
@@ -225,7 +232,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                                 onClick = { model.removeDevice(device.deviceId) },
                                 enabled = state.connection != ConnectionStatus.Connecting,
                             ) {
-                                Text("移除", color = colors.muted)
+                                Text(tr(R.string.ui_remove_6135d4), color = colors.muted)
                             }
                             Spacer(Modifier.width(8.dp))
                             Button(
@@ -234,7 +241,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
                             ) {
-                                Text("连接", fontWeight = FontWeight.Medium)
+                                Text(tr(R.string.ui_connect_a55741), fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -242,9 +249,9 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                 Spacer(Modifier.height(16.dp))
             }
 
-            Text("配对新设备", color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr(R.string.ui_pair_a_new_device_4301c2), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "所有代码、运行环境和模型凭据均保留在你的工作设备；手机通过端到端加密通道连接，中继不持有解密密钥。",
+                tr(R.string.ui_all_code_runtime_environment_and_model_c1861c),
                 color = colors.muted,
                 fontSize = 12.sp,
                 lineHeight = 18.sp,
@@ -254,13 +261,13 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TokenFlyOptionPill(
-                    label = "扫码配对",
+                    label = tr(R.string.ui_scan_code_to_pair_3e7119),
                     selected = pairMethod == "scan",
                     onClick = { pairMethod = "scan" },
                     modifier = Modifier.testTag("pair_method_scan"),
                 )
                 TokenFlyOptionPill(
-                    label = "手动输入链接",
+                    label = tr(R.string.ui_manually_enter_link_3f798f),
                     selected = pairMethod == "manual",
                     onClick = { pairMethod = "manual" },
                     modifier = Modifier.testTag("pair_method_manual"),
@@ -283,10 +290,10 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("扫描工作设备终端二维码", color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(tr(R.string.ui_scan_the_qr_code_of_the_work_equipment_8ceb0e), color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         if (hasCameraPermission && cameraError == null && state.connection != ConnectionStatus.Connecting) {
                             Text(
-                                text = if (torchEnabled) "关闭手电" else "手电筒",
+                                text = if (torchEnabled) tr(R.string.ui_turn_off_flashlight_3c7bda) else tr(R.string.ui_flashlight_c389ea),
                                 color = colors.statusAccentText,
                                 fontSize = 12.sp,
                                 modifier = Modifier
@@ -297,7 +304,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         }
                     }
                     Text(
-                        "在电脑 Daemon 终端输入 pair 生成二维码，对准下方取景框即可自动开始配对。",
+                        tr(R.string.ui_enter_pair_in_the_computer_daemon_term_46e1d4),
                         color = colors.muted,
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
@@ -329,7 +336,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = colors.statusAccentText)
                                         Spacer(Modifier.height(10.dp))
-                                        Text("已识别二维码，正在建立加密连接…", color = colors.ink, fontSize = 13.sp)
+                                        Text(tr(R.string.ui_the_qr_code_has_been_recognized_and_th_5387a9), color = colors.ink, fontSize = 13.sp)
                                     }
                                 }
                             }
@@ -349,14 +356,14 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                                 verticalArrangement = Arrangement.Center,
                             ) {
                                 Text(
-                                    cameraError ?: "点击下方按钮开启相机扫码",
+                                    cameraError ?: tr(R.string.ui_click_the_button_below_to_enable_camer_09a2d6),
                                     color = colors.ink,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
                                     textAlign = TextAlign.Center,
                                 )
                                 Text(
-                                    "仅在配对扫描时调用相机，不会保存或上传视频画面",
+                                    tr(R.string.ui_the_camera_is_only_called_during_pairi_85af12),
                                     color = colors.muted,
                                     fontSize = 11.sp,
                                     textAlign = TextAlign.Center,
@@ -378,7 +385,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
                         ) {
-                            Text(if (hasCameraPermission) "重试相机扫码" else "开启相机扫码", fontWeight = FontWeight.Medium)
+                            Text(if (hasCameraPermission) tr(R.string.ui_retry_camera_scan_170e2c) else tr(R.string.ui_turn_on_camera_to_scan_qr_code_020dd8), fontWeight = FontWeight.Medium)
                         }
                         if (!hasCameraPermission && cameraError != null) {
                             TextButton(
@@ -388,7 +395,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                                 },
                                 modifier = Modifier.align(Alignment.CenterHorizontally),
                             ) {
-                                Text("前往系统设置授予相机权限", color = colors.muted, fontSize = 12.sp)
+                                Text(tr(R.string.ui_go_to_system_settings_to_grant_camera_fb357a), color = colors.muted, fontSize = 12.sp)
                             }
                         }
                     }
@@ -400,7 +407,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         modifier = Modifier.fillMaxWidth().height(44.dp).testTag("pick_qr_image_button"),
                         shape = CircleShape,
                     ) {
-                        Text("从相册选择二维码图片", color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(tr(R.string.ui_select_a_qr_code_picture_from_the_albu_934e87), color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
 
                     scanFeedback?.let { note ->
@@ -419,14 +426,14 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text("已读取设备 ${scannedPayload.deviceId.take(8)}…", color = colors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text(tr(R.string.ui_read_device_d23060, scannedPayload.deviceId.take(8)), color = colors.ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                                 Text(scannedPayload.relayUrl, color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            TextButton(
+                            IconButton(
                                 onClick = { model.pairAndConnect(qrUri, registrationToken, activeRelayOverride()) },
                                 enabled = state.connection != ConnectionStatus.Connecting,
                             ) {
-                                Text("重连配对", color = colors.statusAccentText, fontSize = 12.sp)
+                                Icon(Icons.Default.Refresh, contentDescription = tr(R.string.ui_reconnect_and_pair_05612b), tint = colors.statusAccentText)
                             }
                         }
                     }
@@ -436,9 +443,9 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         onClick = { showRelayConfig = !showRelayConfig },
                         modifier = Modifier.align(Alignment.Start),
                     ) {
-                        val relaySummary = relayOverrideInput.trim().takeIf { useRelayOverride && it.isNotEmpty() } ?: "跟随二维码"
+                        val relaySummary = relayOverrideInput.trim().takeIf { useRelayOverride && it.isNotEmpty() } ?: tr(R.string.ui_follow_the_qr_code_824080)
                         Text(
-                            text = if (showRelayConfig) "收起自定义中继域名" else "自定义 Relay 域名（$relaySummary）",
+                            text = if (showRelayConfig) tr(R.string.ui_collapse_custom_relay_domain_name_63be6c) else tr(R.string.ui_customized_relay_domain_name_f3c102, relaySummary),
                             color = colors.muted,
                             fontSize = 12.sp,
                         )
@@ -460,7 +467,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         modifier = Modifier.align(Alignment.Start),
                     ) {
                         Text(
-                            if (showTokenField) "收起中继注册令牌" else "自托管中继注册令牌（首次登记可选）",
+                            if (showTokenField) tr(R.string.ui_collapse_relay_registration_token_013d68) else tr(R.string.ui_self_hosted_relay_registration_token_o_1335d8),
                             color = colors.muted,
                             fontSize = 12.sp,
                         )
@@ -469,7 +476,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         OutlinedTextField(
                             value = registrationToken,
                             onValueChange = { registrationToken = it.trim().lowercase().take(64) },
-                            label = { Text("中继注册令牌（64 位十六进制，可选）") },
+                            label = { Text(tr(R.string.ui_relay_registration_token_64_bit_hex_op_638358)) },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
@@ -480,7 +487,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                 OutlinedTextField(
                     value = qrUri,
                     onValueChange = { qrUri = it },
-                    label = { Text("配对链接 (tokenfly://pair?...)") },
+                    label = { Text(tr(R.string.ui_pairing_link_tokenfly_pair_e361ea)) },
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth().testTag("manual_qr_uri_input"),
                 )
@@ -488,7 +495,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                 OutlinedTextField(
                     value = registrationToken,
                     onValueChange = { registrationToken = it.trim().lowercase().take(64) },
-                    label = { Text("中继注册令牌（首次登记可选）") },
+                    label = { Text(tr(R.string.ui_relay_registration_token_optional_for_b707fc)) },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -514,7 +521,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                     if (state.connection == ConnectionStatus.Connecting) {
                         CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.onPrimaryAction)
                     } else {
-                        Text("开始加密配对", fontWeight = FontWeight.Medium)
+                        Text(tr(R.string.ui_start_encrypted_pairing_b799d0), fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -529,13 +536,13 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         .border(1.dp, colors.statusAccent, RoundedCornerShape(16.dp))
                         .padding(16.dp),
                 ) {
-                    Text("安全核对码（请在工作设备确认）", color = colors.statusAccentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(tr(R.string.ui_security_verification_code_please_conf_bbd65d), color = colors.statusAccentText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(6.dp))
                     SelectionContainer {
                         Text(code, color = colors.ink, fontFamily = FontFamily.Monospace, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(
-                        "确认手机与工作设备终端显示同一核对码后，在工作设备输入 confirm 完成授权。",
+                        tr(R.string.ui_after_confirming_that_the_mobile_phone_77982b),
                         color = colors.muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 6.dp),
@@ -546,14 +553,14 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
             state.error?.let { err ->
                 ErrorBanner(err)
                 LaunchedEffect(err) {
-                    if (err.contains("注册") || err.contains("401") || err.contains("403")) {
+                    if (err.contains("注册") || err.contains(tr(R.string.ui_the_relay_identity_is_not_registered_o_271b0d)) || err.contains("401") || err.contains("403")) {
                         showTokenField = true
                     }
                 }
             }
         } else {
-            Text("本机开发连接", color = colors.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Text("选择模拟器或 USB 调试连接，输入 Daemon 本次启动显示的连接令牌。", color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+            Text(tr(R.string.ui_native_development_connection_1b120b), color = colors.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(tr(R.string.ui_select_the_emulator_or_usb_debugging_c_b4bdc5), color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DevEndpoint.entries.forEach { choice ->
@@ -564,7 +571,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
             OutlinedTextField(
                 value = port,
                 onValueChange = { port = it.filter(Char::isDigit).take(5) },
-                label = { Text("端口") },
+                label = { Text(tr(R.string.ui_port_e71ac3)) },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -573,7 +580,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
             OutlinedTextField(
                 value = token,
                 onValueChange = { token = it.trim().lowercase().take(64) },
-                label = { Text("连接令牌") },
+                label = { Text(tr(R.string.ui_connection_token_de228f)) },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -590,10 +597,10 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                 if (state.connection == ConnectionStatus.Connecting) {
                     CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.onPrimaryAction)
                 } else {
-                    Text("连接", fontWeight = FontWeight.Medium)
+                    Text(tr(R.string.ui_connect_a55741), fontWeight = FontWeight.Medium)
                 }
             }
-            Text("此调试连接仅限模拟器或 adb reverse。", color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp))
+            Text(tr(R.string.ui_this_debug_connection_is_for_emulator_7ff09e), color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp))
         }
     }
 }
@@ -618,8 +625,8 @@ private fun RelayOverrideCard(
         OutlinedTextField(
             value = relayInput,
             onValueChange = onRelayInputChange,
-            label = { Text("Relay 中继域名（可选）") },
-            placeholder = { Text("例如 relay.example.com") },
+            label = { Text(tr(R.string.ui_relay_relay_domain_name_optional_e98079)) },
+            placeholder = { Text(tr(R.string.ui_for_example_relay_example_com_32729b)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("connect_relay_domain_input"),
         )
@@ -632,7 +639,7 @@ private fun RelayOverrideCard(
         ) {
             Checkbox(checked = useOverride, onCheckedChange = onToggleOverride)
             Text(
-                text = "优先使用此域名覆盖二维码中的中继地址（默认 wss://）",
+                text = tr(R.string.ui_prioritize_using_this_domain_name_to_o_f320b3),
                 color = colors.muted,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,

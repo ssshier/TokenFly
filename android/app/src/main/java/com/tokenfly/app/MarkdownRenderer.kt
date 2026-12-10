@@ -26,13 +26,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -70,7 +71,7 @@ internal fun sanitizeRenderText(raw: String): String {
 internal fun parseSafeMarkdown(rawInput: String): List<MarkdownBlock> {
     val sanitized = sanitizeRenderText(rawInput)
     val input = if (sanitized.length > MAX_PARSE_CHARS) {
-        sanitized.take(MAX_PARSE_CHARS) + "\n\n… [内容过长，已截断]"
+        sanitized.take(MAX_PARSE_CHARS) + tr(R.string.ui_content_truncated_3944d9)
     } else {
         sanitized
     }
@@ -245,21 +246,21 @@ private fun CodeBlockCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = (language.ifEmpty { "code" }) + " · $lineCount 行",
+                text = (language.ifEmpty { "code" }) + tr(R.string.ui_ok_befa22, lineCount),
                 color = colors.muted,
                 fontSize = 11.sp,
                 fontFamily = FontFamily.Monospace,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "复制",
+                    text = tr(R.string.ui_copy_63d90d),
                     color = colors.statusAccentText,
                     fontSize = 11.sp,
                     modifier = Modifier.clickable { clipboard.setText(AnnotatedString(code)) },
                 )
                 if (truncated && onOpenFull != null) {
                     Text(
-                        text = "查看全部",
+                        text = tr(R.string.ui_view_all_fa2ff3),
                         color = colors.ink,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -286,7 +287,7 @@ private fun CodeBlockCard(
         }
         if (truncated && onOpenFull != null) {
             Text(
-                text = "代码块较长，点击右上角「查看全部」独立浏览",
+                text = tr(R.string.ui_the_code_block_is_long_click_view_all_ddbac2),
                 color = colors.muted,
                 fontSize = 11.sp,
                 modifier = Modifier
@@ -318,17 +319,17 @@ internal fun CodePreviewDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "关闭", tint = colors.ink)
+                        Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_close_3fd47e), tint = colors.ink)
                     }
                     Text(
-                        text = (language.ifEmpty { "代码预览" }) + " · ${lines.size} 行",
+                        text = (language.ifEmpty { tr(R.string.ui_code_preview_f30a3e) }) + tr(R.string.ui_ok_befa22, lines.size),
                         color = colors.ink,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 15.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(code)) }) {
-                        Text("复制全部", color = colors.statusAccentText)
+                    IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.semantics { contentDescription = tr(R.string.ui_copy_all_code_140b11) }) {
+                        CopyGlyph(colors.statusAccentText)
                     }
                 }
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.border))

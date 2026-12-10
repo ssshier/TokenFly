@@ -34,28 +34,28 @@ internal class RelayClient(
         .build()
 
     init {
-        require(expectedRelayId.matches(Regex("[0-9a-f]{32}"))) { "中继 ID 格式不正确" }
-        require(endpointId.matches(Regex("[0-9a-f]{32}"))) { "端点 ID 格式不正确" }
+        require(expectedRelayId.matches(Regex("[0-9a-f]{32}"))) { tr(R.string.ui_relay_id_format_is_incorrect_f437a2) }
+        require(endpointId.matches(Regex("[0-9a-f]{32}"))) { tr(R.string.ui_endpoint_id_format_is_incorrect_98ad03) }
         val parsed = URI(relayUrl.trim())
         val scheme = parsed.scheme?.lowercase()
         val host = parsed.host?.lowercase().orEmpty()
         val isSecure = scheme == "https" || scheme == "wss"
         val isLoopback = (scheme == "http" || scheme == "ws") && host in setOf("127.0.0.1", "localhost", "10.0.2.2")
         require((isSecure || isLoopback) && parsed.userInfo == null && parsed.fragment == null && host.isNotEmpty()) {
-            "中继地址仅支持 https://、wss:// 或本机回环调试地址"
+            tr(R.string.ui_relay_addresses_only_support_https_wss_246569)
         }
         val httpScheme = if (isSecure) "https" else "http"
         val wsScheme = if (isSecure) "wss" else "ws"
         val portPart = if (parsed.port > 0) ":${parsed.port}" else ""
         val path = parsed.rawPath?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: ""
         httpBase = "$httpScheme://$host$portPart$path".toHttpUrlOrNull()
-            ?: throw IllegalArgumentException("无效的中继地址")
+            ?: throw IllegalArgumentException(tr(R.string.ui_invalid_relay_address_2f51e0))
         wsBase = "$wsScheme://$host$portPart$path"
     }
 
     suspend fun register(adminToken: String) {
         val cleanToken = adminToken.trim().lowercase()
-        require(cleanToken.matches(Regex("[0-9a-f]{64}"))) { "注册令牌格式不正确（需要 64 位十六进制）" }
+        require(cleanToken.matches(Regex("[0-9a-f]{64}"))) { tr(R.string.ui_registration_token_format_is_incorrect_90f388) }
         val publicKeyHex = identity.publicKey().relayHex()
         val challenge = postChallenge(
             path = "/v1/registrations/challenge",
@@ -69,12 +69,12 @@ internal class RelayClient(
             body = JSONObject().put("challengeId", challenge.challengeId).put("signature", signature),
             adminToken = cleanToken,
         )
-        check(result.optBoolean("registered", false)) { "中继注册响应无效" }
+        check(result.optBoolean("registered", false)) { tr(R.string.ui_invalid_relay_registration_response_1a43f3) }
     }
 
     suspend fun openRoomSocket(roomId: String, role: String = "b", listener: WebSocketListener): WebSocket {
-        require(roomId.matches(Regex("[0-9a-f]{32}"))) { "房间 ID 无效" }
-        require(role == "a" || role == "b") { "角色无效" }
+        require(roomId.matches(Regex("[0-9a-f]{32}"))) { tr(R.string.ui_invalid_room_id_ad1aee) }
+        require(role == "a" || role == "b") { tr(R.string.ui_invalid_role_fd8263) }
         val challenge = postChallenge(
             path = "/v1/connections/challenge",
             body = JSONObject().put("endpointId", endpointId).put("roomId", roomId).put("role", role),
@@ -105,13 +105,13 @@ internal class RelayClient(
     private suspend fun postChallenge(path: String, body: JSONObject, adminToken: String? = null): RelayChallenge {
         val value = postJson(path, body, adminToken)
         if (value.optString("relayId") != expectedRelayId) {
-            throw SecurityException("中继身份与预期不匹配")
+            throw SecurityException(tr(R.string.ui_relay_identity_does_not_match_expected_d2c2f5))
         }
         val challengeId = value.optString("challengeId")
         val nonce = value.optString("nonce")
         val expiresIn = value.optLong("expiresInMs", -1L)
         if (!challengeId.matches(Regex("[0-9a-f]{32}")) || !nonce.matches(Regex("[0-9a-f]{64}")) || expiresIn !in 1..300_000) {
-            throw IllegalStateException("中继挑战响应格式无效")
+            throw IllegalStateException(tr(R.string.ui_invalid_relay_challenge_response_forma_65cf96))
         }
         return RelayChallenge(challengeId, nonce)
     }
@@ -129,11 +129,11 @@ internal class RelayClient(
         }
         client.newCall(reqBuilder.build()).execute().use { response ->
             val raw = response.body?.bytes() ?: ByteArray(0)
-            if (raw.size > 8 * 1024) throw IllegalStateException("中继响应体积过大")
+            if (raw.size > 8 * 1024) throw IllegalStateException(tr(R.string.ui_relay_response_size_is_too_large_67691a))
             val text = if (raw.isEmpty()) "{}" else raw.toString(Charsets.UTF_8)
             val parsed = JSONObject(text)
             if (!response.isSuccessful) {
-                throw RelayException(response.code, parsed.optString("error", "中继请求失败 (${response.code})"))
+                throw RelayException(response.code, parsed.optString("error", tr(R.string.ui_relay_request_failed_56f9cf, response.code)))
             }
             parsed
         }

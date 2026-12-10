@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -82,16 +85,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-private enum class HomeTab(val label: String) {
-    Active("最近"),
-    Archived("已归档"),
-    Devices("设备"),
+private enum class HomeTab(private val labelProvider: () -> String) {
+    Active({ tr(R.string.ui_recently_997a5e) }),
+    Archived({ tr(R.string.ui_archived_82395d) }),
+    Devices({ tr(R.string.ui_equipment_e15064) });
+    val label get() = labelProvider()
 }
 
-private enum class SessionFilter(val label: String) {
-    All("全部"),
-    Active("运行中"),
-    Attention("异常"),
+private enum class SessionFilter(private val labelProvider: () -> String) {
+    All({ tr(R.string.ui_all_5c55a6) }),
+    Active({ tr(R.string.ui_running_1f0eb9) }),
+    Attention({ tr(R.string.ui_abnormal_428fb8) });
+    val label get() = labelProvider()
 }
 
 private data class NewSessionSeed(
@@ -151,7 +156,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.width(300.dp), drawerContainerColor = colors.canvas) {
+            ModalDrawerSheet(modifier = Modifier.width(300.dp), drawerContainerColor = if (colors.isDark) colors.raisedSurface else colors.canvas) {
                 Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
                     Text("TokenFly", color = colors.ink, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 20.dp, bottom = 12.dp))
                     if (state.pinnedDevices.isNotEmpty()) {
@@ -160,9 +165,9 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("工作设备 (${state.pinnedDevices.size})", color = colors.muted, fontSize = 12.sp)
+                            Text(tr(R.string.ui_work_equipment_5ee40d, state.pinnedDevices.size), color = colors.muted, fontSize = 12.sp)
                             Text(
-                                text = "+ 添加",
+                                text = tr(R.string.ui_add_42bb5c),
                                 color = colors.statusAccentText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -175,7 +180,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(if (isCurrent) colors.subtle else colors.canvas)
+                                    .background(if (isCurrent) colors.subtle else Color.Transparent)
                                     .clickable {
                                         scope.launch { drawer.close() }
                                         model.switchDevice(device)
@@ -193,10 +198,11 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                Text(
-                                    text = if (isCurrent) "当前" else "切换",
-                                    color = if (isCurrent) colors.statusAccentText else colors.muted,
-                                    fontSize = 11.sp,
+                                Icon(
+                                    if (isCurrent) Icons.Default.Check else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = if (isCurrent) tr(R.string.ui_current_device_c68978) else tr(R.string.ui_switch_device_28465d),
+                                    tint = if (isCurrent) colors.statusAccentText else colors.muted,
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -205,11 +211,17 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                     HomeTab.entries.forEach { tab ->
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                                .background(if (activeTab == tab) colors.subtle else colors.canvas)
+                                .background(if (activeTab == tab) colors.subtle else Color.Transparent)
                                 .clickable { activeTab = tab; filter = SessionFilter.All; scope.launch { drawer.close() } }
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            when (tab) {
+                                HomeTab.Active -> HomeOutlineGlyph(colors.ink)
+                                HomeTab.Archived -> ArchiveGlyph(colors.ink, restore = false)
+                                HomeTab.Devices -> LaptopGlyph(colors.ink)
+                            }
+                            Spacer(Modifier.width(12.dp))
                             Text(tab.label, color = colors.ink, fontSize = 16.sp, fontWeight = if (activeTab == tab) FontWeight.SemiBold else FontWeight.Normal)
                         }
                     }
@@ -228,7 +240,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                     ) {
                         WorkspaceGlyph(if (state.connection == ConnectionStatus.Online) colors.ink else colors.faint)
                         Text(
-                            text = "工作区",
+                            text = tr(R.string.ui_workspace_379798),
                             color = if (state.connection == ConnectionStatus.Online) colors.ink else colors.faint,
                             fontSize = 15.sp,
                         )
@@ -245,11 +257,11 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Icon(Icons.Default.Settings, contentDescription = null, tint = colors.ink, modifier = Modifier.size(20.dp))
-                        Text("设置", color = colors.ink, fontSize = 15.sp)
+                        SettingsOutlineGlyph(colors.ink)
+                        Text(tr(R.string.ui_settings_df3d58), color = colors.ink, fontSize = 15.sp)
                     }
                     Spacer(Modifier.height(14.dp))
-                    Text("最近会话", color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+                    Text(tr(R.string.ui_recent_conversations_807883), color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
                     LazyColumn(Modifier.weight(1f)) {
                         items(state.sessions.filterNot { it.id in state.archivedIds }.sortedByDescending { it.id in state.pinnedSessionIds }.take(20), key = { it.id }) { session ->
                             Text(
@@ -312,19 +324,19 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             StripSegmentText(
-                                label = "全部",
+                                label = tr(R.string.ui_all_5c55a6),
                                 selected = activeTab == HomeTab.Active && filter == SessionFilter.All,
                                 onClick = { activeTab = HomeTab.Active; filter = SessionFilter.All },
                             )
                             if (pendingApprovalsCount > 0 || filter == SessionFilter.Active) {
                                 StripSegmentText(
-                                    label = if (pendingApprovalsCount > 0) "运行 ($pendingApprovalsCount)" else "运行中",
+                                    label = if (pendingApprovalsCount > 0) tr(R.string.ui_run_ec2da7, pendingApprovalsCount) else tr(R.string.ui_running_1f0eb9),
                                     selected = activeTab == HomeTab.Active && filter == SessionFilter.Active,
                                     onClick = { activeTab = HomeTab.Active; filter = if (filter == SessionFilter.Active) SessionFilter.All else SessionFilter.Active },
                                 )
                             }
                             StripSegmentText(
-                                label = "已归档",
+                                label = tr(R.string.ui_archived_82395d),
                                 selected = activeTab == HomeTab.Archived,
                                 onClick = { activeTab = if (activeTab == HomeTab.Archived) HomeTab.Active else HomeTab.Archived },
                             )
@@ -353,7 +365,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 Icon(Icons.Default.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                     if (searchQuery.isEmpty()) {
-                                        Text("搜索会话标题、目录或 Agent…", color = colors.muted, fontSize = 14.sp)
+                                        Text(tr(R.string.ui_search_session_title_table_of_contents_8bdcd1), color = colors.muted, fontSize = 14.sp)
                                     }
                                     BasicTextField(
                                         value = searchQuery,
@@ -370,7 +382,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                     },
                                     modifier = Modifier.size(26.dp),
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = "关闭搜索", tint = colors.muted, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_close_search_ab008e), tint = colors.muted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -383,7 +395,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = if (activeTab == HomeTab.Archived) "已归档" else "项目",
+                                text = if (activeTab == HomeTab.Archived) tr(R.string.ui_archived_82395d) else tr(R.string.ui_project_79f326),
                                 color = colors.ink,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
@@ -407,25 +419,28 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                         .clickable { model.setSessionGroupBy(nextGroupBy) }
                                         .padding(horizontal = 6.dp, vertical = 3.dp),
                                 )
-                                Text(
-                                    text = "同步近${state.retentionDays}天会话",
-                                    color = colors.muted,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = state.connection == ConnectionStatus.Online) {
-                                            showNativeSync = true
-                                            model.discoverNativeSessions(refresh = false)
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 3.dp),
-                                )
+                                IconButton(
+                                    enabled = state.connection == ConnectionStatus.Online,
+                                    onClick = {
+                                        showNativeSync = true
+                                        model.discoverNativeSessions(refresh = false)
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = tr(R.string.ui_synchronize_sessions_in_the_past_days_07175c, state.retentionDays),
+                                        tint = if (state.connection == ConnectionStatus.Online) colors.ink else colors.faint,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
                             }
                         }
                     }
 
                     if (pendingApprovalsCount > 0 && activeTab == HomeTab.Active) {
                         item(key = "pending_banner") {
-                            Text("$pendingApprovalsCount 个会话等待确认", color = colors.statusWarning, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
+                            Text(plural(R.plurals.sessions_waiting_for_confirmation, pendingApprovalsCount, pendingApprovalsCount), color = colors.statusWarning, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp))
                         }
                     }
 
@@ -435,9 +450,9 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(
                                         text = when {
-                                            searchQuery.isNotBlank() -> "未找到匹配的会话"
-                                            activeTab == HomeTab.Archived -> "没有已归档会话"
-                                            else -> "准备好了，随时开始"
+                                            searchQuery.isNotBlank() -> tr(R.string.ui_no_matching_session_found_e445aa)
+                                            activeTab == HomeTab.Archived -> tr(R.string.ui_no_archived_conversations_764615)
+                                            else -> tr(R.string.ui_ready_start_anytime_22a30e)
                                         },
                                         color = colors.ink,
                                         fontSize = 18.sp,
@@ -445,9 +460,9 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                     )
                                     Text(
                                         text = when {
-                                            searchQuery.isNotBlank() -> "试试更换关键词或清除 Agent 筛选"
-                                            activeTab == HomeTab.Archived -> "归档的会话会保存在这里"
-                                            else -> "使用下方输入框发起任务，或点击「同步近${state.retentionDays}天会话」"
+                                            searchQuery.isNotBlank() -> tr(R.string.ui_try_changing_keywords_or_clearing_agen_0885dc)
+                                            activeTab == HomeTab.Archived -> tr(R.string.ui_archived_conversations_will_be_saved_h_639204)
+                                            else -> tr(R.string.ui_use_the_input_box_below_to_initiate_a_e9275f, state.retentionDays)
                                         },
                                         color = colors.muted,
                                         fontSize = 13.sp,
@@ -542,11 +557,11 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FloatingIconButton(Icons.Default.Menu, "打开导航", onClick = { scope.launch { drawer.open() } })
+                    FloatingIconButton(Icons.Default.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
 
                     Box(contentAlignment = Alignment.Center) {
                         val currentAgentFilter = selectedAgentFilter
-                        val agentDisplay = if (currentAgentFilter == null) "全部 Agent" else agentLabel(currentAgentFilter)
+                        val agentDisplay = if (currentAgentFilter == null) tr(R.string.ui_all_agents_faac9c) else agentLabel(currentAgentFilter)
                         Row(
                             modifier = Modifier
                                 .height(44.dp)
@@ -557,7 +572,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "筛选 Agent", tint = colors.muted, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
                         }
                         TokenFlyPopupMenu(
                             expanded = showAgentMenu,
@@ -565,7 +580,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             modifier = Modifier.widthIn(min = 210.dp),
                         ) {
                             TokenFlyPopupRow(
-                                title = "全部 Agent",
+                                title = tr(R.string.ui_all_agents_faac9c),
                                 trailing = if (selectedAgentFilter == null) {
                                     { Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
                                 } else null,
@@ -606,7 +621,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         ) {
                             Icon(
                                 Icons.Default.Search,
-                                contentDescription = "搜索会话",
+                                contentDescription = tr(R.string.ui_search_session_feb955),
                                 tint = if (searchVisible) colors.statusAccentText else colors.ink,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -633,7 +648,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.ink)
-                            Text("正在处理请求…", color = colors.inkSoft, fontSize = 12.sp)
+                            Text(tr(R.string.ui_processing_request_a19730), color = colors.inkSoft, fontSize = 12.sp)
                         }
                     }
                     state.error?.let { err ->
@@ -659,7 +674,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         .clickable(enabled = composerEnabled) {
                             newSessionSeed = NewSessionSeed(agent = selectedAgentFilter)
                         }
-                        .semantics { contentDescription = "新建会话" }
+                        .semantics { contentDescription = tr(R.string.ui_new_session_58e21b) }
                         .padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -671,7 +686,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                     }
                     val targetName = selectedAgentFilter?.let { agentLabel(it) } ?: "Agent"
                     Text(
-                        text = "向 $targetName 提问 / 新建任务…",
+                        text = tr(R.string.ui_ask_a_question_create_a_new_task_e6e526, targetName),
                         color = colors.muted,
                         fontSize = 15.sp,
                         maxLines = 1,
@@ -790,16 +805,13 @@ private fun DeviceEnvPill(
         ConnectionStatus.Reconnecting, ConnectionStatus.Connecting -> colors.statusWarning
         ConnectionStatus.Unpaired -> colors.faint
     }
-    val label = if (state.isRemote) {
-        "${deviceDisplayName(state.activeDeviceId, state.deviceAliases)} · 切换"
-    } else {
-        "本机 · 切换"
-    }
+    val label = if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else tr(R.string.ui_local_machine_8a94c4)
     Row(
         modifier = Modifier
             .clip(CircleShape)
             .background(colors.subtle)
             .clickable(onClick = onClick)
+            .semantics { contentDescription = tr(R.string.ui_switch_working_device_825461, label) }
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -814,6 +826,7 @@ private fun DeviceEnvPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.muted, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -824,14 +837,12 @@ private fun NewSessionButton(enabled: Boolean, onClick: () -> Unit) {
         onClick = onClick,
         enabled = enabled,
         shape = CircleShape,
-        modifier = Modifier.height(50.dp).semantics { contentDescription = "新建会话" },
-        contentPadding = PaddingValues(horizontal = 20.dp),
+        modifier = Modifier.size(50.dp).semantics { contentDescription = tr(R.string.ui_new_session_58e21b) },
+        contentPadding = PaddingValues(0.dp),
         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
     ) {
-        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(19.dp))
-        Spacer(Modifier.width(8.dp))
-        Text("新建", fontWeight = FontWeight.SemiBold)
+        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -852,12 +863,8 @@ private fun SessionRow(
     val showActiveDot = when {
         stale -> false
         session.approvals.isNotEmpty() || session.status == "waiting_approval" -> true
-        session.status in setOf("running", "dispatching", "starting") -> true
+        session.status in setOf("running", "dispatching", "starting", "cancelling") -> true
         else -> false
-    }
-    val dotColor = when {
-        session.approvals.isNotEmpty() || session.status == "waiting_approval" -> colors.statusWarning
-        else -> colors.statusAccent
     }
 
     Row(
@@ -878,31 +885,24 @@ private fun SessionRow(
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        if (isWarning || session.error != null) {
-            WarningTriangleGlyph(colors.errorText)
-            Spacer(Modifier.width(6.dp))
-        } else if (showActiveDot) {
-            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
-            Spacer(Modifier.width(6.dp))
-        } else if (stale && session.status in setOf("starting", "dispatching", "running", "waiting_approval", "cancelling")) {
-            Text("未更新", color = colors.muted, fontSize = 11.sp)
+        if (isWarning || session.error != null || showActiveDot ||
+            (stale && session.status in setOf("starting", "dispatching", "running", "waiting_approval", "cancelling"))
+        ) {
+            SessionStatusIcon(session, isOnline = !stale)
             Spacer(Modifier.width(6.dp))
         }
         IconButton(
             onClick = onTogglePin,
-            modifier = Modifier.size(32.dp).semantics { contentDescription = "${if (pinned) "取消置顶" else "置顶"} ${session.title}" },
+            modifier = Modifier.size(32.dp).semantics { contentDescription = if (pinned) tr(R.string.ui_unpin_644542, session.title) else tr(R.string.ui_pin_2dae28, session.title) },
         ) {
             PinGlyph(if (pinned) colors.statusAccentText else colors.faint, pinned)
         }
-        Text(
-            text = if (archived) "恢复" else "归档",
-            color = colors.faint,
-            fontSize = 11.sp,
-            modifier = Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClick = onToggleArchive)
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        )
+        IconButton(
+            onClick = onToggleArchive,
+            modifier = Modifier.size(36.dp).semantics { contentDescription = if (archived) tr(R.string.ui_restore_5dfea5, session.title) else tr(R.string.ui_archive_dd86ac, session.title) },
+        ) {
+            ArchiveGlyph(colors.faint, restore = archived)
+        }
     }
 }
 
@@ -942,7 +942,7 @@ private fun SessionGroupHeader(
         Spacer(Modifier.width(8.dp))
         Icon(
             imageVector = if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
-            contentDescription = if (collapsed) "展开" else "收起",
+            contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
             tint = colors.muted,
             modifier = Modifier.size(18.dp),
         )
@@ -951,7 +951,7 @@ private fun SessionGroupHeader(
             IconButton(
                 onClick = onQuickNew,
                 enabled = canCreate,
-                modifier = Modifier.size(32.dp).semantics { contentDescription = "在 ${group.title} 新建会话" },
+                modifier = Modifier.size(32.dp).semantics { contentDescription = tr(R.string.ui_create_a_new_session_at_3a5880, group.title) },
             ) {
                 ComposeBoxGlyph(if (canCreate) colors.muted else colors.faint)
             }
@@ -1001,7 +1001,7 @@ private fun SessionSubgroupHeader(
         Spacer(Modifier.width(6.dp))
         Icon(
             imageVector = if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
-            contentDescription = if (collapsed) "展开" else "收起",
+            contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
             tint = colors.muted,
             modifier = Modifier.size(16.dp),
         )
@@ -1010,7 +1010,7 @@ private fun SessionSubgroupHeader(
             IconButton(
                 onClick = onQuickNew,
                 enabled = canCreate,
-                modifier = Modifier.size(30.dp).semantics { contentDescription = "在 ${subgroup.title} 新建会话" },
+                modifier = Modifier.size(30.dp).semantics { contentDescription = tr(R.string.ui_create_a_new_session_at_3a5880, subgroup.title) },
             ) {
                 ComposeBoxGlyph(if (canCreate) colors.muted else colors.faint)
             }
@@ -1088,22 +1088,6 @@ private fun ComposeBoxGlyph(color: Color) {
 }
 
 @Composable
-private fun WarningTriangleGlyph(color: Color) {
-    Canvas(Modifier.size(16.dp)) {
-        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val tri = Path().apply {
-            moveTo(size.width * 0.50f, size.height * 0.14f)
-            lineTo(size.width * 0.90f, size.height * 0.84f)
-            lineTo(size.width * 0.10f, size.height * 0.84f)
-            close()
-        }
-        drawPath(tri, color, style = stroke)
-        drawLine(color, Offset(size.width * 0.50f, size.height * 0.42f), Offset(size.width * 0.50f, size.height * 0.62f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(color, radius = 0.9.dp.toPx(), center = Offset(size.width * 0.50f, size.height * 0.73f))
-    }
-}
-
-@Composable
 private fun DevicesPanel(
     state: AppState,
     model: TokenFlyViewModel,
@@ -1116,19 +1100,13 @@ private fun DevicesPanel(
         Spacer(Modifier.height(68.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("设备", color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = "返回会话",
-                color = colors.statusAccentText,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier.clickable(onClick = onBackToSessions),
-            )
+            BackIconButton(tr(R.string.ui_return_to_session_acd04a), onBackToSessions)
+            Text(tr(R.string.ui_equipment_e15064), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        Text("当前连接", color = colors.muted, fontSize = 12.sp)
+        Text(tr(R.string.ui_current_connection_e403ba), color = colors.muted, fontSize = 12.sp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1139,7 +1117,7 @@ private fun DevicesPanel(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else "本机 Daemon",
+                    text = if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else tr(R.string.ui_native_daemon_ecaef0),
                     color = colors.ink,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 16.sp,
@@ -1150,13 +1128,14 @@ private fun DevicesPanel(
                 ConnectionBadge(state.connection, state.isRemote, state.transportMode)
             }
             Spacer(Modifier.height(10.dp))
-            Text("工作区：${state.workspace.ifEmpty { "未获取" }}", color = colors.muted, fontSize = 12.sp)
+            val workspaceName = state.workspace.ifEmpty { tr(R.string.ui_not_obtained_c9c37a) }
+            Text(tr(R.string.ui_workspace_7f2fa3, workspaceName), color = colors.muted, fontSize = 12.sp)
             Text(
                 text = when {
-                    !state.isRemote -> "传输通道：本机回环 HTTP（仅调试）"
-                    state.transportMode == TransportMode.WebRtcDirect -> "传输通道：WebRTC（LAN / P2P / TURN）+ Noise_XX"
-                    state.transportMode == TransportMode.WebRtcConnecting -> "传输通道：加密中继 + Noise_XX（正在协商 WebRTC 直连）"
-                    else -> "传输通道：认证中继 + Noise_XX_25519_ChaChaPoly_SHA256"
+                    !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
+                    state.transportMode == TransportMode.WebRtcDirect -> tr(R.string.ui_transmission_channel_webrtc_lan_p2p_tu_74d7a7)
+                    state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
+                    else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
                 },
                 color = colors.muted,
                 fontSize = 12.sp,
@@ -1164,7 +1143,7 @@ private fun DevicesPanel(
             )
             if (state.isRemote) {
                 Text(
-                    text = "跨网络连接可配置 STUN；TURN 需自托管 coturn。WebRTC 断开时，后续请求使用仍在线的加密中继。",
+                    text = tr(R.string.ui_configurable_stun_across_network_conne_3f615b),
                     color = colors.faint,
                     fontSize = 11.sp,
                     modifier = Modifier.padding(top = 3.dp),
@@ -1172,16 +1151,16 @@ private fun DevicesPanel(
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { model.openWorkspace() }, enabled = state.connection == ConnectionStatus.Online) {
-                    Text("浏览工作区", color = colors.statusAccentText)
+                IconButton(onClick = { model.openWorkspace() }, enabled = state.connection == ConnectionStatus.Online, modifier = Modifier.semantics { contentDescription = tr(R.string.ui_browse_workspace_a360c9) }) {
+                    WorkspaceGlyph(if (state.connection == ConnectionStatus.Online) colors.statusAccentText else colors.faint)
                 }
                 state.activeDeviceId?.let { activeId ->
-                    TextButton(onClick = { onRename(activeId) }) {
-                        Text("重命名", color = colors.inkSoft)
+                    IconButton(onClick = { onRename(activeId) }) {
+                        Icon(Icons.Default.Edit, contentDescription = tr(R.string.ui_rename_current_device_f6f8a7), tint = colors.inkSoft, modifier = Modifier.size(20.dp))
                     }
                 }
                 TextButton(onClick = { model.disconnect() }, enabled = !state.busy) {
-                    Text("断开连接", color = colors.errorText)
+                    Text(tr(R.string.ui_disconnect_a33f38), color = colors.errorText)
                 }
             }
         }
@@ -1191,14 +1170,14 @@ private fun DevicesPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("已配对 PC 列表 (${state.pinnedDevices.size})", color = colors.muted, fontSize = 12.sp)
-            TextButton(onClick = { model.startAddDevice() }) {
-                Text("+ 配对新 PC", color = colors.statusAccentText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(tr(R.string.ui_paired_pc_list_9eb1ca, state.pinnedDevices.size), color = colors.muted, fontSize = 12.sp)
+            IconButton(onClick = { model.startAddDevice() }) {
+                Icon(Icons.Default.Add, contentDescription = tr(R.string.ui_pair_a_new_pc_c057e2), tint = colors.statusAccentText)
             }
         }
 
         if (state.pinnedDevices.isEmpty()) {
-            Text("尚未配对远程 PC；点击「+ 配对新 PC」通过扫码添加多台电脑。", color = colors.muted, fontSize = 12.sp)
+            Text(tr(R.string.ui_the_remote_pc_has_not_been_paired_yet_19a75d), color = colors.muted, fontSize = 12.sp)
         } else {
             state.pinnedDevices.forEach { device ->
                 val isCurrent = state.isRemote && state.activeDeviceId == device.deviceId
@@ -1230,15 +1209,15 @@ private fun DevicesPanel(
                             )
                         }
                         if (isCurrent) {
-                            StatusPill("当前在线", colors.statusRunning, colors.statusAccentText)
+                            StatusPill(tr(R.string.ui_currently_online_93fc63), colors.statusRunning, colors.statusAccentText)
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { onRename(device.deviceId) }) {
-                            Text("重命名", color = colors.muted, fontSize = 12.sp)
+                        IconButton(onClick = { onRename(device.deviceId) }) {
+                            Icon(Icons.Default.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
                         }
                         TextButton(onClick = { model.removeDevice(device.deviceId) }) {
-                            Text("移除", color = colors.errorText, fontSize = 12.sp)
+                            Text(tr(R.string.ui_remove_6135d4), color = colors.errorText, fontSize = 12.sp)
                         }
                         if (!isCurrent) {
                             Spacer(Modifier.width(4.dp))
@@ -1249,7 +1228,7 @@ private fun DevicesPanel(
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
                             ) {
-                                Text("切换连接", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(tr(R.string.ui_switch_connection_4349e1), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -1271,15 +1250,15 @@ internal fun DeviceSwitcherDialog(
     val colors = LocalTokenFlyColors.current
     TokenFlySheetDialog(
         onDismissRequest = onDismiss,
-        title = "切换工作 PC",
-        primaryLabel = "+ 配对新 PC",
+        title = tr(R.string.ui_switch_work_pc_31169e),
+        primaryLabel = tr(R.string.ui_pair_a_new_pc_020d10),
         onPrimaryClick = onAddDevice,
-        secondaryLabel = "取消",
+        secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
         onSecondaryClick = onDismiss,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.pinnedDevices.isEmpty()) {
-                Text("当前仅使用调试连接，可点击下方添加已配对 PC。", color = colors.muted, fontSize = 13.sp)
+                Text(tr(R.string.ui_currently_only_a_debug_connection_is_u_9067ac), color = colors.muted, fontSize = 13.sp)
             } else {
                 state.pinnedDevices.forEach { device ->
                     val isCurrent = state.isRemote && state.activeDeviceId == device.deviceId
@@ -1298,14 +1277,14 @@ internal fun DeviceSwitcherDialog(
                             Text(deviceDisplayName(device.deviceId, state.deviceAliases), color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             Text(device.relayUrl, color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        TextButton(onClick = { onRename(device.deviceId) }) {
-                            Text("改名", color = colors.muted, fontSize = 12.sp)
+                        IconButton(onClick = { onRename(device.deviceId) }) {
+                            Icon(Icons.Default.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
                         }
-                        Text(
-                            text = if (isCurrent) "当前" else "连接",
-                            color = colors.statusAccentText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                        Icon(
+                            if (isCurrent) Icons.Default.Check else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (isCurrent) tr(R.string.ui_current_device_c68978) else tr(R.string.ui_connect_devices_7b4be6),
+                            tint = colors.statusAccentText,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -1324,16 +1303,16 @@ internal fun RenameDeviceDialog(
     var text by remember(deviceId) { mutableStateOf(initialName) }
     TokenFlySheetDialog(
         onDismissRequest = onDismiss,
-        title = "重命名工作设备",
-        primaryLabel = "保存",
+        title = tr(R.string.ui_rename_work_device_aa5503),
+        primaryLabel = tr(R.string.ui_save_a3030b),
         onPrimaryClick = { onSave(text) },
-        secondaryLabel = "取消",
+        secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
         onSecondaryClick = onDismiss,
     ) {
         OutlinedTextField(
             value = text,
             onValueChange = { text = it.take(48) },
-            label = { Text("设备名称（例如 MacBook Pro / 公司 PC）") },
+            label = { Text(tr(R.string.ui_device_name_e_g_macbook_pro_company_pc_c18012)) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -1387,8 +1366,8 @@ private fun NewSessionDialog(
 
     TokenFlySheetDialog(
         onDismissRequest = onDismiss,
-        title = "新建会话",
-        primaryLabel = "创建会话",
+        title = tr(R.string.ui_new_session_58e21b),
+        primaryLabel = tr(R.string.ui_create_session_dc14e5),
         primaryEnabled = selectedAgent.isNotBlank() && !state.busy && state.connection == ConnectionStatus.Online,
         onPrimaryClick = {
             onCreate(
@@ -1399,7 +1378,7 @@ private fun NewSessionDialog(
                 initialPrompt.takeIf { it.isNotBlank() },
             )
         },
-        secondaryLabel = "取消",
+        secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
         onSecondaryClick = onDismiss,
     ) {
         Column(
@@ -1407,7 +1386,7 @@ private fun NewSessionDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("工作目录", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text(tr(R.string.ui_working_directory_3db7b0), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1419,7 +1398,7 @@ private fun NewSessionDialog(
                 ) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = selectedWorkspace.substringAfterLast('/').ifEmpty { selectedWorkspace.ifEmpty { "默认工作区" } },
+                            text = selectedWorkspace.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifEmpty { tr(R.string.ui_default_workspace_9775da) },
                             color = colors.ink,
                             fontWeight = FontWeight.Medium,
                             fontSize = 14.sp,
@@ -1427,12 +1406,7 @@ private fun NewSessionDialog(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Text(
-                            text = if (workspaces.size > 1) "选择 / 切换 (${workspaces.size})" else "浏览 PC 目录",
-                            color = colors.statusAccentText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = tr(R.string.ui_select_working_directory_18240a), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                     }
                     Text(selectedWorkspace, color = colors.muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -1453,17 +1427,16 @@ private fun NewSessionDialog(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("模型与思考配置（ACP 实时读取）", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(tr(R.string.ui_model_and_thinking_configuration_acp_r_a98f9e), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                     if (!state.loadingNewSessionOptions) {
-                        Text(
-                            text = "刷新",
-                            color = colors.statusAccentText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            modifier = Modifier.clickable {
+                        IconButton(
+                            onClick = {
                                 model.loadAgentOptions(selectedAgent, selectedWorkspace.ifBlank { null }, refresh = true)
                             },
-                        )
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = tr(R.string.ui_refresh_the_model_and_think_about_the_3958fa), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
 
@@ -1478,12 +1451,12 @@ private fun NewSessionDialog(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.ink)
-                        Text("正在读取可用模型与思考级别…", color = colors.muted, fontSize = 12.sp)
+                        Text(tr(R.string.ui_reading_available_models_and_thinking_5a75c3), color = colors.muted, fontSize = 12.sp)
                     }
                 } else if (state.newSessionOptionsError != null) {
                     Text(state.newSessionOptionsError, color = colors.errorText, fontSize = 11.sp)
                 } else if (state.newSessionOptions.isEmpty()) {
-                    Text("该 Agent 未返回可配置项，将使用工作设备默认配置。", color = colors.muted, fontSize = 11.sp)
+                    Text(tr(R.string.ui_the_agent_returns_no_configurable_item_8fede0), color = colors.muted, fontSize = 11.sp)
                 } else {
                     state.newSessionOptions.forEach { option ->
                         val current = configOverrides[option.id] ?: option.currentValue
@@ -1509,29 +1482,21 @@ private fun NewSessionDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text("选择", color = colors.statusAccentText, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("权限模式", color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    PERMISSION_PRESETS.forEach { preset ->
-                        TokenFlyOptionPill(
-                            label = preset.title,
-                            selected = selectedPermission == preset.id,
-                            onClick = { selectedPermission = preset.id },
-                        )
-                    }
-                }
+                Text(tr(R.string.ui_permission_mode_f4ad2b), color = colors.muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                PermissionPresetDropdown(selectedPermission = selectedPermission, onSelect = { selectedPermission = it })
             }
 
             OutlinedTextField(
                 value = initialPrompt,
                 onValueChange = { initialPrompt = it },
-                label = { Text("首条任务（可选）") },
+                label = { Text(tr(R.string.ui_first_task_optional_392d70)) },
                 maxLines = 3,
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth(),
@@ -1539,9 +1504,9 @@ private fun NewSessionDialog(
 
             Text(
                 text = if (selectedAgent == "pi") {
-                    "Pi 使用工作设备权限；工具操作是否需要审批取决于 Pi 的配置和扩展。此模式不等同于 OS 沙箱。"
+                    tr(R.string.ui_pi_uses_the_work_device_s_permissions_7a814c)
                 } else {
-                    "Agent 使用工作设备权限；审批覆盖范围取决于 Agent 的配置和能力。此模式不等同于 OS 沙箱。"
+                    tr(R.string.ui_the_agent_uses_the_work_device_s_permi_ac46e7)
                 },
                 color = colors.faint,
                 fontSize = 11.sp,
@@ -1566,14 +1531,58 @@ private fun NewSessionDialog(
         PcDirectoryPickerDialog(
             model = model,
             initialPath = selectedWorkspace.ifBlank { null },
-            title = "选择 PC 工作目录",
-            confirmLabel = "设为工作目录",
+            title = tr(R.string.ui_select_pc_working_directory_84c3c4),
+            confirmLabel = tr(R.string.ui_set_as_working_directory_07d100),
             onSelected = { path ->
                 selectedWorkspace = path
                 pickingWorkspace = false
             },
             onDismiss = { pickingWorkspace = false },
         )
+    }
+}
+
+@Composable
+internal fun PermissionPresetDropdown(selectedPermission: String, onSelect: (String) -> Unit) {
+    val colors = LocalTokenFlyColors.current
+    val selected = PERMISSION_PRESETS.firstOrNull { it.id == selectedPermission } ?: PERMISSION_PRESETS.first()
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(colors.canvas)
+                .border(0.8.dp, colors.border, RoundedCornerShape(16.dp))
+                .clickable(role = Role.Button) { expanded = true }
+                .semantics { contentDescription = tr(R.string.ui_permission_mode_eb8939, selected.title) }
+                .testTag("new_session_permission_selector")
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            PermissionModeGlyph(selected.id, if (selected.isHighRisk) colors.statusWarning else colors.ink)
+            Text(selected.title, color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+        }
+        TokenFlyPopupMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 260.dp, max = 340.dp),
+        ) {
+            PERMISSION_PRESETS.forEach { preset ->
+                TokenFlyPopupRow(
+                    title = preset.title,
+                    subtitle = preset.subtitle,
+                    leading = { PermissionModeGlyph(preset.id, if (preset.isHighRisk) colors.statusWarning else colors.ink) },
+                    trailing = if (preset.id == selected.id) {
+                        { Icon(Icons.Default.Check, contentDescription = tr(R.string.ui_current_permissions_fb871c), tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    onClick = { expanded = false; onSelect(preset.id) },
+                )
+            }
+        }
     }
 }
 
@@ -1592,14 +1601,14 @@ internal fun NativeHistorySyncDialog(
     val busySync = state.loadingNativeSessions || state.batchImportingNative || state.importingNativeId != null
     TokenFlySheetDialog(
         onDismissRequest = onDismiss,
-        title = "同步本机外部会话",
-        subtitle = "仅展示近 ${state.retentionDays} 天内在已注册工作区活跃的外部会话，可一键同步或单条导入。",
+        title = tr(R.string.ui_synchronize_local_external_sessions_f56db2),
+        subtitle = tr(R.string.ui_only_external_sessions_active_in_the_r_2d1b2d, state.retentionDays),
         headerAction = {
-            TextButton(onClick = onRefresh, enabled = !busySync) {
-                Text("刷新", color = colors.statusAccentText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            IconButton(onClick = onRefresh, enabled = !busySync) {
+                Icon(Icons.Default.Refresh, contentDescription = tr(R.string.ui_refresh_local_session_68a74d), tint = if (busySync) colors.faint else colors.statusAccentText)
             }
         },
-        secondaryLabel = "关闭",
+        secondaryLabel = tr(R.string.ui_close_3fd47e),
         onSecondaryClick = onDismiss,
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 400.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1614,9 +1623,9 @@ internal fun NativeHistorySyncDialog(
                     if (state.batchImportingNative) {
                         CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.onPrimaryAction)
                         Spacer(Modifier.width(8.dp))
-                        Text("正在一键同步…", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(tr(R.string.ui_one_click_synchronization_in_progress_17698b), fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     } else {
-                        Text("一键同步导入 ($unimportedCount 条)", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text(tr(R.string.ui_one_click_synchronous_import_items_e0141b, unimportedCount), fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
@@ -1627,10 +1636,10 @@ internal fun NativeHistorySyncDialog(
             if (state.loadingNativeSessions) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.ink)
-                    Text("正在探测已注册工作区中的近期会话…", color = colors.muted, fontSize = 13.sp)
+                    Text(tr(R.string.ui_detecting_recent_sessions_in_registere_9091b4), color = colors.muted, fontSize = 13.sp)
                 }
             } else if (state.nativeSessions.isEmpty()) {
-                Text("近 ${state.retentionDays} 天内暂无可导入的外部会话。", color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
+                Text(tr(R.string.ui_there_are_no_external_sessions_importe_183743, state.retentionDays), color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp))
             } else {
                 state.nativeSessions.forEach { candidate ->
                     val importing = state.importingNativeId == candidate.agentSessionId
@@ -1663,7 +1672,7 @@ internal fun NativeHistorySyncDialog(
                             CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.statusAccentText)
                         } else {
                             Text(
-                                text = if (imported) "打开" else "导入",
+                                text = if (imported) tr(R.string.ui_open_c77124) else tr(R.string.ui_import_576d81),
                                 color = if (imported) colors.muted else colors.statusAccentText,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1683,10 +1692,10 @@ internal fun formatRelativeTimestamp(timestampMs: Long, nowMs: Long = System.cur
     val hour = 60 * minute
     val day = 24 * hour
     return when {
-        diff < minute -> "刚刚"
-        diff < hour -> "${diff / minute}分钟前"
-        diff < day -> "${diff / hour}小时前"
-        else -> "${diff / day}天前"
+        diff < minute -> tr(R.string.ui_just_now_de6785)
+        diff < hour -> plural(R.plurals.minutes_ago, (diff / minute).toInt(), diff / minute)
+        diff < day -> plural(R.plurals.hours_ago, (diff / hour).toInt(), diff / hour)
+        else -> plural(R.plurals.days_ago, (diff / day).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), diff / day)
     }
 }
 

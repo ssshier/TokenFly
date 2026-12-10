@@ -1,0 +1,6 @@
+<resources>
+    <plurals name="minutes_ago"><item quantity="other">%1$s分钟前</item></plurals>
+    <plurals name="hours_ago"><item quantity="other">%1$s小时前</item></plurals>
+    <plurals name="days_ago"><item quantity="other">%1$s天前</item></plurals>
+    <plurals name="sessions_waiting_for_confirmation"><item quantity="other">%1$s 个会话等待确认</item></plurals>
+</resources>

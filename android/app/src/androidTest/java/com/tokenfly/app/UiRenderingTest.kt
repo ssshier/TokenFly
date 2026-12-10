@@ -113,6 +113,13 @@ class UiRenderingTest {
         composeRule.onNodeWithText("当前连接").assertIsDisplayed()
         composeRule.onAllNodesWithContentDescription("新建会话")[0].performClick()
         composeRule.onNodeWithText("创建会话").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_session_permission_selector").performScrollTo().performClick()
+        composeRule.onNodeWithText("只读").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("权限模式：只读").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_session_permission_selector").performClick()
+        composeRule.onNodeWithText("完整访问权限").assertIsDisplayed()
+        composeRule.onNodeWithText("自动允许全部工具权限（风险较高）").assertIsDisplayed()
+        composeRule.onNodeWithText("默认权限").performClick()
         composeRule.onNodeWithText("Pi Agent").performScrollTo().performClick()
         composeRule.onNodeWithText("Pi 使用工作设备权限", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
@@ -314,10 +321,11 @@ class UiRenderingTest {
             }
         }
 
-        composeRule.onNodeWithText("Codex CLI · 设备未在线 · 状态未更新").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("设备未在线 · 状态未更新").assertIsDisplayed()
+        composeRule.onNodeWithText("Codex CLI").assertIsDisplayed()
         composeRule.onNodeWithText("Model A").assertIsDisplayed()
         composeRule.onNodeWithText("Medium").assertIsDisplayed()
-        composeRule.onNodeWithText("离线已禁用").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("离线已禁用").assertIsDisplayed()
         composeRule.onNodeWithText("仅本次允许").assertIsNotEnabled()
         composeRule.onNodeWithTag("timeline_list").performScrollToKey("m4")
         composeRule.onNodeWithText("查看全部").performScrollTo().assertIsDisplayed()
@@ -339,6 +347,8 @@ class UiRenderingTest {
             }
         }
 
+        composeRule.onNodeWithContentDescription("切换主题，当前跟随系统").assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(ThemeMode.Dark, model.state.value.themeMode) }
         composeRule.onNodeWithTag("pair_method_scan").assertIsSelected()
         composeRule.onNodeWithTag("qr_scan_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("pick_qr_image_button").performScrollTo().assertIsDisplayed()
@@ -455,7 +465,8 @@ class UiRenderingTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("E2EE 直连").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("E2EE 直连").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("E2EE 直连").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("Agent → 目录").assertIsDisplayed()
         composeRule.onNodeWithText("Codex CLI").assertIsDisplayed()
         composeRule.onNodeWithText("ws-alpha (1)").assertIsDisplayed()
@@ -479,7 +490,7 @@ class UiRenderingTest {
         composeRule.onNodeWithText("置顶").assertIsDisplayed()
 
         // Open multi-PC switcher from top pill
-        composeRule.onNodeWithText("主力 Mac · 切换").performClick()
+        composeRule.onNodeWithContentDescription("主力 Mac，切换工作设备").performClick()
         composeRule.onNodeWithText("切换工作 PC").assertIsDisplayed()
         composeRule.onNode(hasText("台式工作站") and hasAnyAncestor(isDialog())).assertIsDisplayed()
         composeRule.onNode(hasText("+ 配对新 PC") and hasAnyAncestor(isDialog())).assertIsDisplayed()

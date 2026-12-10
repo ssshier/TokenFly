@@ -36,9 +36,10 @@ internal data class Session(
     val oldestSequence: Long = 0L,
 )
 
-enum class DevEndpoint(val label: String, val host: String) {
-    Emulator("Android 模拟器", "10.0.2.2"),
-    Usb("USB 调试连接", "127.0.0.1"),
+enum class DevEndpoint(private val labelProvider: () -> String, val host: String) {
+    Emulator({ tr(R.string.ui_android_emulator_218e2e) }, "10.0.2.2"),
+    Usb({ tr(R.string.ui_usb_debugging_connection_ac4e49) }, "127.0.0.1");
+    val label get() = labelProvider()
 }
 
 /** Only used by debug builds, through an emulator or adb reverse. */
@@ -46,9 +47,9 @@ internal class ApiClient(endpoint: DevEndpoint, port: Int, private val token: St
     private val base = "http://${endpoint.host}:$port"
 
     init {
-        require(BuildConfig.DEBUG) { "开发连接只能用于调试版本" }
+        require(BuildConfig.DEBUG) { tr(R.string.ui_development_connections_can_only_be_us_c5bd13) }
         require(port in 1..65535)
-        require(token.matches(Regex("[0-9a-f]{64}"))) { "连接令牌格式不正确" }
+        require(token.matches(Regex("[0-9a-f]{64}"))) { tr(R.string.ui_connection_token_format_is_incorrect_2221e4) }
     }
 
     override suspend fun deviceInfo(): DeviceInfo = SessionJsonParser.parseDeviceInfo(request("GET", "/api/info"))
@@ -237,13 +238,13 @@ internal class ApiClient(endpoint: DevEndpoint, port: Int, private val token: St
                 while (true) {
                     val count = reader.read(buffer)
                     if (count < 0) break
-                    if (content.length + count > 4 * 1024 * 1024) throw IllegalStateException("会话数据过大，请稍后重试")
+                    if (content.length + count > 4 * 1024 * 1024) throw IllegalStateException(tr(R.string.ui_session_data_is_too_large_please_try_a_bb55c4))
                     content.append(buffer, 0, count)
                 }
                 content.toString()
             } ?: "{}"
             val value = JSONObject(raw)
-            if (status !in 200..299) throw ApiException(status, value.optString("error", "连接失败 ($status)"))
+            if (status !in 200..299) throw ApiException(status, value.optString("error", tr(R.string.ui_connection_failed_baebb3, status)))
             value
         } finally {
             connection.disconnect()

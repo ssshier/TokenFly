@@ -1,0 +1,6 @@
+<resources>
+    <plurals name="minutes_ago"><item quantity="other">%1$s分前</item></plurals>
+    <plurals name="hours_ago"><item quantity="other">%1$s時間前</item></plurals>
+    <plurals name="days_ago"><item quantity="other">%1$s日前</item></plurals>
+    <plurals name="sessions_waiting_for_confirmation"><item quantity="other">%1$s件のセッションが確認待ちです</item></plurals>
+</resources>

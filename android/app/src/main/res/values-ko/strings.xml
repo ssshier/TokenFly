@@ -1,0 +1,439 @@
+<resources>
+    <string name="language_title">언어</string>
+    <string name="language_system">시스템 설정 따르기</string>
+    <string name="language_search_terms">언어 한국어 영어 중국어 일본어</string>
+    <string name="language_current">현재 언어: %1$s</string>
+    <string name="ui_android_emulator_218e2e" formatted="false">안드로이드 에뮬레이터</string>
+    <string name="ui_usb_debugging_connection_ac4e49" formatted="false">USB 디버깅 연결</string>
+    <string name="ui_development_connections_can_only_be_us_c5bd13" formatted="false">개발 연결은 디버그 빌드에만 사용할 수 있습니다.</string>
+    <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">연결 토큰 형식이 잘못되었습니다.</string>
+    <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">세션 데이터가 너무 큽니다. 나중에 다시 시도해 주세요.</string>
+    <string name="ui_connection_failed_baebb3">연결 실패(%1$s)</string>
+    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">선택한 파일이 너무 큽니다(12MiB 초과). 더 작은 파일을 선택하세요.</string>
+    <string name="ui_unable_to_read_selected_file_contents_2b0437" formatted="false">선택한 파일 내용을 읽을 수 없습니다.</string>
+    <string name="ui_the_file_exceeds_the_2_mib_limit_pleas_97dfa4" formatted="false">파일이 2MiB 제한을 초과했습니다. 2MiB 이내의 파일을 선택하세요.</string>
+    <string name="ui_unable_to_parse_image_file_0f31a0" formatted="false">이미지 파일을 구문 분석할 수 없습니다.</string>
+    <string name="ui_image_compression_still_exceeds_2_mib_472560" formatted="false">이미지 압축이 여전히 2MiB 제한을 초과합니다.</string>
+    <string name="ui_invalid_pairing_qr_code_043cf5" formatted="false">잘못된 페어링 QR 코드</string>
+    <string name="ui_non_tokenfly_pairing_qr_code_please_sc_3e1611" formatted="false">TokenFly가 아닌 페어링 QR 코드, 업무용 장치 단말기에서 페어링 코드를 스캔하세요.</string>
+    <string name="ui_if_you_have_not_obtained_camera_permis_5e1147" formatted="false">카메라 권한을 얻지 못한 경우 권한 부여 후 코드를 스캔하거나, 앨범에서 QR 코드를 선택/링크를 수동으로 입력할 수 있습니다.</string>
+    <string name="ui_no_valid_qr_code_was_found_in_the_imag_040c4f" formatted="false">이미지에서 유효한 QR 코드를 찾을 수 없습니다.</string>
+    <string name="ui_return_to_current_working_pc_7a826d" formatted="false">현재 작업 중인 PC로 돌아가기</string>
+    <string name="ui_remote_coding_agent_console_56702c" formatted="false">원격 코딩 에이전트 콘솔</string>
+    <string name="ui_switch_theme_current_03d120">테마 전환, 현재 %1$s</string>
+    <string name="ui_remote_pairing_e2ee_2f8aa2" formatted="false">원격 페어링(E2EE)</string>
+    <string name="ui_native_development_33e832" formatted="false">네이티브 개발</string>
+    <string name="ui_paired_device_ed269d" formatted="false">페어링된 기기</string>
+    <string name="ui_e2ee_fixed_0a9321" formatted="false">E2EE 고정</string>
+    <string name="ui_remove_6135d4" formatted="false">제거</string>
+    <string name="ui_connect_a55741" formatted="false">연결하다</string>
+    <string name="ui_pair_a_new_device_4301c2" formatted="false">새 장치 페어링</string>
+    <string name="ui_all_code_runtime_environment_and_model_c1861c" formatted="false">모든 코드, 런타임 환경 및 모델 자격 증명은 업무용 장치에 남아 있습니다. 전화기는 종단간 암호화된 채널을 통해 연결되며 중계기는 암호 해독 키를 보유하지 않습니다.</string>
+    <string name="ui_scan_code_to_pair_3e7119" formatted="false">코드를 스캔하여 페어링하세요</string>
+    <string name="ui_manually_enter_link_3f798f" formatted="false">수동으로 링크 입력</string>
+    <string name="ui_scan_the_qr_code_of_the_work_equipment_8ceb0e" formatted="false">작업장비 단말의 QR코드를 스캔하세요</string>
+    <string name="ui_turn_off_flashlight_3c7bda" formatted="false">손전등 끄기</string>
+    <string name="ui_flashlight_c389ea" formatted="false">손전등</string>
+    <string name="ui_enter_pair_in_the_computer_daemon_term_46e1d4" formatted="false">컴퓨터 데몬 터미널에 pair를 입력하면 QR코드가 생성되며, 아래 뷰파인더에 맞추면 자동으로 페어링이 시작됩니다.</string>
+    <string name="ui_the_qr_code_has_been_recognized_and_th_5387a9" formatted="false">QR 코드가 인식되었으며 암호화된 연결이 설정되고 있습니다...</string>
+    <string name="ui_click_the_button_below_to_enable_camer_09a2d6" formatted="false">카메라 스캔을 활성화하려면 아래 버튼을 클릭하세요.</string>
+    <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">카메라는 페어링 스캔 중에만 호출되며 영상은 저장되거나 업로드되지 않습니다.</string>
+    <string name="ui_retry_camera_scan_170e2c" formatted="false">카메라 스캔 다시 시도</string>
+    <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">QR 코드를 스캔하려면 카메라를 켜세요.</string>
+    <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">카메라 권한을 부여하려면 시스템 설정으로 이동하세요.</string>
+    <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">앨범에서 QR 코드 사진을 선택하세요</string>
+    <string name="ui_read_device_d23060">장치 %1$s 읽기…</string>
+    <string name="ui_reconnect_and_pair_05612b" formatted="false">다시 연결하고 페어링하세요.</string>
+    <string name="ui_follow_the_qr_code_824080" formatted="false">QR 코드를 따라가세요</string>
+    <string name="ui_collapse_custom_relay_domain_name_63be6c" formatted="false">맞춤 릴레이 도메인 이름 접기</string>
+    <string name="ui_customized_relay_domain_name_f3c102">맞춤형 릴레이 도메인 이름(%1$s)</string>
+    <string name="ui_collapse_relay_registration_token_013d68" formatted="false">릴레이 등록 토큰 접기</string>
+    <string name="ui_self_hosted_relay_registration_token_o_1335d8" formatted="false">자체 호스팅 릴레이 등록 토큰(처음 등록의 경우 선택 사항)</string>
+    <string name="ui_relay_registration_token_64_bit_hex_op_638358" formatted="false">릴레이 등록 토큰(64비트 16진수, 선택 사항)</string>
+    <string name="ui_pairing_link_tokenfly_pair_e361ea" formatted="false">페어링 링크(tokenfly://pair?...)</string>
+    <string name="ui_relay_registration_token_optional_for_b707fc" formatted="false">릴레이 등록 토큰(처음 등록의 경우 선택 사항)</string>
+    <string name="ui_start_encrypted_pairing_b799d0" formatted="false">암호화된 페어링 시작</string>
+    <string name="ui_security_verification_code_please_conf_bbd65d" formatted="false">보안인증번호(작업장비에서 확인해주세요)</string>
+    <string name="ui_after_confirming_that_the_mobile_phone_77982b" formatted="false">휴대전화와 작업 기기에 같은 확인 코드가 표시되는지 확인한 다음, 작업 기기에 confirm을 입력하여 인증을 완료하세요.</string>
+    <string name="ui_native_development_connection_1b120b" formatted="false">네이티브 개발 연결</string>
+    <string name="ui_select_the_emulator_or_usb_debugging_c_b4bdc5" formatted="false">에뮬레이터 또는 USB 디버깅 연결을 선택하고 이번에는 데몬이 표시하는 연결 토큰을 입력하세요.</string>
+    <string name="ui_port_e71ac3" formatted="false">항구</string>
+    <string name="ui_connection_token_de228f" formatted="false">연결 토큰</string>
+    <string name="ui_this_debug_connection_is_for_emulator_7ff09e" formatted="false">이 디버그 연결은 에뮬레이터 또는 adb 역방향 전용입니다.</string>
+    <string name="ui_relay_relay_domain_name_optional_e98079" formatted="false">릴레이 릴레이 도메인 이름(선택 사항)</string>
+    <string name="ui_for_example_relay_example_com_32729b" formatted="false">예를 들어 Relay.example.com</string>
+    <string name="ui_prioritize_using_this_domain_name_to_o_f320b3" formatted="false">QR 코드의 릴레이 주소를 덮어쓰려면 이 도메인 이름을 우선적으로 사용하세요(기본값 wss://).</string>
+    <string name="ui_relay_address_format_is_invalid_62eaa7" formatted="false">릴레이 주소 형식이 잘못되었습니다.</string>
+    <string name="ui_the_relay_domain_name_format_is_invali_96c434" formatted="false">릴레이 도메인 이름 형식이 잘못되었습니다. 도메인 이름 또는 wss:// 주소를 입력하세요.</string>
+    <string name="ui_public_network_relay_must_use_encrypte_515fb9" formatted="false">공용 네트워크 릴레이는 암호화된 wss://(또는 https://) 도메인 이름을 사용해야 하며 일반 텍스트 연결은 금지됩니다.</string>
+    <string name="ui_relay_only_supports_domain_name_wss_ht_0a93ef" formatted="false">Relay는 도메인 이름, wss://, https:// 또는 로컬 루프백 디버깅 주소만 지원합니다.</string>
+    <string name="ui_default_permissions_4dbfbb" formatted="false">기본 권한</string>
+    <string name="ui_controlled_by_the_work_device_and_agen_512fd5" formatted="false">작업 기기 및 에이전트의 승인 정책에 따라 제어됩니다</string>
+    <string name="ui_auto_approve_548570" formatted="false">자동 승인</string>
+    <string name="ui_automatically_approve_routine_workspac_974c39" formatted="false">작업 공간의 일반 도구 요청을 자동으로 승인합니다</string>
+    <string name="ui_read_only_3b5ec3" formatted="false">읽기 전용</string>
+    <string name="ui_do_not_modify_files_run_commands_or_su_44eda0" formatted="false">파일 수정, 명령 실행 및 작업 실행 요청을 금지합니다</string>
+    <string name="ui_full_access_3f8f3e" formatted="false">전체 접근 권한</string>
+    <string name="ui_automatically_allow_all_tool_permissio_d6bf47" formatted="false">모든 도구 권한을 자동으로 허용합니다(위험 높음)</string>
+    <string name="ui_work_equipment_e90b96" formatted="false">작업 장비</string>
+    <string name="ui_more_actions_9f07d2" formatted="false">추가 작업</string>
+    <string name="ui_take_pictures_6e3a10" formatted="false">사진을 찍다</string>
+    <string name="ui_upload_photos_55c5a7" formatted="false">사진 업로드</string>
+    <string name="ui_upload_files_bb5caa" formatted="false">파일 업로드</string>
+    <string name="ui_limit_of_5_attachments_reached_24a97f" formatted="false">첨부파일 한도인 5개에 도달했습니다.</string>
+    <string name="ui_browse_workspace_a360c9" formatted="false">작업공간 찾아보기</string>
+    <string name="ui_file_tree_and_git_diff_4f7254">%1$s · 파일 트리 및 Git Diff</string>
+    <string name="ui_working_mode_e4b76e" formatted="false">작업 모드</string>
+    <string name="ui_models_and_configurations_3d1683" formatted="false">모델 및 구성</string>
+    <string name="ui_permission_selection_081d49" formatted="false">권한 선택</string>
+    <string name="ui_current_permissions_fb871c" formatted="false">현재 권한</string>
+    <string name="ui_read_only_access_view_only_d15666" formatted="false">읽기 전용 액세스 · 보기 전용</string>
+    <string name="ui_working_on_4bce8b">%1$s 작업 중</string>
+    <string name="ui_stop_task_6687ac" formatted="false">작업 중지</string>
+    <string name="ui_send_edecf0" formatted="false">보내다</string>
+    <string name="ui_remove_c46b03">%1$s 제거</string>
+    <string name="ui_recently_997a5e" formatted="false">최근</string>
+    <string name="ui_archived_82395d" formatted="false">보관됨</string>
+    <string name="ui_equipment_e15064" formatted="false">장비</string>
+    <string name="ui_all_5c55a6" formatted="false">모두</string>
+    <string name="ui_running_1f0eb9" formatted="false">달리기</string>
+    <string name="ui_abnormal_428fb8" formatted="false">비정상</string>
+    <string name="ui_work_equipment_5ee40d">작업장비(%1$s)</string>
+    <string name="ui_add_42bb5c" formatted="false">+ 추가</string>
+    <string name="ui_current_device_c68978" formatted="false">현재 장치</string>
+    <string name="ui_switch_device_28465d" formatted="false">장치 전환</string>
+    <string name="ui_workspace_379798" formatted="false">작업 공간</string>
+    <string name="ui_settings_df3d58" formatted="false">설정</string>
+    <string name="ui_recent_conversations_807883" formatted="false">최근 대화</string>
+    <string name="ui_run_ec2da7">실행(%1$s)</string>
+    <string name="ui_search_session_title_table_of_contents_8bdcd1" formatted="false">세션 제목, 목차, 상담원 검색…</string>
+    <string name="ui_close_search_ab008e" formatted="false">검색 닫기</string>
+    <string name="ui_project_79f326" formatted="false">프로젝트</string>
+    <string name="ui_synchronize_sessions_in_the_past_days_07175c">지난 %1$s일 동안의 세션 동기화</string>
+    <string name="ui_sessions_waiting_for_confirmation_51ddad">확인을 기다리는 %1$s 세션</string>
+    <string name="ui_no_matching_session_found_e445aa" formatted="false">일치하는 세션이 없습니다.</string>
+    <string name="ui_no_archived_conversations_764615" formatted="false">보관된 대화 없음</string>
+    <string name="ui_ready_start_anytime_22a30e" formatted="false">준비되어 있습니다. 언제든지 시작하세요.</string>
+    <string name="ui_try_changing_keywords_or_clearing_agen_0885dc" formatted="false">키워드를 변경하거나 에이전트 필터를 지워보세요.</string>
+    <string name="ui_archived_conversations_will_be_saved_h_639204" formatted="false">보관된 대화가 여기에 저장됩니다.</string>
+    <string name="ui_use_the_input_box_below_to_initiate_a_e9275f">아래 입력란에서 작업을 시작하거나 동기화 아이콘을 눌러 최근 %1$s일의 세션을 가져오세요.</string>
+    <string name="ui_open_navigation_38e4f2" formatted="false">탐색 열기</string>
+    <string name="ui_all_agents_faac9c" formatted="false">모든 에이전트</string>
+    <string name="ui_filter_agent_9e557e" formatted="false">필터 에이전트</string>
+    <string name="ui_search_session_feb955" formatted="false">검색 세션</string>
+    <string name="ui_processing_request_a19730" formatted="false">요청 처리 중…</string>
+    <string name="ui_new_session_58e21b" formatted="false">새 세션</string>
+    <string name="ui_ask_a_question_create_a_new_task_e6e526">%1$s에 질문하기 / 새 작업 만들기...</string>
+    <string name="ui_local_machine_8a94c4" formatted="false">로컬 머신</string>
+    <string name="ui_switch_working_device_825461">%1$s, 스위치 작동 장치</string>
+    <string name="ui_unpin_644542">%1$s 고정 해제</string>
+    <string name="ui_pin_2dae28">핀 %1$s</string>
+    <string name="ui_restore_5dfea5">%1$s 복원</string>
+    <string name="ui_archive_dd86ac">아카이브 %1$s</string>
+    <string name="ui_expand_00bd39" formatted="false">펼치기</string>
+    <string name="ui_close_afd4b7" formatted="false">닫기</string>
+    <string name="ui_create_a_new_session_at_3a5880">%1$s에서 새 세션을 만듭니다.</string>
+    <string name="ui_return_to_session_acd04a" formatted="false">세션으로 돌아가기</string>
+    <string name="ui_current_connection_e403ba" formatted="false">현재 연결</string>
+    <string name="ui_native_daemon_ecaef0" formatted="false">네이티브 데몬</string>
+    <string name="ui_not_obtained_c9c37a" formatted="false">획득하지 못함</string>
+    <string name="ui_workspace_7f2fa3">작업 공간: %1$s</string>
+    <string name="ui_transport_channel_native_loopback_http_adf04a" formatted="false">전송 채널: 기본 루프백 HTTP(디버그 전용)</string>
+    <string name="ui_transmission_channel_webrtc_lan_p2p_tu_74d7a7" formatted="false">전송 채널: WebRTC(LAN/P2P/TURN) + Noise_XX</string>
+    <string name="ui_transmission_channel_encrypted_relay_n_4ed141" formatted="false">전송 채널: 암호화된 릴레이 + Noise_XX(WebRTC 직접 연결 협상)</string>
+    <string name="ui_transmission_channel_authentication_re_8f7452" formatted="false">전송채널 : 인증릴레이 + Noise_XX_25519_ChaChaPoly_SHA256</string>
+    <string name="ui_configurable_stun_across_network_conne_3f615b" formatted="false">네트워크 연결 전반에 걸쳐 구성 가능한 STUN; TURN에는 자체 호스팅 Coturn이 필요합니다. WebRTC의 연결이 끊어지면 후속 요청은 아직 온라인 상태인 암호화된 릴레이를 사용합니다.</string>
+    <string name="ui_rename_current_device_f6f8a7" formatted="false">현재 장치 이름 바꾸기</string>
+    <string name="ui_disconnect_a33f38" formatted="false">연결 끊기</string>
+    <string name="ui_paired_pc_list_9eb1ca">페어링된 PC 목록(%1$s)</string>
+    <string name="ui_pair_a_new_pc_c057e2" formatted="false">새 PC 페어링</string>
+    <string name="ui_the_remote_pc_has_not_been_paired_yet_19a75d" formatted="false">원격 PC가 아직 페어링되지 않았습니다. QR 코드를 스캔하여 페어링하려면 추가 버튼을 클릭하세요.</string>
+    <string name="ui_currently_online_93fc63" formatted="false">현재 온라인 상태</string>
+    <string name="ui_rename_device_bcc7f3" formatted="false">장치 이름 바꾸기</string>
+    <string name="ui_switch_connection_4349e1" formatted="false">스위치 연결</string>
+    <string name="ui_switch_work_pc_31169e" formatted="false">업무용 PC 전환</string>
+    <string name="ui_pair_a_new_pc_020d10" formatted="false">+ 새 PC 페어링</string>
+    <string name="ui_cancel_2cd0f3" formatted="false">취소</string>
+    <string name="ui_currently_only_a_debug_connection_is_u_9067ac" formatted="false">현재 디버그 연결만 사용됩니다. 페어링된 PC를 추가하려면 아래를 클릭하세요.</string>
+    <string name="ui_connect_devices_7b4be6" formatted="false">장치 연결</string>
+    <string name="ui_rename_work_device_aa5503" formatted="false">업무용 장치 이름 바꾸기</string>
+    <string name="ui_save_a3030b" formatted="false">저장</string>
+    <string name="ui_device_name_e_g_macbook_pro_company_pc_c18012" formatted="false">장치 이름(예: MacBook Pro / 회사 PC)</string>
+    <string name="ui_create_session_dc14e5" formatted="false">세션 생성</string>
+    <string name="ui_working_directory_3db7b0" formatted="false">작업 디렉토리</string>
+    <string name="ui_default_workspace_9775da" formatted="false">기본 작업공간</string>
+    <string name="ui_select_working_directory_18240a" formatted="false">작업 디렉터리 선택</string>
+    <string name="ui_model_and_thinking_configuration_acp_r_a98f9e" formatted="false">모델 및 사고 구성(ACP 실시간 읽기)</string>
+    <string name="ui_refresh_the_model_and_think_about_the_3958fa" formatted="false">모델을 새로 고치고 구성에 대해 생각해 보세요.</string>
+    <string name="ui_reading_available_models_and_thinking_5a75c3" formatted="false">사용 가능한 모델 및 사고 수준 읽기...</string>
+    <string name="ui_the_agent_returns_no_configurable_item_8fede0" formatted="false">에이전트는 구성 가능한 항목을 반환하지 않으며 작동 중인 장치 기본 구성을 사용합니다.</string>
+    <string name="ui_permission_mode_f4ad2b" formatted="false">권한 모드</string>
+    <string name="ui_first_task_optional_392d70" formatted="false">첫 번째 작업(선택 사항)</string>
+    <string name="ui_pi_uses_the_work_device_s_permissions_7a814c" formatted="false">Pi는 작업 기기의 권한을 사용합니다. 도구 작업의 승인 필요 여부는 Pi 설정과 확장에 따라 다릅니다. 이 모드는 OS 샌드박스와 동일하지 않습니다.</string>
+    <string name="ui_the_agent_uses_the_work_device_s_permi_ac46e7" formatted="false">에이전트는 작업 기기의 권한을 사용합니다. 승인 범위는 에이전트의 설정과 기능에 따라 다릅니다. 이 모드는 OS 샌드박스와 동일하지 않습니다.</string>
+    <string name="ui_select_pc_working_directory_84c3c4" formatted="false">PC 작업 디렉토리 선택</string>
+    <string name="ui_set_as_working_directory_07d100" formatted="false">작업 디렉터리로 설정</string>
+    <string name="ui_permission_mode_eb8939">권한 모드: %1$s</string>
+    <string name="ui_synchronize_local_external_sessions_f56db2" formatted="false">로컬 외부 세션 동기화</string>
+    <string name="ui_only_external_sessions_active_in_the_r_2d1b2d">지난 %1$s 일 동안 등록된 작업 공간에서 활성화된 외부 세션만 표시되며, 한 번의 클릭으로 동기화하거나 개별적으로 가져올 수 있습니다.</string>
+    <string name="ui_refresh_local_session_68a74d" formatted="false">로컬 세션 새로 고침</string>
+    <string name="ui_close_3fd47e" formatted="false">닫기</string>
+    <string name="ui_one_click_synchronization_in_progress_17698b" formatted="false">원클릭 동기화 진행 중...</string>
+    <string name="ui_one_click_synchronous_import_items_e0141b">원클릭 동기 가져오기(%1$s 품목)</string>
+    <string name="ui_detecting_recent_sessions_in_registere_9091b4" formatted="false">등록된 작업공간에서 최근 세션을 감지하는 중...</string>
+    <string name="ui_there_are_no_external_sessions_importe_183743">지난 %1$s일 동안 가져온 외부 세션이 없습니다.</string>
+    <string name="ui_open_c77124" formatted="false">열려 있는</string>
+    <string name="ui_import_576d81" formatted="false">수입</string>
+    <string name="ui_just_now_de6785" formatted="false">지금 막</string>
+    <string name="ui_minutes_ago_3b73d1">%1$s분 전</string>
+    <string name="ui_hours_ago_5e3c1b">%1$s 시간 전</string>
+    <string name="ui_days_ago_2fc2fd">%1$s일 전</string>
+    <string name="ui_content_truncated_3944d9" formatted="false">\n\n… [내용이 길어 일부 생략됨]</string>
+    <string name="ui_ok_befa22">\u0020· %1$s줄</string>
+    <string name="ui_copy_63d90d" formatted="false">복사</string>
+    <string name="ui_view_all_fa2ff3" formatted="false">모두 보기</string>
+    <string name="ui_the_code_block_is_long_click_view_all_ddbac2" formatted="false">코드 블록이 깁니다. 독립적으로 찾아보려면 오른쪽 상단에 있는 \"모두 보기\"를 클릭하세요.</string>
+    <string name="ui_code_preview_f30a3e" formatted="false">코드 미리보기</string>
+    <string name="ui_copy_all_code_140b11" formatted="false">모든 코드 복사</string>
+    <string name="ui_select_this_directory_98cad4" formatted="false">이 디렉토리를 선택하세요</string>
+    <string name="ui_unable_to_read_pc_directory_e7215a" formatted="false">PC 디렉터리를 읽을 수 없습니다.</string>
+    <string name="ui_you_can_freely_browse_the_folders_on_y_240638" formatted="false">컴퓨터에 있는 폴더를 자유롭게 찾아보실 수도 있고, 절대경로/~경로를 직접 입력하실 수도 있습니다.</string>
+    <string name="ui_processing_d3d211" formatted="false">처리 중…</string>
+    <string name="ui_the_directory_cannot_be_set_as_a_works_e07550" formatted="false">디렉터리를 작업 공간으로 설정할 수 없습니다.</string>
+    <string name="ui_for_example_projects_or_users_e83417" formatted="false">예를 들어 ~/Projects 또는 /Users/...</string>
+    <string name="ui_go_to_fa9607" formatted="false">이동</string>
+    <string name="ui_return_to_the_previous_directory_a01441" formatted="false">이전 디렉토리로 돌아가기</string>
+    <string name="ui_hidden_directory_on_623d68" formatted="false">숨겨진 디렉터리: 켜짐</string>
+    <string name="ui_hidden_directory_off_64afe4" formatted="false">숨겨진 디렉토리: 꺼짐</string>
+    <string name="ui_show_only_first_400_737e84" formatted="false">처음 400개만 표시</string>
+    <string name="ui_reading_computer_directory_a25aba" formatted="false">컴퓨터 디렉토리를 읽는 중...</string>
+    <string name="ui_there_are_no_subfolders_in_this_direct_7bda98" formatted="false">이 디렉터리에는 하위 폴더가 없습니다.</string>
+    <string name="ui_you_can_directly_click_below_to_use_th_a102ec">아래의 \"%1$s\"를 직접 클릭하여 현재 디렉터리를 사용할 수 있습니다.</string>
+    <string name="ui_added_889839" formatted="false">추가됨</string>
+    <string name="ui_the_current_device_does_not_detect_an_5c50e1" formatted="false">현재 장치에서 사용 가능한 카메라를 감지하지 못합니다. 앨범에서 QR 코드를 선택하거나 수동 입력을 이용해 주세요.</string>
+    <string name="ui_unable_to_start_camera_scanning_please_9ab7ef" formatted="false">카메라 스캔을 시작할 수 없습니다. 대신 사진 앨범 인식 또는 수동 입력을 사용해 주세요.</string>
+    <string name="ui_relay_id_format_is_incorrect_f437a2" formatted="false">릴레이 ID 형식이 잘못되었습니다.</string>
+    <string name="ui_endpoint_id_format_is_incorrect_98ad03" formatted="false">끝점 ID 형식이 잘못되었습니다.</string>
+    <string name="ui_relay_addresses_only_support_https_wss_246569" formatted="false">릴레이 주소는 https://, wss:// 또는 기본 루프백 디버깅 주소만 지원합니다.</string>
+    <string name="ui_invalid_relay_address_2f51e0" formatted="false">잘못된 릴레이 주소</string>
+    <string name="ui_registration_token_format_is_incorrect_90f388" formatted="false">등록 토큰 형식이 잘못되었습니다(64비트 16진수 필요).</string>
+    <string name="ui_invalid_relay_registration_response_1a43f3" formatted="false">잘못된 릴레이 등록 응답</string>
+    <string name="ui_invalid_room_id_ad1aee" formatted="false">잘못된 회의실 ID</string>
+    <string name="ui_invalid_role_fd8263" formatted="false">잘못된 역할</string>
+    <string name="ui_relay_identity_does_not_match_expected_d2c2f5" formatted="false">릴레이 ID가 예상과 일치하지 않습니다.</string>
+    <string name="ui_invalid_relay_challenge_response_forma_65cf96" formatted="false">잘못된 릴레이 챌린지 응답 형식</string>
+    <string name="ui_relay_response_size_is_too_large_67691a" formatted="false">릴레이 응답 크기가 너무 큽니다.</string>
+    <string name="ui_relay_request_failed_56f9cf">릴레이 요청 실패(%1$s)</string>
+    <string name="ui_qr_code_is_missing_relay_id_c0747e" formatted="false">QR 코드에 릴레이 ID가 없습니다.</string>
+    <string name="ui_pairing_did_not_return_daemon_public_k_df99c5" formatted="false">페어링이 데몬 공개 키를 반환하지 않았습니다.</string>
+    <string name="ui_pairing_not_returning_control_room_id_6f56f0" formatted="false">페어링이 제어실 ID를 반환하지 않음</string>
+    <string name="ui_paired_device_is_missing_relay_id_44eee0" formatted="false">페어링된 장치에 릴레이 ID가 없습니다.</string>
+    <string name="ui_webrtc_connection_has_been_interrupted_b69e05" formatted="false">WebRTC 연결이 중단되었습니다. 요청 결과를 확인하고 다시 시도해 주세요.</string>
+    <string name="ui_both_webrtc_and_relay_connections_have_742dc7" formatted="false">WebRTC와 릴레이 연결이 모두 끊어졌습니다.</string>
+    <string name="ui_work_device_is_offline_18ad30" formatted="false">업무용 기기가 오프라인 상태입니다.</string>
+    <string name="ui_the_work_device_is_currently_offline_3e69d6" formatted="false">업무용 기기가 현재 오프라인 상태입니다.</string>
+    <string name="ui_encrypted_channel_verification_failed_027cbb" formatted="false">암호화된 채널 확인에 실패했습니다.</string>
+    <string name="ui_the_relay_service_is_restarting_and_re_01d99d" formatted="false">릴레이 서비스를 다시 시작하고 다시 연결하는 중입니다.</string>
+    <string name="ui_the_relay_sending_queue_is_backlogged_06428b" formatted="false">릴레이 전송 큐가 백로그되어 다시 연결 중입니다.</string>
+    <string name="ui_remote_connection_closed_87ff4c" formatted="false">원격 연결이 종료되었습니다.</string>
+    <string name="ui_the_relay_identity_is_not_registered_o_271b0d" formatted="false">릴레이 ID가 등록되지 않았거나 취소되었습니다.</string>
+    <string name="ui_failed_to_connect_to_relay_984175" formatted="false">릴레이 연결에 실패했습니다.</string>
+    <string name="ui_remote_request_failed_3f77e4" formatted="false">원격 요청 실패</string>
+    <string name="ui_remote_channel_not_connected_a7e9fd" formatted="false">원격 채널이 연결되지 않았습니다</string>
+    <string name="ui_encrypted_session_not_established_b6cb2f" formatted="false">암호화된 세션이 설정되지 않았습니다.</string>
+    <string name="ui_encryption_relay_is_currently_unavaila_14872c" formatted="false">현재 암호화 릴레이를 사용할 수 없습니다.</string>
+    <string name="ui_failed_to_send_encrypted_frame_please_494c55" formatted="false">암호화된 프레임을 보내지 못했습니다. 요청 결과를 확인하고 다시 시도해 주세요.</string>
+    <string name="ui_connection_closed_30f12a" formatted="false">연결이 닫혔습니다</string>
+    <string name="ui_unable_to_create_photo_file_a8b747" formatted="false">사진 파일을 생성할 수 없습니다</string>
+    <string name="ui_camera_permission_is_required_to_take_ddbea4" formatted="false">사진을 찍고 업로드하려면 카메라 권한이 필요합니다.</string>
+    <string name="ui_loading_older_messages_0206ef" formatted="false">오래된 메시지 로드 중…</string>
+    <string name="ui_load_older_messages_5bf3f2" formatted="false">오래된 메시지 로드</string>
+    <string name="ui_older_messages_have_been_removed_from_6c887b" formatted="false">높은 메모리 사용량을 피하기 위해 오래된 메시지가 캐시 경계에서 제거되었습니다.</string>
+    <string name="ui_describe_your_mission_to_7c89d9">%1$s에 대한 귀하의 임무를 설명하세요</string>
+    <string name="ui_back_to_bottom_2fdb6c" formatted="false">맨 아래로 돌아가기</string>
+    <string name="ui_there_are_new_messages_e78ad7">%1$s 새 메시지가 있습니다</string>
+    <string name="ui_authorization_pending_confirmation_hid_8c6482">%1$s 승인 보류 확인 · 확인하려면 키보드를 숨기세요</string>
+    <string name="ui_swipe_to_view_the_complete_authorized_30e1f4" formatted="false">승인된 전체 콘텐츠 및 작업을 보려면 스와이프하세요.</string>
+    <string name="ui_attempt_to_resume_session_by_acp_capab_29b8d4" formatted="false">ACP 기능으로 세션 재개 시도</string>
+    <string name="ui_the_sending_result_is_pending_confirma_4cd939" formatted="false">전송 결과가 확인 대기 중입니다. 먼저 세션 출력을 확인하십시오. 다시 전송하면 중복 생성을 피하기 위해 동일한 작업 번호가 재사용됩니다.</string>
+    <string name="ui_agent_not_responding_force_end_of_proc_ae2b6f" formatted="false">상담원이 응답하지 않습니까? 프로세스 강제 종료</string>
+    <string name="ui_read_only_permissions_view_only_disabl_3dd950" formatted="false">읽기 전용 권한 · 보기 전용(전송 실행 및 승인 작업 비활성화, 전환하려면 왼쪽 하단 아이콘을 클릭)</string>
+    <string name="ui_the_agent_is_running_and_the_current_i_4cdddc" formatted="false">에이전트가 실행 중이며 현재 입력이 초안으로 유지됩니다.</string>
+    <string name="ui_currently_offline_you_can_continue_edi_2a6574" formatted="false">현재 오프라인에서는 초안을 계속 편집할 수 있습니다. 연결이 복원된 후 다시 보내세요.</string>
+    <string name="ui_end_agent_process_915730" formatted="false">에이전트 프로세스를 종료하시겠습니까?</string>
+    <string name="ui_end_agent_bb8ca6" formatted="false">최종 대리인</string>
+    <string name="ui_keep_waiting_68d85f" formatted="false">계속 기다리세요</string>
+    <string name="ui_task_results_may_not_be_confirmed_and_f2c25a" formatted="false">작업 결과가 확인되지 않을 수 있으며 시작된 명령이나 하위 프로세스가 계속 실행될 수 있습니다. 작업 장비로 돌아가서 확인하시기 바랍니다.</string>
+    <string name="ui_close_idle_session_889141" formatted="false">유휴 세션을 닫으시겠습니까?</string>
+    <string name="ui_close_session_965df3" formatted="false">세션 닫기</string>
+    <string name="ui_the_agent_process_will_be_ended_and_th_2283c6" formatted="false">에이전트 프로세스가 종료되고 현재 메시지가 유지됩니다. 에이전트가 복구를 지원하지 않는 경우 기록만 볼 수 있습니다. 파일은 자동으로 롤백되지 않습니다.</string>
+    <string name="ui_remove_from_conversation_list_3f6ca3" formatted="false">대화 목록에서 삭제하시겠습니까?</string>
+    <string name="ui_the_session_records_on_the_current_wor_1ded99" formatted="false">현재 업무용 장치의 세션 기록은 여러 끝에서 동시에 제거되고 정리됩니다. 작업공간 코드는 삭제되지 않습니다.</string>
+    <string name="ui_return_572cf4" formatted="false">반환</string>
+    <string name="ui_file_39932f" formatted="false">파일</string>
+    <string name="ui_session_options_e25c1b" formatted="false">세션 옵션</string>
+    <string name="ui_remove_from_list_e29e4f" formatted="false">목록에서 제거</string>
+    <string name="ui_reasoning_process_649f36" formatted="false">추론 과정</string>
+    <string name="ui_tool_call_a8ca3c" formatted="false">도구 호출</string>
+    <string name="ui_requires_your_authorization_confirmati_61c675" formatted="false">승인 확인이 필요합니다</string>
+    <string name="ui_offline_disabled_171bb5" formatted="false">오프라인 비활성화됨</string>
+    <string name="ui_scope_is_managed_by_agent_5b57ce" formatted="false">(범위는 에이전트가 관리합니다)</string>
+    <string name="ui_are_you_sure_you_want_to_allow_this_op_debe3d" formatted="false">이 작업을 허용하시겠습니까?</string>
+    <string name="ui_confirm_permission_318a4e" formatted="false">권한 확인</string>
+    <string name="ui_the_effective_range_of_always_allow_is_2ecc7a" formatted="false">\"항상 허용\"의 유효 범위는 Agent 자체에서 관리하며, TokenFly는 기본적으로 이를 확인하지 않습니다. 위의 목차와 동작 내용을 먼저 확인해주세요.</string>
+    <string name="ui_allow_this_request_once_review_the_dir_8d86f4" formatted="false">현재 요청만 한 번 허용합니다. 먼저 위의 디렉터리와 작업 세부 정보를 확인하세요.</string>
+    <string name="ui_agent_catalog_6aeedc" formatted="false">에이전트 → 카탈로그</string>
+    <string name="ui_directory_agent_ac3899" formatted="false">디렉토리 → 에이전트</string>
+    <string name="ui_default_working_directory_3d80c4" formatted="false">기본 작업 디렉터리</string>
+    <string name="ui_pin_to_top_173f88" formatted="false">상단에 고정</string>
+    <string name="ui_sessions_directories_c03f22">%1$s 세션 · %2$s 디렉토리</string>
+    <string name="ui_native_debugging_956e76" formatted="false">네이티브 디버깅</string>
+    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC 온라인</string>
+    <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC 협상</string>
+    <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE 릴레이</string>
+    <string name="ui_current_working_equipment_58e519" formatted="false">현재 작업 장비</string>
+    <string name="ui_current_working_device_pc_device_name_83efd6">현재 작동 중인 장치 PC 장치 이름 이름 변경 %1$s</string>
+    <string name="ui_station_has_been_paired_745c26">%1$s 스테이션이 페어링되었습니다</string>
+    <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">업무용 PC 다중 단말기 컴퓨터 페어링 목록 전환</string>
+    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">새 업무용 PC 페어링</string>
+    <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">페어링 추가 QR 코드 스캔 새 장치 PC QR 코드</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772">지난 %1$s일 동안의 외부 세션 동기화</string>
+    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · 작업 공간</string>
+    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">동기화 기록 외부 세션 opencode codex pi 가져오기 30일</string>
+    <string name="ui_appearance_theme_d32fff" formatted="false">외관 테마</string>
+    <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">외관 테마 어두운 빛 따르기 시스템 밤</string>
+    <string name="ui_current_topic_f2d1bb">현재 주제: %1$s</string>
+    <string name="ui_transmission_channel_260d31" formatted="false">전송 채널</string>
+    <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">전송 채널 webrtc p2p 회전 coturn 릴레이 직접 연결 네트워크</string>
+    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">릴레이 도메인 이름(릴레이)</string>
+    <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">자체 호스팅 wss:// 릴레이 서버 구성</string>
+    <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">릴레이 도메인 이름 릴레이 wss 서버 주소 포트 구성</string>
+    <string name="ui_authorized_working_directory_91e81d" formatted="false">승인된 작업 디렉토리</string>
+    <string name="ui_directories_bdb564">%1$s 디렉토리</string>
+    <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">작업 디렉토리 작업 공간 경로 파일 git</string>
+    <string name="ui_session_retention_window_3e0f0c" formatted="false">세션 보존 기간</string>
+    <string name="ui_active_in_the_last_days_62adfb">지난 %1$s일 동안 활성</string>
+    <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">30일 동안 창 캐시 기록을 유지합니다.</string>
+    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">개인정보 보호 및 엔드투엔드 암호화</string>
+    <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">개인 정보 보호 엔드 투 엔드 e2ee 노이즈 키 저장소 키 샌드박스</string>
+    <string name="ui_disconnect_current_connection_a766e7" formatted="false">현재 연결 끊기</string>
+    <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">연결 끊기 로그아웃 종료</string>
+    <string name="ui_no_setting_item_matching_found_62c9ee">\"%1$s\"와 일치하는 설정 항목이 없습니다.</string>
+    <string name="ui_privacy_and_security_statement_224791" formatted="false">개인 정보 보호 및 보안 정책</string>
+    <string name="ui_search_settings_287415" formatted="false">검색 설정</string>
+    <string name="ui_clear_search_ee32f2" formatted="false">검색 지우기</string>
+    <string name="ui_transmission_channel_details_bf6105" formatted="false">전송 채널 세부정보</string>
+    <string name="ui_complete_c0b3fb" formatted="false">완료</string>
+    <string name="ui_current_mode_cd1e3c">현재 모드: %1$s</string>
+    <string name="ui_native_loopback_http_debug_build_only_745874" formatted="false">기본 루프백 HTTP(디버그 빌드에만 해당)</string>
+    <string name="ui_currently_transmitted_via_webrtc_datac_11a415" formatted="false">현재 WebRTC DataChannel(LAN/P2P/TURN)을 통해 전송되며 Noise_XX 종단 간 암호화를 사용합니다.</string>
+    <string name="ui_the_end_to_end_ciphertext_is_currently_2f3b3f" formatted="false">종단 간 암호문은 현재 인증 릴레이를 통해 전달되고 WebRTC는 백그라운드에서 협상됩니다. 네트워크 연결 전반에 걸쳐 구성 가능한 STUN; TURN에는 자체 호스팅 Coturn이 필요합니다.</string>
+    <string name="ui_current_device_address_d08d17">현재 장치 주소: %1$s</string>
+    <string name="ui_relay_domain_name_or_address_8e6423" formatted="false">릴레이 도메인 이름 또는 주소</string>
+    <string name="ui_entering_a_domain_name_will_automatica_ba97d4" formatted="false">도메인 이름을 입력하면 암호화된 wss://를 통해 자동으로 연결됩니다(일반 텍스트를 다운그레이드하지 않음). 공백으로 두면 기본 재정의가 지워집니다.</string>
+    <string name="ui_also_update_the_connection_address_of_17015c" formatted="false">페어링된 업무용 장치의 연결 주소도 업데이트하세요.</string>
+    <string name="ui_pc_working_directory_5a61fa" formatted="false">PC 작업 디렉토리</string>
+    <string name="ui_you_can_add_any_folder_from_your_compu_8861d3" formatted="false">언제든지 컴퓨터의 모든 폴더를 세션 작업 공간으로 추가할 수 있으며 기본 디렉터리는 제거할 수 없습니다.</string>
+    <string name="ui_select_pc_directory_b4dc8d" formatted="false">+ PC 디렉토리 선택</string>
+    <string name="ui_the_working_directory_has_not_been_obt_87893c" formatted="false">작업 디렉토리를 아직 얻지 못했습니다.</string>
+    <string name="ui_browse_catalog_5a4540" formatted="false">카탈로그 찾아보기</string>
+    <string name="ui_removal_failed_4757fc" formatted="false">제거 실패</string>
+    <string name="ui_add_pc_working_directory_d7836e" formatted="false">PC 작업 디렉토리 추가</string>
+    <string name="ui_add_and_use_785eee" formatted="false">추가해서 사용하세요</string>
+    <string name="ui_session_synchronization_and_retention_d4470c" formatted="false">세션 동기화 및 보존 정책</string>
+    <string name="ui_got_it_de32e2" formatted="false">알았어요</string>
+    <string name="ui_tokenfly_only_retains_active_sessions_7aea2e">TokenFly는 대규모 기록을 모두 가져옴으로 인해 발생하는 지연이나 OOM을 방지하기 위해 지난 %1$s일 동안 로컬 캐시 및 외부 세션 검색의 활성 세션만 유지합니다. 필요에 따라 기록 메시지 텍스트가 페이지에 로드됩니다.</string>
+    <string name="ui_the_control_channel_uses_noise_xx_2551_5cd424" formatted="false">제어 채널은 Noise_XX_25519_ChaChaPoly_SHA256 종단 간 암호화를 사용합니다. 페어링 개인 키와 로컬 캐시는 AndroidKeyStore AES-GCM 키로 보호되며 클라우드 백업 대상이 아닌 디렉터리에 저장됩니다.\n\n중계 서버는 복호화 키를 보유하지 않습니다. 모델 자격 증명과 파일 권한은 작업 기기에 남습니다.</string>
+    <string name="ui_synchronous_external_sessions_are_not_79bc4c" formatted="false">동기 외부 세션은 지원되지 않습니다.</string>
+    <string name="ui_batch_synchronization_of_external_sess_e0b2ba" formatted="false">외부 세션의 일괄 동기화는 지원되지 않습니다.</string>
+    <string name="ui_switching_permission_mode_is_not_suppo_c80381" formatted="false">권한 모드 전환은 지원되지 않습니다.</string>
+    <string name="ui_browsing_pc_directories_is_not_support_a40775" formatted="false">PC 디렉터리 검색은 지원되지 않습니다.</string>
+    <string name="ui_adding_a_working_directory_is_not_supp_15a95d" formatted="false">작업 디렉터리 추가는 지원되지 않습니다.</string>
+    <string name="ui_removing_the_working_directory_is_not_c80c72" formatted="false">작업 디렉터리 제거는 지원되지 않습니다.</string>
+    <string name="ui_agent_did_not_provide_operation_detail_bca7d3" formatted="false">상담사가 작업 세부정보를 제공하지 않았습니다.</string>
+    <string name="ui_the_agent_did_not_provide_the_full_com_063599" formatted="false">\n\n에이전트가 전체 명령이나 경로를 제공하지 않았습니다. 승인하기 전에 신중히 확인하세요.</string>
+    <string name="ui_external_session_5414fd" formatted="false">외부 세션</string>
+    <string name="ui_follow_the_system_217cfe" formatted="false">시스템을 따르세요</string>
+    <string name="ui_dark_a6b75d" formatted="false">어둠</string>
+    <string name="ui_light_color_aa0819" formatted="false">밝은 색</string>
+    <string name="ui_this_machine_is_online_880786" formatted="false">이 기계는 온라인 상태입니다</string>
+    <string name="ui_e2ee_direct_connection_4921e7" formatted="false">E2EE 직접 연결</string>
+    <string name="ui_e2ee_online_b4832f" formatted="false">E2EE 온라인</string>
+    <string name="ui_reconnecting_e35d50" formatted="false">다시 연결하는 중...</string>
+    <string name="ui_connecting_ee9ebe" formatted="false">연결 중…</string>
+    <string name="ui_not_connected_3d5257" formatted="false">연결되지 않음</string>
+    <string name="ui_close_error_message_ee618f" formatted="false">오류 메시지 닫기</string>
+    <string name="ui_history_has_been_synchronized_acc992" formatted="false">기록이 동기화되었습니다.</string>
+    <string name="ui_the_device_is_not_online_the_status_is_a100e2" formatted="false">장치가 온라인이 아닙니다. · 상태가 업데이트되지 않습니다.</string>
+    <string name="ui_waiting_for_confirmation_e5d218" formatted="false">확인을 기다리는 중</string>
+    <string name="ui_session_error_fc43b4" formatted="false">세션 오류</string>
+    <string name="ui_starting_33439d" formatted="false">시작</string>
+    <string name="ui_free_dae661" formatted="false">무료</string>
+    <string name="ui_being_delivered_6969b7" formatted="false">배달되는 중</string>
+    <string name="ui_stopping_af4815" formatted="false">정지</string>
+    <string name="ui_agent_has_exited_7a9322" formatted="false">에이전트가 종료되었습니다.</string>
+    <string name="ui_result_to_be_confirmed_400d8f" formatted="false">확인 결과</string>
+    <string name="ui_status_unknown_93e474" formatted="false">상태를 알 수 없음</string>
+    <string name="ui_model_c98e11" formatted="false">모델</string>
+    <string name="ui_think_8cf010" formatted="false">생각하다</string>
+    <string name="ui_mode_47a270" formatted="false">모드</string>
+    <string name="ui_collaboration_19bf53" formatted="false">협업</string>
+    <string name="ui_speed_0e14d1" formatted="false">속도</string>
+    <string name="ui_select_5dc2d9">%1$s를 선택하세요.</string>
+    <string name="ui_search_options_7f8160" formatted="false">검색 옵션…</string>
+    <string name="ui_current_cb62eb" formatted="false">현재</string>
+    <string name="ui_unable_to_connect_to_this_machine_345b30" formatted="false">이 컴퓨터에 연결할 수 없습니다</string>
+    <string name="ui_pairing_failed_aea73b" formatted="false">페어링 실패</string>
+    <string name="ui_the_relay_domain_name_format_is_invali_708ad0" formatted="false">릴레이 도메인 이름 형식이 잘못되었습니다.</string>
+    <string name="ui_device_authorization_has_expired_ddcc0c" formatted="false">기기 승인이 만료되었습니다.</string>
+    <string name="ui_can_t_connect_to_work_device_675b32" formatted="false">업무용 기기에 연결할 수 없음</string>
+    <string name="ui_attach_up_to_5_files_at_a_time_8c1e6c" formatted="false">한 번에 최대 5개 파일 첨부</string>
+    <string name="ui_failed_to_read_file_0fec6e" formatted="false">파일을 읽지 못했습니다.</string>
+    <string name="ui_unable_to_read_runtime_model_and_think_15c275" formatted="false">런타임 모델을 읽고 옵션을 생각할 수 없습니다.</string>
+    <string name="ui_the_first_message_failed_to_be_sent_an_57216c" formatted="false">첫 번째 메시지는 전송에 실패하여 입력 상자에 보관되었습니다.</string>
+    <string name="ui_failed_to_load_historical_messages_dba7e5" formatted="false">기록 메시지를 로드하지 못했습니다.</string>
+    <string name="ui_unable_to_discover_external_history_se_b01c87" formatted="false">외부 기록 세션을 검색할 수 없습니다.</string>
+    <string name="ui_recent_conversations_have_been_importe_9990cc">%1$s 최근 대화를 한 번의 클릭으로 가져왔습니다</string>
+    <string name="ui_skip_items_synchronized_be794e">, 동기화된 %1$s 항목 건너뛰기</string>
+    <string name="ui_is_not_supported_failed_c471f4">,%1$s는 지원되지 않음/실패함</string>
+    <string name="ui_one_click_synchronization_import_faile_131e52" formatted="false">원클릭 동기화 가져오기 실패</string>
+    <string name="ui_failed_to_import_historical_sessions_801862" formatted="false">기록 세션을 가져오지 못했습니다.</string>
+    <string name="ui_device_not_connected_5e8b7d" formatted="false">장치가 연결되지 않음</string>
+    <string name="ui_unable_to_read_directory_c3126c" formatted="false">디렉터리를 읽을 수 없습니다.</string>
+    <string name="ui_unable_to_preview_file_3fa1ac" formatted="false">파일을 미리 볼 수 없습니다.</string>
+    <string name="ui_unable_to_read_changes_308f97" formatted="false">변경사항을 읽을 수 없습니다.</string>
+    <string name="ui_operation_failed_0c3b4c" formatted="false">작업 실패</string>
+    <string name="ui_the_pairing_authorization_has_expired_d4840a" formatted="false">페어링 승인이 만료되었습니다. 다시 페어링해 주세요.</string>
+    <string name="ui_the_connection_credentials_have_expire_9d33d3" formatted="false">연결 자격 증명이 만료되었습니다. 다시 연결하거나 페어링하세요.</string>
+    <string name="ui_webrtc_is_down_f4e9bf" formatted="false">WebRTC가 다운되었습니다</string>
+    <string name="ui_unable_to_create_webrtc_connection_19311a" formatted="false">WebRTC 연결을 생성할 수 없습니다.</string>
+    <string name="ui_unable_to_create_webrtc_data_channel_8b6d73" formatted="false">WebRTC 데이터 채널을 생성할 수 없습니다</string>
+    <string name="ui_directly_connected_device_identity_or_62abfc" formatted="false">직접 연결된 장치 ID 또는 승인된 버전이 일치하지 않습니다.</string>
+    <string name="ui_webrtc_offer_is_not_available_1545fc" formatted="false">WebRTC 제안을 사용할 수 없습니다</string>
+    <string name="ui_webrtc_offer_is_too_large_57fb41" formatted="false">WebRTC 제안이 너무 큽니다.</string>
+    <string name="ui_webrtc_answer_is_invalid_7db66d" formatted="false">WebRTC 답변이 잘못되었습니다.</string>
+    <string name="ui_webrtc_encrypted_connection_is_not_ava_3e3581" formatted="false">WebRTC 암호화 연결을 사용할 수 없습니다.</string>
+    <string name="ui_webrtc_data_channel_is_not_available_873b93" formatted="false">WebRTC 데이터 채널을 사용할 수 없습니다.</string>
+    <string name="ui_webrtc_data_channel_congestion_0cd268" formatted="false">WebRTC 데이터 채널 정체</string>
+    <string name="ui_webrtc_send_failed_773f34" formatted="false">WebRTC 전송 실패</string>
+    <string name="ui_webrtc_connection_closed_eb4057" formatted="false">WebRTC 연결이 닫혔습니다.</string>
+    <string name="ui_webrtc_failed_to_create_offer_135a16" formatted="false">WebRTC가 제안을 생성하지 못했습니다.</string>
+    <string name="ui_webrtc_setup_session_failed_eef2d5" formatted="false">WebRTC 설정 세션이 실패했습니다.</string>
+    <string name="ui_no_available_webrtc_network_candidates_abe8f2" formatted="false">사용 가능한 WebRTC 네트워크 후보가 수집되지 않았습니다.</string>
+    <string name="ui_too_many_ice_servers_9b0df4" formatted="false">ICE 서버가 너무 많습니다.</string>
+    <string name="ui_ice_server_address_is_invalid_dcf6e7" formatted="false">ICE 서버 주소가 잘못되었습니다</string>
+    <string name="ui_unsupported_ice_address_eb8403" formatted="false">지원되지 않는 ICE 주소</string>
+    <string name="ui_authorized_root_directory_b93fe3" formatted="false">승인된 루트 디렉터리</string>
+    <string name="ui_switch_directory_468e1c" formatted="false">디렉터리 전환</string>
+    <string name="ui_change_diff_93a3ec" formatted="false">차이점 변경</string>
+    <string name="ui_no_changes_to_tracked_files_8636ca" formatted="false">추적된 파일에는 변경 사항이 없습니다.</string>
+    <string name="ui_staged_a3426b" formatted="false">=== 스테이징됨 ===\n</string>
+    <string name="ui_unstaged_a4efce" formatted="false">\n=== 스테이징되지 않음 ===\n</string>
+    <string name="ui_this_directory_is_empty_dee9d4" formatted="false">이 디렉터리는 비어 있습니다.</string>
+    <string name="ui_symbolic_links_restricted_3b43b9" formatted="false">기호 링크(제한됨)</string>
+    <string name="ui_switch_select_pc_directory_b00a99" formatted="false">PC 디렉토리 전환/선택</string>
+    <string name="ui_browse_this_directory_9b3ca4" formatted="false">이 디렉토리 찾아보기</string>
+    <string name="ui_files_a75bce">%1$s 파일</string>
+    <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">처음 5000개 행만 표시</string>
+    <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[이 줄은 잘렸습니다.]</string>
+</resources>

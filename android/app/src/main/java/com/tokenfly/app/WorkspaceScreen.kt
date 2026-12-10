@@ -42,6 +42,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,10 +66,10 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FloatingIconButton(Icons.Default.ArrowBack, "返回", { model.workspaceBack() })
+            BackIconButton(tr(R.string.ui_return_572cf4), { model.workspaceBack() })
             Column(Modifier.weight(1f).heightIn(min = 48.dp).floatingSurface(CircleShape).padding(horizontal = 14.dp, vertical = 7.dp), verticalArrangement = Arrangement.Center) {
                 Text(
-                    text = workspace.filePath?.substringAfterLast('/') ?: activeRoot.substringAfterLast('/').ifEmpty { "工作区" },
+                    text = workspace.filePath?.substringAfterLast('/') ?: activeRoot.substringAfterLast('/').ifEmpty { tr(R.string.ui_workspace_379798) },
                     color = colors.ink,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
@@ -75,21 +77,21 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = workspace.filePath ?: workspace.directory.ifEmpty { activeRoot.ifEmpty { "已授权根目录" } },
+                    text = workspace.filePath ?: workspace.directory.ifEmpty { activeRoot.ifEmpty { tr(R.string.ui_authorized_root_directory_b93fe3) } },
                     color = colors.muted,
                     fontSize = 11.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            TextButton(onClick = { pickingRoot = true }, modifier = Modifier.floatingSurface(CircleShape)) {
-                Text("切换目录", color = colors.statusAccentText, fontSize = 12.sp)
+            IconButton(onClick = { pickingRoot = true }, modifier = Modifier.size(48.dp).floatingSurface(CircleShape).semantics { contentDescription = tr(R.string.ui_switch_directory_468e1c) }) {
+                WorkspaceGlyph(colors.statusAccentText)
             }
         }
 
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = workspace.tab == "files", onClick = { model.listDirectory(workspace.directory, activeRoot) }, label = { Text("文件") }, shape = CircleShape)
-            FilterChip(selected = workspace.tab == "diff", onClick = { model.showDiff(activeRoot) }, label = { Text("变更 Diff") }, shape = CircleShape)
+            FilterChip(selected = workspace.tab == "files", onClick = { model.listDirectory(workspace.directory, activeRoot) }, label = { Text(tr(R.string.ui_file_39932f)) }, shape = CircleShape)
+            FilterChip(selected = workspace.tab == "diff", onClick = { model.showDiff(activeRoot) }, label = { Text(tr(R.string.ui_change_diff_93a3ec)) }, shape = CircleShape)
         }
 
         when {
@@ -105,13 +107,13 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
                 val diff = workspace.diff
                 if (diff == null || (diff.staged.isEmpty() && diff.unstaged.isEmpty())) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text("没有已跟踪文件的改动", color = colors.muted)
+                        Text(tr(R.string.ui_no_changes_to_tracked_files_8636ca), color = colors.muted)
                     }
                 } else {
                     val content = remember(diff) {
                         buildString {
-                            if (diff.staged.isNotEmpty()) append("=== 已暂存 ===\n").append(diff.staged)
-                            if (diff.unstaged.isNotEmpty()) append("\n=== 未暂存 ===\n").append(diff.unstaged)
+                            if (diff.staged.isNotEmpty()) append(tr(R.string.ui_staged_a3426b)).append(diff.staged)
+                            if (diff.unstaged.isNotEmpty()) append(tr(R.string.ui_unstaged_a4efce)).append(diff.unstaged)
                         }
                     }
                     DiffSummaryBar(content)
@@ -123,7 +125,7 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
             }
             workspace.entries.isEmpty() -> {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    Text("此目录为空", color = colors.muted)
+                    Text(tr(R.string.ui_this_directory_is_empty_dee9d4), color = colors.muted)
                 }
             }
             else -> {
@@ -156,7 +158,7 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
                                 color = if (enabled) colors.inkSoft else colors.faint,
                             )
                             if (entry.kind == "symlink") {
-                                Text("符号链接（受限）", fontSize = 11.sp, color = colors.muted)
+                                Text(tr(R.string.ui_symbolic_links_restricted_3b43b9), fontSize = 11.sp, color = colors.muted)
                             }
                         }
                         HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 20.dp))
@@ -170,8 +172,8 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
         PcDirectoryPickerDialog(
             model = model,
             initialPath = activeRoot.ifBlank { null },
-            title = "切换 / 选择 PC 目录",
-            confirmLabel = "浏览此目录",
+            title = tr(R.string.ui_switch_select_pc_directory_b00a99),
+            confirmLabel = tr(R.string.ui_browse_this_directory_9b3ca4),
             onSelected = { path ->
                 pickingRoot = false
                 model.switchWorkspaceRoot(path)
@@ -208,7 +210,7 @@ private fun DiffSummaryBar(diffText: String) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("$files 个文件", color = colors.inkSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Text(tr(R.string.ui_files_a75bce, files), color = colors.inkSoft, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         Text("+$added", color = colors.diffAddedText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
         Text("-$removed", color = colors.diffRemovedText, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
     }
@@ -221,7 +223,7 @@ private fun BoundedTextLines(text: String, isDiff: Boolean, modifier: Modifier =
     LazyColumn(modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
         if (lines.size > 5000) {
             item {
-                Text("仅显示前 5000 行", color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+                Text(tr(R.string.ui_show_only_first_5000_rows_e99b67), color = colors.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
             }
         }
         itemsIndexed(lines.take(5000)) { index, line ->
@@ -244,7 +246,7 @@ private fun BoundedTextLines(text: String, isDiff: Boolean, modifier: Modifier =
                 )
                 SelectionContainer {
                     Text(
-                        text = if (line.length > 8192) line.take(8192) + " … [该行已截断]" else line.ifEmpty { " " },
+                        text = if (line.length > 8192) line.take(8192) + tr(R.string.ui_this_line_has_been_truncated_e4f095) else line.ifEmpty { " " },
                         color = fg,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 12.sp,
