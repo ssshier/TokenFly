@@ -1,0 +1,321 @@
+import { isAgentKind } from './agents.ts';
+
+export const REMOTE_PROTOCOL_VERSION = 1;
+
+const REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{4,128}$/;
+const UUID_OR_ID_REGEX = /^[0-9a-f-]{8,64}$/;
+const OPERATION_ID_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
+
+export type RemoteRpcMethod =
+  | 'system.hello'
+  | 'transport.webrtcConfig'
+  | 'transport.webrtcOffer'
+  | 'agents.options'
+  | 'workspaces.list'
+  | 'workspaces.browse'
+  | 'workspaces.register'
+  | 'workspaces.remove'
+  | 'sessions.list'
+  | 'sessions.get'
+  | 'sessions.sync'
+  | 'sessions.historyPage'
+  | 'sessions.discoverNative'
+  | 'sessions.importNative'
+  | 'sessions.importAllNative'
+  | 'sessions.delete'
+  | 'sessions.create'
+  | 'sessions.setConfig'
+  | 'sessions.setPermission'
+  | 'sessions.resume'
+  | 'sessions.close'
+  | 'turns.prompt'
+  | 'turns.cancel'
+  | 'turns.forceStop'
+  | 'approvals.respond'
+  | 'workspace.files'
+  | 'workspace.file'
+  | 'workspace.diff';
+
+export interface RemoteRpcRequest {
+  kind: 'request';
+  requestId: string;
+  method: RemoteRpcMethod;
+  params: Record<string, unknown>;
+}
+
+export interface RemoteRpcResponse {
+  kind: 'response';
+  requestId: string;
+  ok: boolean;
+  result?: unknown;
+  error?: {
+    code: string;
+    message: string;
+  };
+}
+
+export interface RemoteRpcEvent {
+  kind: 'event';
+  eventId: string;
+  sessionId: string;
+  revision: number;
+  type: 'session.updated';
+  payload: Record<string, unknown>;
+}
+
+const ALLOWED_METHODS = new Set<string>([
+  'system.hello',
+  'transport.webrtcConfig',
+  'transport.webrtcOffer',
+  'agents.options',
+  'workspaces.list',
+  'workspaces.browse',
+  'workspaces.register',
+  'workspaces.remove',
+  'sessions.list',
+  'sessions.get',
+  'sessions.sync',
+  'sessions.historyPage',
+  'sessions.discoverNative',
+  'sessions.importNative',
+  'sessions.importAllNative',
+  'sessions.delete',
+  'sessions.create',
+  'sessions.setConfig',
+  'sessions.setPermission',
+  'sessions.resume',
+  'sessions.close',
+  'turns.prompt',
+  'turns.cancel',
+  'turns.forceStop',
+  'approvals.respond',
+  'workspace.files',
+  'workspace.file',
+  'workspace.diff',
+]);
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Expected JSON object');
+  }
+  return value as Record<string, unknown>;
+}
+
+function requireString(obj: Record<string, unknown>, field: string, pattern?: RegExp, maxLength = 65_536): string {
+  const value = obj[field];
+  if (typeof value !== 'string' || value.length > maxLength) {
+    throw new Error(`Invalid field: ${field}`);
+  }
+  if (pattern && !pattern.test(value)) {
+    throw new Error(`Invalid format for field: ${field}`);
+  }
+  return value;
+}
+
+/** Validates an incoming decrypted RPC payload at runtime before dispatching to Daemon core. */
+export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(rawBytes).toString('utf8'));
+  } catch {
+    throw new Error('Malformed JSON RPC payload');
+  }
+  const obj = asRecord(parsed);
+  if (obj.kind !== 'request') throw new Error('Expected RPC request');
+  const requestId = requireString(obj, 'requestId', REQUEST_ID_REGEX, 128);
+  const method = requireString(obj, 'method', undefined, 64);
+  if (!ALLOWED_METHODS.has(method)) {
+    throw new Error(`Unsupported RPC method: ${method}`);
+  }
+  const params = obj.params === undefined ? {} : asRecord(obj.params);
+
+  switch (method as RemoteRpcMethod) {
+    case 'system.hello':
+    case 'transport.webrtcConfig':
+    case 'workspaces.list':
+      break;
+    case 'workspaces.browse':
+      if (params.path !== undefined && (typeof params.path !== 'string' || params.path.length > 4096)) {
+        throw new Error('Invalid workspace path');
+      }
+      if (params.includeHidden !== undefined && typeof params.includeHidden !== 'boolean') {
+        throw new Error('Invalid includeHidden flag');
+      }
+      break;
+    case 'workspaces.register':
+    case 'workspaces.remove': {
+      const targetPath = requireString(params, 'path', undefined, 4096);
+      if (!targetPath.trim()) throw new Error('Invalid workspace path');
+      break;
+    }
+    case 'sessions.list':
+      if (params.sinceDeletedAt !== undefined && (typeof params.sinceDeletedAt !== 'number' || !Number.isFinite(params.sinceDeletedAt) || params.sinceDeletedAt < 0)) {
+        throw new Error('Invalid sinceDeletedAt');
+      }
+      break;
+    case 'transport.webrtcOffer': {
+      const sdp = requireString(params, 'sdp', undefined, 128 * 1024);
+      if (!sdp.startsWith('v=0') || !sdp.includes('m=application') || Buffer.byteLength(sdp, 'utf8') > 128 * 1024) {
+        throw new Error('Invalid WebRTC offer');
+      }
+      break;
+    }
+    case 'workspace.diff':
+      if (params.workspace !== undefined && (typeof params.workspace !== 'string' || params.workspace.length > 4096)) {
+        throw new Error('Invalid workspace');
+      }
+      break;
+    case 'agents.options': {
+      const agent = requireString(params, 'agent', undefined, 32);
+      if (!isAgentKind(agent)) throw new Error('Unsupported agent');
+      if (params.workspace !== undefined && (typeof params.workspace !== 'string' || params.workspace.length > 4096)) {
+        throw new Error('Invalid workspace');
+      }
+      if (params.refresh !== undefined && typeof params.refresh !== 'boolean') {
+        throw new Error('Invalid refresh flag');
+      }
+      break;
+    }
+    case 'sessions.get':
+    case 'sessions.resume':
+    case 'sessions.close':
+    case 'sessions.delete':
+    case 'turns.cancel':
+    case 'turns.forceStop':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      break;
+    case 'sessions.sync':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      if (params.knownEpoch !== undefined && (typeof params.knownEpoch !== 'number' || !Number.isInteger(params.knownEpoch) || params.knownEpoch < 1)) {
+        throw new Error('Invalid knownEpoch');
+      }
+      if (params.afterRevision !== undefined && (typeof params.afterRevision !== 'number' || !Number.isInteger(params.afterRevision) || params.afterRevision < 0)) {
+        throw new Error('Invalid afterRevision');
+      }
+      if (params.pageSize !== undefined && (typeof params.pageSize !== 'number' || !Number.isInteger(params.pageSize) || params.pageSize < 1 || params.pageSize > 100)) {
+        throw new Error('Invalid pageSize');
+      }
+      break;
+    case 'sessions.historyPage':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      if (typeof params.projectionEpoch !== 'number' || !Number.isInteger(params.projectionEpoch) || params.projectionEpoch < 1) {
+        throw new Error('Invalid projectionEpoch');
+      }
+      if (typeof params.beforeSequence !== 'number' || !Number.isInteger(params.beforeSequence) || params.beforeSequence < 0) {
+        throw new Error('Invalid beforeSequence');
+      }
+      if (params.limit !== undefined && (typeof params.limit !== 'number' || !Number.isInteger(params.limit) || params.limit < 1 || params.limit > 100)) {
+        throw new Error('Invalid limit');
+      }
+      break;
+    case 'sessions.discoverNative':
+    case 'sessions.importAllNative':
+      if (params.agent !== undefined) {
+        const agent = requireString(params, 'agent', undefined, 32);
+        if (!isAgentKind(agent)) throw new Error('Unsupported agent');
+      }
+      if (params.workspace !== undefined && (typeof params.workspace !== 'string' || params.workspace.length > 4096)) {
+        throw new Error('Invalid workspace');
+      }
+      if (params.refresh !== undefined && typeof params.refresh !== 'boolean') {
+        throw new Error('Invalid refresh flag');
+      }
+      break;
+    case 'sessions.importNative': {
+      const agent = requireString(params, 'agent', undefined, 32);
+      if (!isAgentKind(agent)) throw new Error('Unsupported agent');
+      const agentSessionId = requireString(params, 'agentSessionId', undefined, 256);
+      if (!agentSessionId) throw new Error('Invalid agentSessionId');
+      const ws = requireString(params, 'workspace', undefined, 4096);
+      if (!ws) throw new Error('Invalid workspace');
+      if (params.title !== undefined && (typeof params.title !== 'string' || params.title.length > 200)) {
+        throw new Error('Invalid title');
+      }
+      if (params.updatedAt !== undefined && (typeof params.updatedAt !== 'number' || !Number.isFinite(params.updatedAt) || params.updatedAt <= 0)) {
+        throw new Error('Invalid updatedAt');
+      }
+      break;
+    }
+    case 'sessions.create': {
+      const agent = requireString(params, 'agent', undefined, 32);
+      if (!isAgentKind(agent)) throw new Error('Unsupported agent');
+      requireString(params, 'operationId', OPERATION_ID_REGEX, 128);
+      if (params.workspace !== undefined && (typeof params.workspace !== 'string' || params.workspace.length > 4096)) {
+        throw new Error('Invalid workspace');
+      }
+      if (params.config !== undefined) {
+        const cfg = asRecord(params.config);
+        const entries = Object.entries(cfg);
+        if (entries.length > 16) throw new Error('Too many config overrides');
+        for (const [key, val] of entries) {
+          if (!key || key.length > 64 || typeof val !== 'string' || val.length > 256) {
+            throw new Error('Invalid config override');
+          }
+        }
+      }
+      if (params.permissionMode !== undefined && !['default', 'auto_approve', 'read_only', 'full_access'].includes(String(params.permissionMode))) {
+        throw new Error('Invalid permissionMode');
+      }
+      break;
+    }
+    case 'sessions.setConfig':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      requireString(params, 'configId', undefined, 64);
+      requireString(params, 'value', undefined, 256);
+      break;
+    case 'sessions.setPermission': {
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      const mode = requireString(params, 'mode', undefined, 32);
+      if (!['default', 'auto_approve', 'read_only', 'full_access'].includes(mode)) {
+        throw new Error('Invalid permission mode');
+      }
+      break;
+    }
+    case 'turns.prompt':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      requireString(params, 'operationId', OPERATION_ID_REGEX, 128);
+      if (typeof params.text !== 'string' || Buffer.byteLength(params.text, 'utf8') > 64 * 1024) {
+        throw new Error('Invalid prompt text');
+      }
+      if (params.attachments !== undefined) {
+        if (!Array.isArray(params.attachments) || params.attachments.length > 5) {
+          throw new Error('Invalid attachments');
+        }
+        for (const item of params.attachments) {
+          const att = asRecord(item);
+          requireString(att, 'name', undefined, 255);
+          requireString(att, 'mimeType', undefined, 128);
+          requireString(att, 'dataBase64', undefined, 3_000_000);
+        }
+      }
+      break;
+    case 'approvals.respond':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      requireString(params, 'approvalId', UUID_OR_ID_REGEX, 64);
+      if (typeof params.optionId !== 'string' || params.optionId.length < 1 || params.optionId.length > 256) {
+        throw new Error('Invalid optionId');
+      }
+      break;
+    case 'workspace.files':
+      if (params.path !== undefined && (typeof params.path !== 'string' || params.path.length > 4096)) {
+        throw new Error('Invalid workspace path');
+      }
+      if (params.workspace !== undefined && (typeof params.workspace !== 'string' || params.workspace.length > 4096)) {
+        throw new Error('Invalid workspace');
+      }
+      break;
+    case 'workspace.file':
+      requireString(params, 'path', undefined, 4096);
+      if (params.workspace !== undefined && (typeof params.workspace !== 'string' || params.workspace.length > 4096)) {
+        throw new Error('Invalid workspace');
+      }
+      break;
+  }
+
+  return {
+    kind: 'request',
+    requestId,
+    method: method as RemoteRpcMethod,
+    params,
+  };
+}

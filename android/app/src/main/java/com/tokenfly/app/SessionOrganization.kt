@@ -1,0 +1,164 @@
+package com.tokenfly.app
+
+import android.content.Context
+import android.content.SharedPreferences
+
+internal enum class SessionGroupBy(val label: String) {
+    AgentWorkspace("Agent → 目录"),
+    WorkspaceAgent("目录 → Agent"),
+}
+
+internal data class SessionSubgroup(
+    val key: String,
+    val title: String,
+    val subtitle: String? = null,
+    val agent: String? = null,
+    val workspacePath: String? = null,
+    val sessions: List<Session>,
+)
+
+internal data class SessionGroup(
+    val key: String,
+    val title: String,
+    val subtitle: String? = null,
+    val agent: String? = null,
+    val workspacePath: String? = null,
+    val subgroups: List<SessionSubgroup> = emptyList(),
+    val sessions: List<Session> = emptyList(),
+)
+
+private val AGENT_ORDER = mapOf("codex" to 0, "opencode" to 1, "pi" to 2)
+
+internal fun workspaceShortTitle(path: String): String =
+    path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { "默认工作目录" }
+
+internal fun groupSessions(
+    sessions: List<Session>,
+    pinnedIds: Set<String>,
+    groupBy: SessionGroupBy,
+): List<SessionGroup> {
+    val pinned = sessions.filter { it.id in pinnedIds }
+    val remaining = sessions.filterNot { it.id in pinnedIds }
+    return buildList {
+        if (pinned.isNotEmpty()) {
+            add(SessionGroup(key = "pinned", title = "置顶", sessions = pinned))
+        }
+        when (groupBy) {
+            SessionGroupBy.AgentWorkspace -> {
+                val byAgent = remaining.groupBy { it.agent }
+                    .entries
+                    .sortedWith(compareBy<Map.Entry<String, List<Session>>> { AGENT_ORDER[it.key] ?: 99 }.thenBy { it.key })
+                byAgent.forEach { (agent, agentSessions) ->
+                    val byWorkspace = agentSessions.groupBy { it.workspace }
+                    val subgroups = byWorkspace.entries
+                        .sortedByDescending { (_, list) -> list.maxOfOrNull { it.updatedAt } ?: 0L }
+                        .map { (workspace, entries) ->
+                            SessionSubgroup(
+                                key = "agent:$agent|ws:$workspace",
+                                title = workspaceShortTitle(workspace),
+                                subtitle = workspace.takeIf { it.isNotBlank() },
+                                agent = agent,
+                                workspacePath = workspace.takeIf { it.isNotBlank() },
+                                sessions = entries.sortedByDescending { it.updatedAt },
+                            )
+                        }
+                    add(
+                        SessionGroup(
+                            key = "agent:$agent",
+                            title = agentLabel(agent),
+                            subtitle = "${agentSessions.size} 个会话 · ${subgroups.size} 个目录",
+                            agent = agent,
+                            subgroups = subgroups,
+                        ),
+                    )
+                }
+            }
+            SessionGroupBy.WorkspaceAgent -> {
+                val byWorkspace = remaining.groupBy { it.workspace }
+                    .entries
+                    .sortedByDescending { (_, list) -> list.maxOfOrNull { it.updatedAt } ?: 0L }
+                byWorkspace.forEach { (workspace, wsSessions) ->
+                    val byAgent = wsSessions.groupBy { it.agent }
+                    val subgroups = byAgent.entries
+                        .sortedWith(compareBy<Map.Entry<String, List<Session>>> { AGENT_ORDER[it.key] ?: 99 }.thenBy { it.key })
+                        .map { (agent, entries) ->
+                            SessionSubgroup(
+                                key = "ws:$workspace|agent:$agent",
+                                title = agentLabel(agent),
+                                agent = agent,
+                                sessions = entries.sortedByDescending { it.updatedAt },
+                            )
+                        }
+                    add(
+                        SessionGroup(
+                            key = "workspace:$workspace",
+                            title = workspaceShortTitle(workspace),
+                            subtitle = workspace.takeIf { it.isNotBlank() },
+                            workspacePath = workspace.takeIf { it.isNotBlank() },
+                            subgroups = subgroups,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun deviceDisplayName(deviceId: String?, aliases: Map<String, String>): String {
+    if (deviceId.isNullOrBlank()) return "本机 Daemon"
+    val alias = aliases[deviceId]?.trim().orEmpty()
+    return alias.ifEmpty { "PC ${deviceId.take(8)}…" }
+}
+
+/** Pins, grouping preference, and paired PC aliases persisted locally on this phone. */
+internal class SessionPinStore(private val preferences: SharedPreferences) {
+    constructor(context: Context) : this(context.getSharedPreferences("session_organization", Context.MODE_PRIVATE))
+
+    fun load(scope: String): Set<String> = preferences.getStringSet("pins:$scope", emptySet())?.toSet().orEmpty()
+
+    fun save(scope: String, ids: Set<String>) {
+        preferences.edit().putStringSet("pins:$scope", ids.toSet()).apply()
+    }
+
+    fun groupBy(): SessionGroupBy {
+        val raw = preferences.getString("group_by", null)
+        return when (raw) {
+            SessionGroupBy.WorkspaceAgent.name, "Workspace" -> SessionGroupBy.WorkspaceAgent
+            SessionGroupBy.AgentWorkspace.name, "Agent" -> SessionGroupBy.AgentWorkspace
+            else -> SessionGroupBy.AgentWorkspace
+        }
+    }
+
+    fun saveGroupBy(groupBy: SessionGroupBy) {
+        preferences.edit().putString("group_by", groupBy.name).apply()
+    }
+
+    fun loadDeviceAliases(): Map<String, String> =
+        preferences.all.entries.mapNotNull { (k, v) ->
+            if (k.startsWith("alias:") && v is String && v.isNotBlank()) k.removePrefix("alias:") to v else null
+        }.toMap()
+
+    fun saveDeviceAlias(deviceId: String, alias: String) {
+        val clean = alias.trim().take(48)
+        if (clean.isEmpty()) {
+            preferences.edit().remove("alias:$deviceId").apply()
+        } else {
+            preferences.edit().putString("alias:$deviceId", clean).apply()
+        }
+    }
+
+    fun configuredRelayUrl(): String = preferences.getString("configured_relay_url", "")?.trim().orEmpty()
+
+    fun saveConfiguredRelayUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) {
+            preferences.edit().remove("configured_relay_url").apply()
+        } else {
+            preferences.edit().putString("configured_relay_url", clean).apply()
+        }
+    }
+
+    companion object {
+        fun scope(remote: Boolean, deviceId: String?): String = if (remote && deviceId != null) "remote:$deviceId" else "local"
+    }
+}

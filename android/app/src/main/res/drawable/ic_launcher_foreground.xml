@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Robot eyes above a command prompt, inside the adaptive-icon safe area. -->
+    <path
+        android:fillColor="#FF202322"
+        android:pathData="M39,29 H41 C43.761,29 46,31.239 46,34 V38 C46,40.761 43.761,43 41,43 H39 C36.239,43 34,40.761 34,38 V34 C34,31.239 36.239,29 39,29 Z M67,29 H69 C71.761,29 74,31.239 74,34 V38 C74,40.761 71.761,43 69,43 H67 C64.239,43 62,40.761 62,38 V34 C62,31.239 64.239,29 67,29 Z" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M35,54 L47,63 L35,72"
+        android:strokeColor="#FF202322"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="7" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M59,72 H73"
+        android:strokeColor="#FF202322"
+        android:strokeLineCap="round"
+        android:strokeWidth="7" />
+</vector>

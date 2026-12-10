@@ -1,0 +1,156 @@
+package com.tokenfly.app
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import java.util.UUID
+
+/** End-to-end test: Android RemoteClient -> Authenticated Relay -> Noise E2EE -> Daemon -> ACP Agent. */
+@RunWith(AndroidJUnit4::class)
+class RelayE2eeEndToEndTest {
+    private val keyStores = mutableListOf<Pair<E2eeKeyStore, File>>()
+    private val relayAliases = mutableListOf<String>()
+
+    @After fun cleanup() {
+        for ((store, dir) in keyStores) {
+            store.clearAll()
+            dir.deleteRecursively()
+        }
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        for (alias in relayAliases) {
+            if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+        }
+    }
+
+    @Test fun pairsRunsRemoteSessionReconnectsAndEnforcesRevocation() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(context.noBackupFilesDir, "e2ee-relay-test-${UUID.randomUUID()}")
+        val e2eeStore = E2eeKeyStore(dir, "tokenfly.e2ee.test.${UUID.randomUUID()}")
+        keyStores.add(e2eeStore to dir)
+        val relayAlias = "tokenfly.relay.test.${UUID.randomUUID()}".also { relayAliases.add(it) }
+        val relayIdentity = RelayIdentity(relayAlias)
+
+        val invite = http("POST", "/invite")
+        val qr = PairingQrParser.parse(invite.getString("qrUri"))
+        val adminToken = invite.getString("adminToken")
+
+        var androidSas: String? = null
+        val client = RemoteClient(e2eeStore, relayIdentity)
+        val pinned: PinnedDevice
+        try {
+            // Start pairing in parallel with host SAS check & confirmation.
+            val identity = e2eeStore.loadOrCreateIdentity()
+            val clientId = identity.clientId
+            identity.destroy()
+
+            val pairJob = async {
+                client.pair(qr, adminToken, "Emulator E2E") { code ->
+                    androidSas = code
+                }
+            }
+
+            var daemonSas: String? = null
+            repeat(50) {
+                val pending = http("GET", "/pending").getJSONArray("pending")
+                for (i in 0 until pending.length()) {
+                    val item = pending.getJSONObject(i)
+                    if (item.getString("clientId") == clientId) {
+                        daemonSas = item.getString("verificationCode")
+                    }
+                }
+                if (daemonSas != null && androidSas != null) return@repeat
+                delay(50)
+            }
+            assertNotNull(androidSas)
+            assertEquals(androidSas, daemonSas)
+            http("POST", "/confirm-latest")
+            pinned = pairJob.await()
+
+            assertEquals("hello from remote workspace", client.file("README.txt"))
+            val created = client.create("codex", "android_create_01")
+            assertEquals("idle", created.status)
+
+            client.prompt(created.id, "android_prompt_01", "approval")
+            var approvalSession: Session? = null
+            repeat(40) {
+                val s = client.session(created.id)
+                if (s.approvals.isNotEmpty()) {
+                    approvalSession = s
+                    return@repeat
+                }
+                delay(50)
+            }
+            val pendingApproval = approvalSession?.approvals?.firstOrNull()
+            assertNotNull(pendingApproval)
+            client.approve(created.id, pendingApproval!!.id, pendingApproval.options.first().id)
+
+            var finalSession: Session? = null
+            repeat(40) {
+                val s = client.session(created.id)
+                if (s.status == "idle") {
+                    finalSession = s
+                    return@repeat
+                }
+                delay(50)
+            }
+            assertEquals("idle", finalSession?.status)
+            assertTrue(finalSession?.timeline?.any { it.text.contains("已处理") } == true)
+        } finally {
+            client.close()
+        }
+
+        // Reconnect using pinned device and verify session survived disconnect.
+        val reconnectClient = RemoteClient(e2eeStore, relayIdentity)
+        try {
+            reconnectClient.connect(pinned)
+            val sessions = reconnectClient.sessions()
+            assertEquals(1, sessions.size)
+        } finally {
+            reconnectClient.close()
+        }
+
+        // Revoke client on Daemon -> subsequent reconnect is rejected.
+        val clientId = e2eeStore.loadOrCreateIdentity().also { it.destroy() }.clientId
+        http("POST", "/revoke/$clientId")
+        val revokedClient = RemoteClient(e2eeStore, relayIdentity)
+        try {
+            revokedClient.connect(pinned, timeoutMs = 2_000L)
+            fail("Revoked client reconnect should fail")
+        } catch (_: Exception) {
+            // Expected failure after Daemon revokes client.
+        } finally {
+            revokedClient.close()
+        }
+    }
+
+    private fun http(method: String, path: String): JSONObject {
+        val connection = (URL("http://10.0.2.2:8793$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 5_000
+            readTimeout = 5_000
+        }
+        try {
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: "{}"
+            assertTrue("HTTP $method $path failed ($status): $body", status in 200..299)
+            return JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}

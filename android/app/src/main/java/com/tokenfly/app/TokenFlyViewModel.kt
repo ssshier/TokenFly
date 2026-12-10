@@ -1,0 +1,1055 @@
+package com.tokenfly.app
+
+import android.app.Application
+import android.net.Uri
+import android.os.Build
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+import kotlin.math.min
+import kotlin.random.Random
+
+enum class ConnectionStatus { Unpaired, Connecting, Online, Reconnecting }
+
+data class WorkspaceState(
+    val open: Boolean = false,
+    val workspacePath: String = "",
+    val tab: String = "files",
+    val directory: String = "",
+    val entries: List<WorkspaceEntry> = emptyList(),
+    val filePath: String? = null,
+    val fileContent: String? = null,
+    val diff: WorkspaceDiff? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal data class AppState(
+    val themeMode: ThemeMode = ThemeMode.System,
+    val connection: ConnectionStatus = ConnectionStatus.Unpaired,
+    val transportMode: TransportMode = TransportMode.Local,
+    val isRemote: Boolean = false,
+    val activeDeviceId: String? = null,
+    val pinnedDevices: List<PinnedDevice> = emptyList(),
+    val deviceAliases: Map<String, String> = emptyMap(),
+    val configuredRelayUrl: String = "",
+    val addingNewDevice: Boolean = false,
+    val pendingVerificationCode: String? = null,
+    val incomingPairingUri: String? = null,
+    val workspace: String = "",
+    val workspaces: List<String> = emptyList(),
+    val availableAgents: List<String> = listOf("opencode", "codex", "pi"),
+    val newSessionOptions: List<SessionConfigOption> = emptyList(),
+    val loadingNewSessionOptions: Boolean = false,
+    val newSessionOptionsError: String? = null,
+    val retentionDays: Int = SESSION_RETENTION_DAYS,
+    val loadingOlderHistory: Boolean = false,
+    val nativeSessions: List<NativeSessionCandidate> = emptyList(),
+    val loadingNativeSessions: Boolean = false,
+    val batchImportingNative: Boolean = false,
+    val nativeBatchStatus: String? = null,
+    val nativeSyncError: String? = null,
+    val importingNativeId: String? = null,
+    val sessions: List<Session> = emptyList(),
+    val archivedIds: Set<String> = emptySet(),
+    val pinnedSessionIds: Set<String> = emptySet(),
+    val sessionGroupBy: SessionGroupBy = SessionGroupBy.AgentWorkspace,
+    val selectedId: String? = null,
+    val drafts: Map<String, String> = emptyMap(),
+    val attachments: Map<String, List<PendingAttachment>> = emptyMap(),
+    val expandedItems: Map<String, Set<String>> = emptyMap(),
+    val readingAnchors: Map<String, Pair<Int, Int>> = emptyMap(),
+    val busy: Boolean = false,
+    val error: String? = null,
+    val sendUncertain: Boolean = false,
+    val settingsOpen: Boolean = false,
+    val workspaceView: WorkspaceState = WorkspaceState(),
+)
+
+internal class TokenFlyViewModel(application: Application) : AndroidViewModel(application) {
+    private val keyStore = E2eeKeyStore(application)
+    private val pinStore = SessionPinStore(application)
+    private val sessionCache = SessionCacheStore(application)
+    private val mutableState = MutableStateFlow(AppState(
+        pinnedDevices = runCatching { keyStore.loadPinnedDevices() }.getOrDefault(emptyList()),
+        deviceAliases = pinStore.loadDeviceAliases(),
+        configuredRelayUrl = pinStore.configuredRelayUrl(),
+        sessionGroupBy = pinStore.groupBy(),
+    ))
+    val state: StateFlow<AppState> = mutableState.asStateFlow()
+
+    private var api: TokenFlyClient? = null
+    private var activePinnedDevice: PinnedDevice? = null
+    private var polling: Job? = null
+    private var eventJob: Job? = null
+    private var transportJob: Job? = null
+    private var reconnectJob: Job? = null
+    private var foreground = false
+    private var generation = 0L
+    private var lastTombstoneCursor = 0L
+    private var retryOperation: Triple<String, String, String>? = null
+    private var retryCreate: Pair<String, String>? = null
+    private var workspaceGeneration = 0L
+    private var optionsGeneration = 0L
+    private var nativeGeneration = 0L
+    private var loadedSessionId: String? = null
+
+    fun connect(endpoint: DevEndpoint, port: Int, token: String) {
+        if (!BuildConfig.DEBUG) return
+        viewModelScope.launch {
+            closeActiveClient()
+            activePinnedDevice = null
+            mutableState.update { it.copy(connection = ConnectionStatus.Connecting, isRemote = false, activeDeviceId = null, pendingVerificationCode = null, error = null) }
+            try {
+                val client = ApiClient(endpoint, port, token.trim())
+                val deviceInfo = client.deviceInfo()
+                attachClient(client, deviceInfo, remote = false, deviceId = null)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                mutableState.update { it.copy(connection = ConnectionStatus.Unpaired, error = error.message ?: "无法连接到本机") }
+            }
+        }
+    }
+
+    fun pairAndConnect(qrUri: String, registrationToken: String?, relayUrlOverride: String? = null) {
+        viewModelScope.launch {
+            closeActiveClient()
+            activePinnedDevice = null
+            mutableState.update {
+                it.copy(
+                    connection = ConnectionStatus.Connecting,
+                    isRemote = true,
+                    activeDeviceId = null,
+                    addingNewDevice = false,
+                    pendingVerificationCode = null,
+                    error = null,
+                )
+            }
+            var remote: RemoteClient? = null
+            try {
+                val baseQr = PairingQrParser.parse(qrUri.trim())
+                val normalizedOverride = relayUrlOverride?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    PairingQrParser.normalizeRelayUrl(it)
+                }
+                val qr = if (normalizedOverride != null) {
+                    pinStore.saveConfiguredRelayUrl(normalizedOverride)
+                    mutableState.update { it.copy(configuredRelayUrl = normalizedOverride) }
+                    baseQr.copy(relayUrl = normalizedOverride)
+                } else {
+                    baseQr
+                }
+                remote = createRemoteClient()
+                val clientName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android" }
+                val pinned = remote.pair(qr, registrationToken?.takeIf { it.isNotBlank() }, clientName) { code ->
+                    mutableState.update { it.copy(pendingVerificationCode = code) }
+                }
+                activePinnedDevice = pinned
+                val deviceInfo = remote.deviceInfo()
+                mutableState.update {
+                    it.copy(pinnedDevices = keyStore.loadPinnedDevices(), pendingVerificationCode = null)
+                }
+                attachClient(remote, deviceInfo, remote = true, deviceId = pinned.deviceId)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                remote?.close()
+                mutableState.update {
+                    it.copy(
+                        connection = ConnectionStatus.Unpaired,
+                        pendingVerificationCode = null,
+                        error = error.message ?: "配对失败",
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateConfiguredRelayUrl(
+        rawInput: String,
+        applyToPairedDevices: Boolean,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {},
+    ) {
+        val normalized = runCatching { PairingQrParser.normalizeRelayUrl(rawInput) }.getOrElse { err ->
+            onError(err.message ?: "中继域名格式无效")
+            return
+        }
+        pinStore.saveConfiguredRelayUrl(normalized)
+        val refreshedDevices = if (applyToPairedDevices && normalized.isNotBlank()) {
+            val current = runCatching { keyStore.loadPinnedDevices() }.getOrDefault(emptyList())
+            current.forEach { device ->
+                if (device.relayUrl != normalized) {
+                    keyStore.savePinnedDevice(device.copy(relayUrl = normalized))
+                }
+            }
+            runCatching { keyStore.loadPinnedDevices() }.getOrDefault(current)
+        } else {
+            state.value.pinnedDevices
+        }
+        val activeId = state.value.activeDeviceId
+        val updatedActive = if (applyToPairedDevices && normalized.isNotBlank() && state.value.isRemote && activeId != null) {
+            refreshedDevices.firstOrNull { it.deviceId == activeId }
+        } else {
+            null
+        }
+        mutableState.update {
+            it.copy(configuredRelayUrl = normalized, pinnedDevices = refreshedDevices)
+        }
+        if (updatedActive != null && activePinnedDevice?.relayUrl != normalized) {
+            connectRemote(updatedActive)
+        }
+        onSuccess()
+    }
+
+    fun connectRemote(device: PinnedDevice) {
+        viewModelScope.launch {
+            generation++
+            workspaceGeneration++
+            reconnectJob?.cancel()
+            reconnectJob = null
+            closeActiveClient()
+            loadedSessionId = null
+            activePinnedDevice = device
+            val scopeKey = SessionPinStore.scope(true, device.deviceId)
+            val cached = runCatching { sessionCache.load(scopeKey) }.getOrDefault(CachedSessionScope())
+            mutableState.update {
+                it.copy(
+                    connection = ConnectionStatus.Connecting,
+                    isRemote = true,
+                    activeDeviceId = device.deviceId,
+                    addingNewDevice = false,
+                    pendingVerificationCode = null,
+                    selectedId = null,
+                    sessions = cached.sessions,
+                    pinnedSessionIds = pinStore.load(scopeKey),
+                    error = null,
+                )
+            }
+            var remote: RemoteClient? = null
+            try {
+                remote = createRemoteClient()
+                remote.connect(device)
+                val deviceInfo = remote.deviceInfo()
+                attachClient(remote, deviceInfo, remote = true, deviceId = device.deviceId)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                remote?.close()
+                val fatal = error is ApiException && error.status == 401 || error is SecurityException
+                if (fatal) {
+                    activePinnedDevice = null
+                    mutableState.update {
+                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: "设备授权已失效")
+                    }
+                } else {
+                    mutableState.update {
+                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: "无法连接到工作设备")
+                    }
+                }
+            }
+        }
+    }
+
+    fun switchDevice(device: PinnedDevice) {
+        if (state.value.activeDeviceId == device.deviceId && state.value.connection == ConnectionStatus.Online && !state.value.addingNewDevice) {
+            return
+        }
+        connectRemote(device)
+    }
+
+    fun startAddDevice() {
+        mutableState.update { it.copy(addingNewDevice = true, settingsOpen = false, error = null, pendingVerificationCode = null) }
+    }
+
+    fun cancelAddDevice() {
+        mutableState.update { it.copy(addingNewDevice = false, error = null, pendingVerificationCode = null) }
+    }
+
+    fun renameDevice(deviceId: String, alias: String) {
+        pinStore.saveDeviceAlias(deviceId, alias)
+        mutableState.update { it.copy(deviceAliases = pinStore.loadDeviceAliases()) }
+    }
+
+    fun removeDevice(deviceId: String) {
+        if (activePinnedDevice?.deviceId == deviceId) disconnect()
+        keyStore.removeDevice(deviceId)
+        pinStore.saveDeviceAlias(deviceId, "")
+        mutableState.update { it.copy(pinnedDevices = keyStore.loadPinnedDevices(), deviceAliases = pinStore.loadDeviceAliases()) }
+    }
+
+    fun onForeground() {
+        foreground = true
+        if (api != null) {
+            startPolling()
+        } else if (state.value.connection == ConnectionStatus.Reconnecting && activePinnedDevice != null) {
+            scheduleRemoteReconnect()
+        }
+    }
+
+    fun onBackground() {
+        foreground = false
+        polling?.cancel()
+        polling = null
+        reconnectJob?.cancel()
+        reconnectJob = null
+    }
+
+    fun disconnect() {
+        activePinnedDevice = null
+        resetConnection(null)
+        mutableState.update { it.copy(settingsOpen = false) }
+    }
+
+    fun openSettings() {
+        mutableState.update { it.copy(settingsOpen = true, error = null) }
+    }
+
+    fun closeSettings() {
+        mutableState.update { it.copy(settingsOpen = false) }
+    }
+
+    fun dismissError() { mutableState.update { it.copy(error = null) } }
+
+    fun receivePairingUri(rawUri: String?) {
+        val uri = rawUri?.trim().orEmpty()
+        if (uri.startsWith("tokenfly://pair")) {
+            mutableState.update { it.copy(incomingPairingUri = uri, error = null) }
+        }
+    }
+
+    fun consumeIncomingPairingUri() {
+        mutableState.update { it.copy(incomingPairingUri = null) }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        mutableState.update { it.copy(themeMode = mode) }
+    }
+
+    fun toggleArchive(sessionId: String) {
+        mutableState.update { current ->
+            val next = if (sessionId in current.archivedIds) current.archivedIds - sessionId else current.archivedIds + sessionId
+            val nextSelected = if (current.selectedId == sessionId && sessionId in next) null else current.selectedId
+            current.copy(archivedIds = next, selectedId = nextSelected)
+        }
+    }
+
+    fun toggleSessionPin(sessionId: String) {
+        val current = state.value
+        val next = if (sessionId in current.pinnedSessionIds) current.pinnedSessionIds - sessionId else current.pinnedSessionIds + sessionId
+        pinStore.save(SessionPinStore.scope(current.isRemote, current.activeDeviceId), next)
+        mutableState.update { it.copy(pinnedSessionIds = next) }
+    }
+
+    fun setSessionGroupBy(groupBy: SessionGroupBy) {
+        pinStore.saveGroupBy(groupBy)
+        mutableState.update { it.copy(sessionGroupBy = groupBy) }
+    }
+
+    fun toggleExpandedItem(sessionId: String, itemId: String) {
+        mutableState.update { current ->
+            val currentSet = current.expandedItems[sessionId].orEmpty()
+            val nextSet = if (itemId in currentSet) currentSet - itemId else currentSet + itemId
+            current.copy(expandedItems = current.expandedItems + (sessionId to nextSet))
+        }
+    }
+
+    fun saveReadingAnchor(sessionId: String, index: Int, offset: Int) {
+        mutableState.update { current ->
+            current.copy(readingAnchors = current.readingAnchors + (sessionId to (index to offset)))
+        }
+    }
+
+    fun select(id: String?) {
+        generation++
+        loadedSessionId = null
+        mutableState.update { it.copy(selectedId = id, error = null, sendUncertain = false) }
+        viewModelScope.launch { refresh() }
+    }
+
+    fun updateDraft(sessionId: String, text: String) { mutableState.update { it.copy(drafts = it.drafts + (sessionId to text)) } }
+
+    fun attachFromUri(sessionId: String, uri: Uri, fallbackName: String? = null) {
+        val currentCount = state.value.attachments[sessionId].orEmpty().size
+        if (currentCount >= 5) {
+            mutableState.update { it.copy(error = "每次最多附带 5 个文件") }
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val attachment = AttachmentHelper.readAttachmentFromUri(getApplication(), uri, fallbackName)
+                mutableState.update { current ->
+                    val existing = current.attachments[sessionId].orEmpty()
+                    if (existing.size >= 5) current.copy(error = "每次最多附带 5 个文件")
+                    else current.copy(attachments = current.attachments + (sessionId to (existing + attachment)), error = null)
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                mutableState.update { it.copy(error = error.message ?: "读取文件失败") }
+            }
+        }
+    }
+
+    fun removeAttachment(sessionId: String, attachmentId: String) {
+        mutableState.update { current ->
+            val next = current.attachments[sessionId].orEmpty().filterNot { it.id == attachmentId }
+            val updated = if (next.isEmpty()) current.attachments - sessionId else current.attachments + (sessionId to next)
+            current.copy(attachments = updated)
+        }
+    }
+
+    fun reportError(message: String) {
+        mutableState.update { it.copy(error = message) }
+    }
+
+    fun loadAgentOptions(agent: String, workspace: String?, refresh: Boolean = false) {
+        val client = api ?: return
+        val req = ++optionsGeneration
+        mutableState.update {
+            it.copy(
+                newSessionOptions = if (refresh) it.newSessionOptions else emptyList(),
+                loadingNewSessionOptions = true,
+                newSessionOptionsError = null,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val options = client.agentOptions(agent, workspace, refresh)
+                if (req == optionsGeneration) {
+                    mutableState.update { it.copy(newSessionOptions = options, loadingNewSessionOptions = false) }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (req == optionsGeneration) {
+                    mutableState.update {
+                        it.copy(
+                            loadingNewSessionOptions = false,
+                            newSessionOptionsError = error.message ?: "未能读取运行时模型与思考选项",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun create(
+        agent: String,
+        workspace: String? = null,
+        config: Map<String, String> = emptyMap(),
+        initialPrompt: String? = null,
+        permissionMode: String = "default",
+    ) {
+        val signature = buildString {
+            append(agent).append('|').append(workspace.orEmpty()).append('|').append(permissionMode).append('|')
+            config.entries.sortedBy { it.key }.forEach { (k, v) -> append(k).append('=').append(v).append(';') }
+        }
+        val operationId = retryCreate?.takeIf { it.first == signature }?.second ?: UUID.randomUUID().toString()
+        retryCreate = signature to operationId
+        perform(onError = { error -> if (error is ApiException) retryCreate = null }) {
+            val client = requireNotNull(api)
+            val created = client.create(agent, operationId, workspace, config, permissionMode)
+            retryCreate = null
+            loadedSessionId = created.id
+            mutableState.update { it.copy(sessions = listOf(created) + it.sessions.filterNot { item -> item.id == created.id }, selectedId = created.id) }
+            val promptText = initialPrompt?.trim().orEmpty()
+            if (promptText.isNotEmpty() && permissionMode != "read_only") {
+                val opId = UUID.randomUUID().toString()
+                runCatching { client.prompt(created.id, opId, promptText) }
+                    .onFailure { err ->
+                        mutableState.update { it.copy(drafts = it.drafts + (created.id to promptText), error = err.message ?: "首条消息发送失败，已保留在输入框") }
+                    }
+            }
+        }
+    }
+
+    fun setSessionConfig(sessionId: String, configId: String, value: String) = perform {
+        val updated = requireNotNull(api).setSessionConfig(sessionId, configId, value)
+        mutableState.update { current ->
+            current.copy(sessions = current.sessions.map { if (it.id == sessionId) updated else it })
+        }
+        persistCurrentCache()
+    }
+
+    fun setPermissionMode(sessionId: String, mode: String) = perform {
+        val updated = requireNotNull(api).setPermissionMode(sessionId, mode)
+        mutableState.update { current ->
+            current.copy(sessions = current.sessions.map { if (it.id == sessionId) updated else it })
+        }
+        persistCurrentCache()
+    }
+
+    fun send(sessionId: String) {
+        val text = state.value.drafts[sessionId].orEmpty()
+        val staged = state.value.attachments[sessionId].orEmpty()
+        if ((text.isBlank() && staged.isEmpty()) || state.value.busy) return
+        val signature = buildString {
+            append(text)
+            append('|')
+            append(staged.joinToString(",") { it.id })
+        }
+        val operation = retryOperation?.takeIf { it.first == sessionId && it.second == signature }?.third ?: UUID.randomUUID().toString()
+        retryOperation = Triple(sessionId, signature, operation)
+        perform(onError = { error -> mutableState.update { it.copy(sendUncertain = error !is ApiException || error.status >= 500) } }) {
+            requireNotNull(api).prompt(sessionId, operation, text, staged)
+            retryOperation = null
+            mutableState.update { current ->
+                val draft = if (current.drafts[sessionId] == text) current.drafts + (sessionId to "") else current.drafts
+                val nextAttachments = if (current.attachments[sessionId].orEmpty().map { it.id } == staged.map { it.id }) {
+                    current.attachments - sessionId
+                } else {
+                    current.attachments
+                }
+                current.copy(drafts = draft, attachments = nextAttachments, sendUncertain = false)
+            }
+        }
+    }
+
+    fun cancel(sessionId: String) = perform { requireNotNull(api).cancel(sessionId) }
+    fun closeSession(sessionId: String) = perform { requireNotNull(api).closeSession(sessionId) }
+    fun forceStop(sessionId: String) = perform { requireNotNull(api).forceStop(sessionId) }
+    fun resume(sessionId: String) = perform { requireNotNull(api).resume(sessionId) }
+    fun approve(sessionId: String, approvalId: String, optionId: String) = perform {
+        requireNotNull(api).approve(sessionId, approvalId, optionId)
+    }
+
+    fun loadOlderHistory(sessionId: String) {
+        val client = api ?: return
+        val session = state.value.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (!session.hasMoreOlder || state.value.loadingOlderHistory || session.oldestSequence <= 0L) return
+        val reqGen = generation
+        mutableState.update { it.copy(loadingOlderHistory = true) }
+        viewModelScope.launch {
+            try {
+                val page = client.historyPage(sessionId, session.projectionEpoch, session.oldestSequence, limit = 50)
+                if (reqGen == generation && client === api) {
+                    mutableState.update { current ->
+                        val updatedSessions = current.sessions.map { existing ->
+                            if (existing.id != sessionId || existing.projectionEpoch != page.projectionEpoch) existing
+                            else existing.copy(
+                                timeline = SessionCacheStore.prependHistoryPage(existing.timeline, page.items),
+                                hasMoreOlder = page.hasMoreOlder,
+                                oldestSequence = if (page.items.isNotEmpty()) page.oldestSequence else existing.oldestSequence,
+                            )
+                        }
+                        current.copy(sessions = updatedSessions, loadingOlderHistory = false)
+                    }
+                    persistCurrentCache()
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (reqGen == generation && client === api) {
+                    mutableState.update { it.copy(loadingOlderHistory = false) }
+                    if (error.message?.contains("epoch", ignoreCase = true) == true) {
+                        loadedSessionId = null
+                        refresh()
+                    } else {
+                        mutableState.update { it.copy(error = error.message ?: "加载历史消息失败") }
+                    }
+                }
+            }
+        }
+    }
+
+    fun discoverNativeSessions(refresh: Boolean = false) {
+        val client = api ?: return
+        val req = ++nativeGeneration
+        mutableState.update { it.copy(loadingNativeSessions = true, nativeSyncError = null, nativeBatchStatus = null) }
+        viewModelScope.launch {
+            try {
+                val discovered = client.discoverNativeSessions(refresh = refresh)
+                if (req == nativeGeneration && client === api) {
+                    mutableState.update {
+                        it.copy(
+                            nativeSessions = discovered.nativeSessions,
+                            retentionDays = discovered.retentionDays,
+                            loadingNativeSessions = false,
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (req == nativeGeneration && client === api) {
+                    mutableState.update {
+                        it.copy(
+                            loadingNativeSessions = false,
+                            nativeSyncError = error.message ?: "未能发现外部历史会话",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun importAllNativeSessions() {
+        val client = api ?: return
+        if (state.value.batchImportingNative || state.value.importingNativeId != null) return
+        val before = generation
+        mutableState.update { it.copy(batchImportingNative = true, nativeSyncError = null, nativeBatchStatus = null) }
+        viewModelScope.launch {
+            try {
+                val res = client.importAllNativeSessions(refresh = false)
+                if (before == generation && client === api) {
+                    refresh()
+                    val discovered = runCatching { client.discoverNativeSessions(refresh = true) }.getOrNull()
+                    val msg = buildString {
+                        append("已一键导入 ${res.importedCount} 条近期会话")
+                        if (res.skippedCount > 0) append("，跳过 ${res.skippedCount} 条已同步")
+                        if (res.failedCount > 0) append("，${res.failedCount} 条不支持/失败")
+                    }
+                    mutableState.update { current ->
+                        current.copy(
+                            batchImportingNative = false,
+                            nativeBatchStatus = msg,
+                            nativeSessions = discovered?.nativeSessions ?: current.nativeSessions,
+                            nativeSyncError = res.errors.firstOrNull(),
+                        )
+                    }
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (before == generation && client === api) {
+                    mutableState.update {
+                        it.copy(
+                            batchImportingNative = false,
+                            nativeSyncError = error.message ?: "一键同步导入失败",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun importNativeSession(candidate: NativeSessionCandidate, onImported: () -> Unit = {}) {
+        val client = api ?: return
+        if (state.value.importingNativeId != null) return
+        val before = generation
+        mutableState.update { it.copy(importingNativeId = candidate.agentSessionId, nativeSyncError = null) }
+        viewModelScope.launch {
+            try {
+                val imported = client.importNativeSession(candidate)
+                if (before == generation && client === api) {
+                    loadedSessionId = imported.id
+                    mutableState.update { current ->
+                        val updatedSessions = listOf(imported) + current.sessions.filterNot { it.id == imported.id }
+                        val updatedNative = current.nativeSessions.map { item ->
+                            if (item.agent == candidate.agent && item.agentSessionId == candidate.agentSessionId) {
+                                item.copy(importedSessionId = imported.id)
+                            } else {
+                                item
+                            }
+                        }
+                        current.copy(
+                            sessions = updatedSessions,
+                            nativeSessions = updatedNative,
+                            selectedId = imported.id,
+                            importingNativeId = null,
+                        )
+                    }
+                    persistCurrentCache()
+                    onImported()
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (before == generation && client === api) {
+                    mutableState.update {
+                        it.copy(
+                            importingNativeId = null,
+                            nativeSyncError = error.message ?: "导入历史会话失败",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun deleteSession(sessionId: String) = perform {
+        val client = requireNotNull(api)
+        client.deleteSession(sessionId)
+        mutableState.update { current ->
+            current.copy(
+                sessions = current.sessions.filterNot { it.id == sessionId },
+                selectedId = if (current.selectedId == sessionId) null else current.selectedId,
+                archivedIds = current.archivedIds - sessionId,
+            )
+        }
+        persistCurrentCache()
+    }
+
+    fun openWorkspace(workspacePath: String? = null) {
+        val target = workspacePath?.takeIf { it.isNotBlank() } ?: state.value.workspace
+        mutableState.update { it.copy(settingsOpen = false, workspaceView = WorkspaceState(open = true, workspacePath = target)) }
+        listDirectory("", target)
+    }
+
+    fun switchWorkspaceRoot(workspacePath: String) {
+        val tab = state.value.workspaceView.tab
+        mutableState.update { it.copy(settingsOpen = false, workspaceView = WorkspaceState(open = true, workspacePath = workspacePath, tab = tab)) }
+        if (tab == "diff") showDiff(workspacePath) else listDirectory("", workspacePath)
+    }
+
+    suspend fun browsePcDirectories(path: String? = null, includeHidden: Boolean = false): HostDirectoryListing {
+        val client = api ?: throw IllegalStateException("设备未连接")
+        return client.browseHostDirectories(path, includeHidden)
+    }
+
+    suspend fun registerPcWorkspace(path: String): String {
+        val client = api ?: throw IllegalStateException("设备未连接")
+        val (workspace, updated) = client.registerWorkspace(path)
+        mutableState.update { it.copy(workspaces = updated) }
+        return workspace
+    }
+
+    suspend fun removePcWorkspace(path: String) {
+        val client = api ?: throw IllegalStateException("设备未连接")
+        val updated = client.removeWorkspace(path)
+        mutableState.update { current ->
+            val currentBrowse = current.workspaceView.workspacePath
+            current.copy(
+                workspaces = updated,
+                workspaceView = if (currentBrowse == path) WorkspaceState() else current.workspaceView,
+            )
+        }
+    }
+
+    fun workspaceBack() {
+        val workspace = state.value.workspaceView
+        when {
+            workspace.filePath != null -> listDirectory(workspace.directory, workspace.workspacePath)
+            workspace.tab == "files" && workspace.directory.isNotEmpty() -> listDirectory(workspace.directory.substringBeforeLast('/', ""), workspace.workspacePath)
+            else -> { workspaceGeneration++; mutableState.update { it.copy(workspaceView = WorkspaceState()) } }
+        }
+    }
+
+    fun listDirectory(path: String, workspacePath: String? = state.value.workspaceView.workspacePath.ifBlank { null }) {
+        val client = api ?: return
+        val target = workspacePath ?: state.value.workspace
+        val request = ++workspaceGeneration
+        mutableState.update { it.copy(workspaceView = it.workspaceView.copy(open = true, workspacePath = target, tab = "files", directory = path, filePath = null, fileContent = null, loading = true, error = null)) }
+        viewModelScope.launch {
+            try {
+                val entries = client.files(path, target)
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(entries = entries, loading = false)) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: "无法读取目录")) }
+            }
+        }
+    }
+
+    fun openFile(path: String) {
+        val client = api ?: return
+        val target = state.value.workspaceView.workspacePath.ifBlank { state.value.workspace }
+        val request = ++workspaceGeneration
+        mutableState.update { it.copy(workspaceView = it.workspaceView.copy(filePath = path, fileContent = null, loading = true, error = null)) }
+        viewModelScope.launch {
+            try {
+                val content = client.file(path, target)
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(fileContent = content, loading = false)) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: "无法预览文件")) }
+            }
+        }
+    }
+
+    fun showDiff(workspacePath: String? = state.value.workspaceView.workspacePath.ifBlank { null }) {
+        val client = api ?: return
+        val target = workspacePath ?: state.value.workspace
+        val request = ++workspaceGeneration
+        mutableState.update { it.copy(workspaceView = it.workspaceView.copy(workspacePath = target, tab = "diff", filePath = null, fileContent = null, loading = true, error = null)) }
+        viewModelScope.launch {
+            try {
+                val diff = client.diff(target)
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(diff = diff, loading = false)) }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: "无法读取改动")) }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        closeActiveClient()
+        super.onCleared()
+    }
+
+    private fun createRemoteClient(): RemoteClient = RemoteClient(
+        keyStore = keyStore,
+        context = getApplication<Application>(),
+    ) { reason ->
+        viewModelScope.launch {
+            if (activePinnedDevice != null && state.value.connection == ConnectionStatus.Online) {
+                closeActiveClient()
+                mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting, error = reason) }
+                scheduleRemoteReconnect()
+            }
+        }
+    }
+
+    private fun attachClient(client: TokenFlyClient, deviceInfo: DeviceInfo, remote: Boolean, deviceId: String?) {
+        api = client
+        reconnectJob?.cancel()
+        reconnectJob = null
+        val scopeKey = SessionPinStore.scope(remote, deviceId)
+        val cachedScope = runCatching { sessionCache.load(scopeKey) }.getOrDefault(CachedSessionScope())
+        lastTombstoneCursor = cachedScope.lastTombstoneCursor
+        if (deviceId != null && deviceInfo.deviceName.isNotBlank() && state.value.deviceAliases[deviceId].isNullOrBlank()) {
+            pinStore.saveDeviceAlias(deviceId, deviceInfo.deviceName)
+        }
+        val aliases = pinStore.loadDeviceAliases()
+        mutableState.update {
+            it.copy(
+                connection = ConnectionStatus.Online,
+                transportMode = if (remote) TransportMode.Relay else TransportMode.Local,
+                isRemote = remote,
+                activeDeviceId = deviceId,
+                addingNewDevice = false,
+                deviceAliases = aliases,
+                pinnedSessionIds = pinStore.load(scopeKey),
+                sessions = cachedScope.sessions,
+                workspace = deviceInfo.workspace,
+                workspaces = deviceInfo.workspaces,
+                availableAgents = deviceInfo.agents,
+                error = null,
+            )
+        }
+        eventJob?.cancel()
+        eventJob = viewModelScope.launch {
+            client.events.collect {
+                refresh()
+            }
+        }
+        transportJob?.cancel()
+        transportJob = viewModelScope.launch {
+            client.transportMode.collect { mode ->
+                mutableState.update { it.copy(transportMode = mode) }
+            }
+        }
+        startPolling()
+        viewModelScope.launch { refresh() }
+    }
+
+    fun forceRefresh() {
+        viewModelScope.launch { refresh() }
+    }
+
+    private fun perform(onError: (Exception) -> Unit = {}, action: suspend () -> Unit) {
+        if (state.value.busy || api == null) return
+        viewModelScope.launch {
+            generation++
+            mutableState.update { it.copy(busy = true, error = null) }
+            try {
+                action()
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                onError(error)
+                mutableState.update { it.copy(error = error.message ?: "操作失败") }
+            } finally {
+                generation++
+                mutableState.update { it.copy(busy = false) }
+                refresh()
+            }
+        }
+    }
+
+    private fun startPolling() {
+        if (!foreground || api == null || polling?.isActive == true) return
+        val intervalMs = if (state.value.isRemote) 3_000L else 1_500L
+        polling = viewModelScope.launch {
+            while (isActive) {
+                refresh()
+                delay(intervalMs)
+            }
+        }
+    }
+
+    private fun scheduleRemoteReconnect() {
+        val device = activePinnedDevice ?: return
+        if (!foreground || reconnectJob?.isActive == true) return
+        reconnectJob = viewModelScope.launch {
+            var attempt = 0
+            while (isActive && foreground && activePinnedDevice == device && api == null) {
+                val baseMs = min(30_000L, 1_000L * (1L shl min(attempt, 5)))
+                val jitterMs = Random.nextLong(0L, maxOf(50L, baseMs / 4))
+                delay(baseMs + jitterMs)
+                attempt++
+                var candidate: RemoteClient? = null
+                try {
+                    candidate = createRemoteClient()
+                    candidate.connect(device)
+                    val deviceInfo = candidate.deviceInfo()
+                    attachClient(candidate, deviceInfo, remote = true, deviceId = device.deviceId)
+                    return@launch
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    candidate?.close()
+                    if ((error is ApiException && error.status == 401) || error is SecurityException) {
+                        activePinnedDevice = null
+                        resetConnection(error.message ?: "配对授权已失效，请重新配对")
+                        return@launch
+                    }
+                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
+                }
+            }
+        }
+    }
+
+    private fun closeActiveClient() {
+        polling?.cancel()
+        polling = null
+        eventJob?.cancel()
+        eventJob = null
+        transportJob?.cancel()
+        transportJob = null
+        api?.close()
+        api = null
+    }
+
+    private fun resetConnection(message: String?) {
+        generation++
+        workspaceGeneration++
+        reconnectJob?.cancel()
+        reconnectJob = null
+        closeActiveClient()
+        loadedSessionId = null
+        mutableState.update {
+            it.copy(
+                connection = ConnectionStatus.Unpaired,
+                transportMode = TransportMode.Local,
+                isRemote = false,
+                activeDeviceId = null,
+                addingNewDevice = false,
+                pendingVerificationCode = null,
+                workspace = "",
+                workspaces = emptyList(),
+                availableAgents = listOf("opencode", "codex", "pi"),
+                newSessionOptions = emptyList(),
+                loadingNewSessionOptions = false,
+                newSessionOptionsError = null,
+                loadingOlderHistory = false,
+                nativeSessions = emptyList(),
+                loadingNativeSessions = false,
+                batchImportingNative = false,
+                nativeBatchStatus = null,
+                nativeSyncError = null,
+                importingNativeId = null,
+                sessions = emptyList(),
+                pinnedSessionIds = emptySet(),
+                selectedId = null,
+                workspaceView = WorkspaceState(),
+                error = message,
+            )
+        }
+        lastTombstoneCursor = 0L
+    }
+
+    private suspend fun persistCurrentCache() {
+        val current = state.value
+        if (current.connection == ConnectionStatus.Unpaired) return
+        val scopeKey = SessionPinStore.scope(current.isRemote, current.activeDeviceId)
+        val snapshot = CachedSessionScope(lastTombstoneCursor = lastTombstoneCursor, sessions = current.sessions)
+        withContext(Dispatchers.IO) {
+            runCatching { sessionCache.save(scopeKey, snapshot) }
+        }
+    }
+
+    private suspend fun refresh() {
+        val client = api ?: return
+        val before = generation
+        try {
+            val syncList = client.sessionsWithTombstones(lastTombstoneCursor)
+            val tombIds = syncList.tombstones.mapTo(HashSet()) { it.first }
+            val nextTombCursor = syncList.tombstones.maxOfOrNull { it.second } ?: lastTombstoneCursor
+            val cutoff = System.currentTimeMillis() - syncList.retentionDays.toLong() * 24L * 60L * 60L * 1000L
+
+            val selectedId = state.value.selectedId
+            val summary = syncList.sessions.firstOrNull { it.id == selectedId }
+            val existingById = state.value.sessions.associateBy { it.id }
+            val cached = existingById[selectedId]
+
+            var syncedSelected: Session? = null
+            if (selectedId != null && summary != null && selectedId !in tombIds) {
+                if (loadedSessionId == selectedId && cached?.revision == summary.revision) {
+                    syncedSelected = cached
+                } else {
+                    val resp = client.syncSession(
+                        id = selectedId,
+                        knownEpoch = cached?.projectionEpoch,
+                        afterRevision = cached?.revision,
+                        pageSize = 50,
+                    )
+                    syncedSelected = if (resp.mode == "delta" && cached != null && cached.projectionEpoch == resp.projectionEpoch) {
+                        val mergedTimeline = SessionCacheStore.mergeDeltaTimeline(cached.timeline, resp.items)
+                        resp.session.copy(
+                            timeline = mergedTimeline,
+                            hasMoreOlder = cached.hasMoreOlder,
+                            oldestSequence = if (cached.oldestSequence > 0L) cached.oldestSequence else resp.oldestSequence,
+                        )
+                    } else {
+                        resp.session.copy(
+                            timeline = resp.items,
+                            hasMoreOlder = resp.hasMoreOlder,
+                            oldestSequence = resp.oldestSequence,
+                        )
+                    }
+                }
+            }
+
+            if (before == generation && client === api) {
+                lastTombstoneCursor = nextTombCursor
+                loadedSessionId = syncedSelected?.id
+                mutableState.update { current ->
+                    val updatedList = syncList.sessions
+                        .filter { it.id !in tombIds && SessionCacheStore.keepWithinRetention(it, cutoff) }
+                        .map { item ->
+                            if (item.id == selectedId && syncedSelected != null) {
+                                syncedSelected
+                            } else {
+                                val prev = existingById[item.id]
+                                if (prev != null && prev.projectionEpoch == item.projectionEpoch) {
+                                    item.copy(
+                                        timeline = prev.timeline,
+                                        approvals = if (prev.revision == item.revision) prev.approvals else item.approvals,
+                                        configOptions = if (item.configOptions.isNotEmpty()) item.configOptions else prev.configOptions,
+                                        hasMoreOlder = prev.hasMoreOlder,
+                                        oldestSequence = prev.oldestSequence,
+                                    )
+                                } else {
+                                    item
+                                }
+                            }
+                        }
+                    current.copy(
+                        sessions = updatedList,
+                        retentionDays = syncList.retentionDays,
+                        selectedId = if (current.selectedId in tombIds) null else current.selectedId,
+                        connection = ConnectionStatus.Online,
+                    )
+                }
+                persistCurrentCache()
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            if (client === api) {
+                if (error is ApiException && error.status == 401) {
+                    activePinnedDevice = null
+                    resetConnection("连接凭据已失效，请重新连接或重新配对。")
+                } else {
+                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
+                    if (state.value.isRemote) {
+                        closeActiveClient()
+                        scheduleRemoteReconnect()
+                    }
+                }
+            }
+        }
+    }
+}

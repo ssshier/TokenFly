@@ -1,0 +1,9 @@
+{
+  "name": "tokenfly-noise-interop-experiment",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Test-only Noise interoperability fixture, not a production transport",
+  "dependencies": {
+    "noise-protocol": "3.0.2"
+  }
+}

@@ -1,0 +1,552 @@
+import { closeSync, mkdirSync, openSync } from 'node:fs';
+import { join } from 'node:path';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
+
+export type AccountRole = 'admin' | 'user';
+
+export interface RelayEndpoint {
+  id: string;
+  publicKey: Buffer;
+  revoked: boolean;
+  accountId?: string;
+  label: string;
+  createdAt: number;
+  lastSeenAt?: number;
+}
+
+export interface RelayAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  role: AccountRole;
+  disabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+  endpointCount: number;
+}
+
+export interface AccountSession {
+  account: RelayAccount;
+  expiresAt: number;
+}
+
+export interface EnrollmentTokenRecord {
+  tokenId: string;
+  accountId: string;
+  remainingUses: number;
+  expiresAt: number;
+}
+
+const HEX_16 = /^[0-9a-f]{32}$/;
+const HEX_32 = /^[0-9a-f]{64}$/;
+const USERNAME_REGEX = /^[A-Za-z0-9_.@+-]{2,128}$/;
+const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
+const MAX_SESSIONS = 512;
+const MAX_ENROLLMENT_TOKENS = 512;
+const ENROLLMENT_TTL_MS = 15 * 60 * 1000;
+
+function hashToken(raw: string): string {
+  return createHash('sha256').update(raw, 'utf8').digest('hex');
+}
+
+function hashPassword(password: string, salt = randomBytes(16).toString('hex')): { salt: string; hash: string } {
+  const derived = scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash: derived };
+}
+
+function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+  const actual = scryptSync(password, salt, 64);
+  const expected = Buffer.from(expectedHash, 'hex');
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+/**
+ * Relay metadata, account directory, and hashed sessions.
+ * No business payloads, E2EE private keys, or plaintext passwords are stored.
+ */
+export class RelayIdentityStore {
+  private readonly database: DatabaseSync;
+  readonly relayId: string;
+
+  constructor(directory?: string) {
+    let path = ':memory:';
+    if (directory) {
+      mkdirSync(directory, { recursive: true, mode: 0o700 });
+      path = join(directory, 'relay.sqlite');
+      closeSync(openSync(path, 'a', 0o600));
+    }
+    const database = new DatabaseSync(path);
+    try {
+      database.exec('PRAGMA busy_timeout=250; PRAGMA journal_mode=WAL; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL;');
+      const version = Number(database.prepare('PRAGMA user_version').get()?.user_version);
+      const hasTable = (name: string) =>
+        Boolean(database.prepare("SELECT 1 AS present FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name));
+      const endpointTable = hasTable('endpoints');
+      const metadataTable = hasTable('relay_metadata');
+      const relayInfoTable = hasTable('relay_info');
+      const accountsTable = hasTable('accounts');
+
+      if (
+        ![0, 1, 2, 3].includes(version) ||
+        (version === 0 && (endpointTable || metadataTable || relayInfoTable || accountsTable)) ||
+        (version >= 1 && (!endpointTable || !metadataTable)) ||
+        (version === 1 && (relayInfoTable || accountsTable)) ||
+        (version === 2 && (!relayInfoTable || accountsTable)) ||
+        (version === 3 && (!relayInfoTable || !accountsTable))
+      ) {
+        throw new Error('Unsupported or damaged relay metadata schema');
+      }
+
+      const relayId = version >= 2
+        ? database.prepare("SELECT value FROM relay_info WHERE key = 'relay-id'").get()?.value
+        : randomBytes(16).toString('hex');
+      if (typeof relayId !== 'string' || !HEX_16.test(relayId)) throw new Error('Invalid relay identity');
+
+      database.exec(`BEGIN IMMEDIATE;
+      CREATE TABLE IF NOT EXISTS endpoints (
+        id TEXT PRIMARY KEY,
+        public_key BLOB NOT NULL CHECK(length(public_key) = 65),
+        revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0, 1)),
+        account_id TEXT,
+        label TEXT NOT NULL DEFAULT '',
+        created_at INTEGER NOT NULL,
+        last_seen_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS relay_metadata (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS relay_info (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS accounts (
+        id TEXT PRIMARY KEY,
+        username TEXT UNIQUE NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('admin', 'user')),
+        password_salt TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS account_sessions (
+        token_hash TEXT PRIMARY KEY,
+        account_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS enrollment_tokens (
+        token_hash TEXT PRIMARY KEY,
+        token_id TEXT NOT NULL,
+        account_id TEXT NOT NULL,
+        remaining_uses INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      INSERT INTO relay_metadata(key, value) VALUES ('instance-lock', 1)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value;`);
+
+      if (version >= 1 && version < 3) {
+        const cols = database.prepare('PRAGMA table_info(endpoints)').all() as Array<{ name: string }>;
+        const colNames = new Set(cols.map((c) => c.name));
+        if (!colNames.has('account_id')) database.exec('ALTER TABLE endpoints ADD COLUMN account_id TEXT;');
+        if (!colNames.has('label')) database.exec("ALTER TABLE endpoints ADD COLUMN label TEXT NOT NULL DEFAULT '';");
+        if (!colNames.has('last_seen_at')) database.exec('ALTER TABLE endpoints ADD COLUMN last_seen_at INTEGER;');
+      }
+
+      if (version < 2) {
+        database.prepare("INSERT INTO relay_info(key, value) VALUES ('relay-id', ?)").run(relayId);
+      }
+      database.exec('PRAGMA user_version=3; COMMIT;');
+      this.relayId = relayId;
+    } catch (error) {
+      database.close();
+      throw error;
+    }
+    this.database = database;
+  }
+
+  ensureAdminAccount(usernameRaw: string, password: string, displayName = '管理员'): RelayAccount {
+    const username = normalizeUsername(usernameRaw);
+    const existing = this.getAccountByUsername(username);
+    if (existing) {
+      if (existing.role !== 'admin') {
+        throw new Error(`Account "${username}" already exists with non-admin role`);
+      }
+      return existing;
+    }
+    return this.createAccount({ username, password, displayName, role: 'admin' });
+  }
+
+  createAccount(input: {
+    username: string;
+    password: string;
+    displayName?: string;
+    role?: AccountRole;
+  }): RelayAccount {
+    const username = normalizeUsername(input.username);
+    validatePasswordStrength(input.password);
+    const role: AccountRole = input.role === 'admin' ? 'admin' : 'user';
+    const displayName = (input.displayName ?? username).trim().slice(0, 64) || username;
+    if (this.getAccountByUsername(username)) {
+      throw new Error('Account already exists');
+    }
+    const id = randomBytes(16).toString('hex');
+    const now = Date.now();
+    const { salt, hash } = hashPassword(input.password);
+    this.database.prepare(
+      'INSERT INTO accounts(id, username, display_name, role, password_salt, password_hash, disabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)',
+    ).run(id, username, displayName, role, salt, hash, now, now);
+    return this.getAccountById(id)!;
+  }
+
+  authenticateAccount(usernameRaw: string, password: string): RelayAccount | undefined {
+    const username = usernameRaw.trim().toLowerCase();
+    if (!USERNAME_REGEX.test(username) || !password || password.length > 1024) return undefined;
+    const row = this.database.prepare(
+      'SELECT id, password_salt, password_hash, disabled FROM accounts WHERE lower(username) = ?',
+    ).get(username) as { id: string; password_salt: string; password_hash: string; disabled: number } | undefined;
+    if (!row || row.disabled === 1) return undefined;
+    if (!verifyPassword(password, row.password_salt, row.password_hash)) return undefined;
+    return this.getAccountById(row.id);
+  }
+
+  changePassword(accountId: string, currentPassword: string, newPassword: string): void {
+    const row = this.database.prepare(
+      'SELECT password_salt, password_hash, disabled FROM accounts WHERE id = ?',
+    ).get(accountId) as { password_salt: string; password_hash: string; disabled: number } | undefined;
+    if (!row || row.disabled === 1) throw new Error('Account unavailable');
+    if (!verifyPassword(currentPassword, row.password_salt, row.password_hash)) {
+      throw new Error('Invalid current password');
+    }
+    validatePasswordStrength(newPassword);
+    const { salt, hash } = hashPassword(newPassword);
+    this.database.prepare('UPDATE accounts SET password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?')
+      .run(salt, hash, Date.now(), accountId);
+    this.database.prepare('DELETE FROM account_sessions WHERE account_id = ?').run(accountId);
+  }
+
+  listAccounts(): RelayAccount[] {
+    const rows = this.database.prepare(`
+      SELECT a.id, a.username, a.display_name, a.role, a.disabled, a.created_at, a.updated_at,
+             COUNT(CASE WHEN e.revoked = 0 THEN 1 END) AS endpoint_count
+      FROM accounts a
+      LEFT JOIN endpoints e ON e.account_id = a.id
+      GROUP BY a.id
+      ORDER BY a.created_at ASC
+    `).all() as Array<Record<string, unknown>>;
+    return rows.map(mapAccountRow);
+  }
+
+  getAccountById(id: string): RelayAccount | undefined {
+    if (!HEX_16.test(id)) return undefined;
+    const row = this.database.prepare(`
+      SELECT a.id, a.username, a.display_name, a.role, a.disabled, a.created_at, a.updated_at,
+             COUNT(CASE WHEN e.revoked = 0 THEN 1 END) AS endpoint_count
+      FROM accounts a
+      LEFT JOIN endpoints e ON e.account_id = a.id
+      WHERE a.id = ?
+      GROUP BY a.id
+    `).get(id) as Record<string, unknown> | undefined;
+    return row ? mapAccountRow(row) : undefined;
+  }
+
+  getAccountByUsername(usernameRaw: string): RelayAccount | undefined {
+    const username = usernameRaw.trim().toLowerCase();
+    const row = this.database.prepare(`
+      SELECT a.id, a.username, a.display_name, a.role, a.disabled, a.created_at, a.updated_at,
+             COUNT(CASE WHEN e.revoked = 0 THEN 1 END) AS endpoint_count
+      FROM accounts a
+      LEFT JOIN endpoints e ON e.account_id = a.id
+      WHERE lower(a.username) = ?
+      GROUP BY a.id
+    `).get(username) as Record<string, unknown> | undefined;
+    return row ? mapAccountRow(row) : undefined;
+  }
+
+  updateAccount(
+    accountId: string,
+    patch: { displayName?: string; role?: AccountRole; disabled?: boolean; password?: string },
+  ): { account: RelayAccount; revokedEndpointIds: string[] } {
+    const existing = this.getAccountById(accountId);
+    if (!existing) throw new Error('Account not found');
+    const nextRole = patch.role ?? existing.role;
+    const nextDisabled = patch.disabled ?? existing.disabled;
+    if ((existing.role === 'admin' && !existing.disabled) && (nextRole !== 'admin' || nextDisabled)) {
+      const activeAdmins = Number(
+        (this.database.prepare("SELECT COUNT(*) AS cnt FROM accounts WHERE role = 'admin' AND disabled = 0").get() as { cnt: number }).cnt,
+      );
+      if (activeAdmins <= 1) {
+        throw new Error('Cannot disable or demote the last active admin');
+      }
+    }
+    const nextDisplay = patch.displayName !== undefined
+      ? (patch.displayName.trim().slice(0, 64) || existing.username)
+      : existing.displayName;
+    const now = Date.now();
+    if (patch.password !== undefined) {
+      validatePasswordStrength(patch.password);
+      const { salt, hash } = hashPassword(patch.password);
+      this.database.prepare(
+        'UPDATE accounts SET display_name = ?, role = ?, disabled = ?, password_salt = ?, password_hash = ?, updated_at = ? WHERE id = ?',
+      ).run(nextDisplay, nextRole, nextDisabled ? 1 : 0, salt, hash, now, accountId);
+      this.database.prepare('DELETE FROM account_sessions WHERE account_id = ?').run(accountId);
+    } else {
+      this.database.prepare(
+        'UPDATE accounts SET display_name = ?, role = ?, disabled = ?, updated_at = ? WHERE id = ?',
+      ).run(nextDisplay, nextRole, nextDisabled ? 1 : 0, now, accountId);
+    }
+    let revokedEndpointIds: string[] = [];
+    if (nextDisabled) {
+      this.database.prepare('DELETE FROM account_sessions WHERE account_id = ?').run(accountId);
+      this.database.prepare('DELETE FROM enrollment_tokens WHERE account_id = ?').run(accountId);
+      const rows = this.database.prepare('SELECT id FROM endpoints WHERE account_id = ? AND revoked = 0').all(accountId) as Array<{ id: string }>;
+      revokedEndpointIds = rows.map((r) => r.id);
+      this.database.prepare('UPDATE endpoints SET revoked = 1 WHERE account_id = ?').run(accountId);
+    }
+    return { account: this.getAccountById(accountId)!, revokedEndpointIds };
+  }
+
+  deleteAccount(accountId: string, actorAccountId?: string): string[] {
+    const existing = this.getAccountById(accountId);
+    if (!existing) throw new Error('Account not found');
+    if (actorAccountId && actorAccountId === accountId) {
+      throw new Error('Cannot delete the active signed-in admin account');
+    }
+    if (existing.role === 'admin' && !existing.disabled) {
+      const activeAdmins = Number(
+        (this.database.prepare("SELECT COUNT(*) AS cnt FROM accounts WHERE role = 'admin' AND disabled = 0").get() as { cnt: number }).cnt,
+      );
+      if (activeAdmins <= 1) {
+        throw new Error('Cannot delete the last active admin');
+      }
+    }
+    const rows = this.database.prepare('SELECT id FROM endpoints WHERE account_id = ? AND revoked = 0').all(accountId) as Array<{ id: string }>;
+    const revokedEndpointIds = rows.map((r) => r.id);
+    this.database.exec('BEGIN IMMEDIATE;');
+    try {
+      this.database.prepare('UPDATE endpoints SET revoked = 1 WHERE account_id = ?').run(accountId);
+      this.database.prepare('DELETE FROM account_sessions WHERE account_id = ?').run(accountId);
+      this.database.prepare('DELETE FROM enrollment_tokens WHERE account_id = ?').run(accountId);
+      this.database.prepare('DELETE FROM accounts WHERE id = ?').run(accountId);
+      this.database.exec('COMMIT;');
+    } catch (error) {
+      this.database.exec('ROLLBACK;');
+      throw error;
+    }
+    return revokedEndpointIds;
+  }
+
+  createSession(accountId: string, ttlMs = SESSION_TTL_MS): { token: string; expiresAt: number } {
+    const now = Date.now();
+    this.database.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').run(now);
+    const activeCount = Number((this.database.prepare('SELECT COUNT(*) AS cnt FROM account_sessions').get() as { cnt: number }).cnt);
+    if (activeCount >= MAX_SESSIONS) {
+      this.database.prepare(
+        'DELETE FROM account_sessions WHERE token_hash IN (SELECT token_hash FROM account_sessions ORDER BY expires_at ASC LIMIT ?)',
+      ).run(activeCount - MAX_SESSIONS + 1);
+    }
+    const token = randomBytes(32).toString('hex');
+    const expiresAt = now + ttlMs;
+    this.database.prepare('INSERT INTO account_sessions(token_hash, account_id, expires_at) VALUES (?, ?, ?)')
+      .run(hashToken(token), accountId, expiresAt);
+    return { token, expiresAt };
+  }
+
+  authenticateSession(rawToken: string): AccountSession | undefined {
+    if (!rawToken || rawToken.length > 256) return undefined;
+    const now = Date.now();
+    const row = this.database.prepare('SELECT account_id, expires_at FROM account_sessions WHERE token_hash = ?')
+      .get(hashToken(rawToken)) as { account_id: string; expires_at: number } | undefined;
+    if (!row || row.expires_at <= now) {
+      if (row) this.database.prepare('DELETE FROM account_sessions WHERE token_hash = ?').run(hashToken(rawToken));
+      return undefined;
+    }
+    const account = this.getAccountById(row.account_id);
+    if (!account || account.disabled) return undefined;
+    return { account, expiresAt: row.expires_at };
+  }
+
+  deleteSession(rawToken: string): void {
+    if (!rawToken) return;
+    this.database.prepare('DELETE FROM account_sessions WHERE token_hash = ?').run(hashToken(rawToken));
+  }
+
+  createEnrollmentToken(
+    accountId: string,
+    options: { maxUses?: number; ttlMs?: number } = {},
+  ): { token: string; tokenId: string; expiresAt: number; remainingUses: number } {
+    const account = this.getAccountById(accountId);
+    if (!account || account.disabled) throw new Error('Account unavailable');
+    const now = Date.now();
+    this.database.prepare('DELETE FROM enrollment_tokens WHERE expires_at <= ? OR remaining_uses <= 0').run(now);
+    const count = Number((this.database.prepare('SELECT COUNT(*) AS cnt FROM enrollment_tokens').get() as { cnt: number }).cnt);
+    if (count >= MAX_ENROLLMENT_TOKENS) {
+      throw new Error('Enrollment token limit reached');
+    }
+    // 64-hex matches RelayClient (Android) & AuthenticatedRelayClient (Node) token validation seamlessly.
+    const token = randomBytes(32).toString('hex');
+    const tokenId = randomBytes(8).toString('hex');
+    const remainingUses = Math.max(1, Math.min(20, Math.floor(options.maxUses ?? 2)));
+    const expiresAt = now + Math.max(60_000, Math.min(24 * 60 * 60 * 1000, options.ttlMs ?? ENROLLMENT_TTL_MS));
+    this.database.prepare(
+      'INSERT INTO enrollment_tokens(token_hash, token_id, account_id, remaining_uses, expires_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(hashToken(token), tokenId, accountId, remainingUses, expiresAt);
+    return { token, tokenId, expiresAt, remainingUses };
+  }
+
+  validateEnrollmentToken(rawToken: string): EnrollmentTokenRecord | undefined {
+    if (!HEX_32.test(rawToken)) return undefined;
+    const now = Date.now();
+    const row = this.database.prepare(
+      'SELECT token_id, account_id, remaining_uses, expires_at FROM enrollment_tokens WHERE token_hash = ?',
+    ).get(hashToken(rawToken)) as { token_id: string; account_id: string; remaining_uses: number; expires_at: number } | undefined;
+    if (!row || row.expires_at <= now || row.remaining_uses <= 0) return undefined;
+    const account = this.getAccountById(row.account_id);
+    if (!account || account.disabled) return undefined;
+    return {
+      tokenId: row.token_id,
+      accountId: row.account_id,
+      remainingUses: row.remaining_uses,
+      expiresAt: row.expires_at,
+    };
+  }
+
+  consumeEnrollmentToken(rawToken: string): EnrollmentTokenRecord | undefined {
+    if (!HEX_32.test(rawToken)) return undefined;
+    const hash = hashToken(rawToken);
+    const now = Date.now();
+    this.database.exec('BEGIN IMMEDIATE;');
+    try {
+      const row = this.database.prepare(
+        'SELECT token_id, account_id, remaining_uses, expires_at FROM enrollment_tokens WHERE token_hash = ?',
+      ).get(hash) as { token_id: string; account_id: string; remaining_uses: number; expires_at: number } | undefined;
+      if (!row || row.expires_at <= now || row.remaining_uses <= 0) {
+        this.database.exec('ROLLBACK;');
+        return undefined;
+      }
+      const account = this.getAccountById(row.account_id);
+      if (!account || account.disabled) {
+        this.database.exec('ROLLBACK;');
+        return undefined;
+      }
+      const nextUses = row.remaining_uses - 1;
+      if (nextUses <= 0) {
+        this.database.prepare('DELETE FROM enrollment_tokens WHERE token_hash = ?').run(hash);
+      } else {
+        this.database.prepare('UPDATE enrollment_tokens SET remaining_uses = ? WHERE token_hash = ?').run(nextUses, hash);
+      }
+      this.database.exec('COMMIT;');
+      return {
+        tokenId: row.token_id,
+        accountId: row.account_id,
+        remainingUses: nextUses,
+        expiresAt: row.expires_at,
+      };
+    } catch (error) {
+      this.database.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  register(
+    id: string,
+    publicKey: Buffer,
+    meta: { accountId?: string; label?: string } = {},
+  ): 'created' | 'existing' {
+    if (!HEX_16.test(id) || publicKey.length !== 65 || publicKey[0] !== 4) throw new Error('Invalid endpoint');
+    const existing = this.get(id);
+    if (existing) {
+      if (existing.revoked || !timingSafeEqual(existing.publicKey, publicKey)) throw new Error('Endpoint unavailable');
+      if (meta.accountId && existing.accountId && existing.accountId !== meta.accountId) {
+        throw new Error('Endpoint owned by another account');
+      }
+      if ((meta.accountId && !existing.accountId) || (meta.label && meta.label.trim() && !existing.label)) {
+        this.database.prepare('UPDATE endpoints SET account_id = COALESCE(account_id, ?), label = CASE WHEN label = \'\' THEN ? ELSE label END WHERE id = ?')
+          .run(meta.accountId ?? null, (meta.label ?? '').trim().slice(0, 64), id);
+      }
+      return 'existing';
+    }
+    const cleanLabel = (meta.label ?? '').trim().slice(0, 64);
+    this.database.prepare(
+      'INSERT INTO endpoints(id, public_key, account_id, label, created_at) VALUES (?, ?, ?, ?, ?)',
+    ).run(id, publicKey, meta.accountId ?? null, cleanLabel, Date.now());
+    return 'created';
+  }
+
+  get(id: string): RelayEndpoint | undefined {
+    if (!HEX_16.test(id)) return undefined;
+    const row = this.database.prepare(
+      'SELECT public_key, revoked, account_id, label, created_at, last_seen_at FROM endpoints WHERE id = ?',
+    ).get(id) as Record<string, unknown> | undefined;
+    if (!row) return undefined;
+    return {
+      id,
+      publicKey: Buffer.from(row.public_key as Uint8Array),
+      revoked: row.revoked === 1,
+      accountId: typeof row.account_id === 'string' ? row.account_id : undefined,
+      label: typeof row.label === 'string' ? row.label : '',
+      createdAt: Number(row.created_at),
+      lastSeenAt: typeof row.last_seen_at === 'number' ? row.last_seen_at : undefined,
+    };
+  }
+
+  listEndpoints(accountId?: string): Array<RelayEndpoint & { ownerUsername?: string }> {
+    const sql = accountId
+      ? `SELECT e.id, e.public_key, e.revoked, e.account_id, e.label, e.created_at, e.last_seen_at, a.username AS owner_username
+         FROM endpoints e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.account_id = ? ORDER BY e.created_at DESC`
+      : `SELECT e.id, e.public_key, e.revoked, e.account_id, e.label, e.created_at, e.last_seen_at, a.username AS owner_username
+         FROM endpoints e LEFT JOIN accounts a ON a.id = e.account_id ORDER BY e.created_at DESC`;
+    const rows = (accountId ? this.database.prepare(sql).all(accountId) : this.database.prepare(sql).all()) as Array<Record<string, unknown>>;
+    return rows.map((row) => ({
+      id: String(row.id),
+      publicKey: Buffer.from(row.public_key as Uint8Array),
+      revoked: row.revoked === 1,
+      accountId: typeof row.account_id === 'string' ? row.account_id : undefined,
+      label: typeof row.label === 'string' ? row.label : '',
+      createdAt: Number(row.created_at),
+      lastSeenAt: typeof row.last_seen_at === 'number' ? row.last_seen_at : undefined,
+      ownerUsername: typeof row.owner_username === 'string' ? row.owner_username : undefined,
+    }));
+  }
+
+  touchEndpoint(id: string): void {
+    if (!HEX_16.test(id)) return;
+    this.database.prepare('UPDATE endpoints SET last_seen_at = ? WHERE id = ?').run(Date.now(), id);
+  }
+
+  revoke(id: string, ownerAccountId?: string): boolean {
+    if (!HEX_16.test(id)) return false;
+    const existing = this.get(id);
+    if (!existing) return false;
+    if (ownerAccountId !== undefined && existing.accountId !== ownerAccountId) {
+      throw new Error('Forbidden endpoint revocation');
+    }
+    const result = this.database.prepare('UPDATE endpoints SET revoked = 1 WHERE id = ?').run(id);
+    return Number(result.changes) > 0;
+  }
+
+  close(): void { this.database.close(); }
+}
+
+function normalizeUsername(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (!USERNAME_REGEX.test(clean)) {
+    throw new Error('Invalid username (2-128 chars: letters, digits, ._@+-)');
+  }
+  return clean;
+}
+
+function validatePasswordStrength(password: string): void {
+  if (typeof password !== 'string' || password.length < 12 || password.length > 1024) {
+    throw new Error('Password must be 12-1024 characters');
+  }
+}
+
+function mapAccountRow(row: Record<string, unknown>): RelayAccount {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    displayName: String(row.display_name),
+    role: row.role === 'admin' ? 'admin' : 'user',
+    disabled: row.disabled === 1,
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+    endpointCount: Number(row.endpoint_count ?? 0),
+  };
+}
