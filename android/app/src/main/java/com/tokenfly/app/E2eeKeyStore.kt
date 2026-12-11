@@ -32,6 +32,7 @@ internal data class PinnedDevice(
     val relayId: String?,
     val roomId: String,
     val revocationEpoch: Long,
+    val routingEndpointId: String? = null,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -41,7 +42,8 @@ internal data class PinnedDevice(
             relayUrl == other.relayUrl &&
             relayId == other.relayId &&
             roomId == other.roomId &&
-            revocationEpoch == other.revocationEpoch
+            revocationEpoch == other.revocationEpoch &&
+            routingEndpointId == other.routingEndpointId
     }
 
     override fun hashCode(): Int {
@@ -51,6 +53,7 @@ internal data class PinnedDevice(
         result = 31 * result + (relayId?.hashCode() ?: 0)
         result = 31 * result + roomId.hashCode()
         result = 31 * result + revocationEpoch.hashCode()
+        result = 31 * result + (routingEndpointId?.hashCode() ?: 0)
         return result
     }
 }
@@ -73,6 +76,7 @@ internal class E2eeKeyStore(
     private val devicesFile = File(storageDir, "paired-devices.json")
     private val routingFile = File(storageDir, "routing-endpoint.json")
     private val random = SecureRandom()
+    private val inviteRoutingIds = HashMap<String, String>()
 
     fun loadOrCreateRoutingEndpointId(): String = synchronized(lock) {
         storageDir.mkdirs()
@@ -84,6 +88,19 @@ internal class E2eeKeyStore(
         val endpointId = ByteArray(16).also(random::nextBytes).relayHex()
         routingFile.writeText(JSONObject().put("endpointId", endpointId).toString(), Charsets.UTF_8)
         return endpointId
+    }
+
+    /** Allocates a fresh routing endpoint ID per pairing invite (reused only on retries of the same invite). */
+    fun routingEndpointIdForInvite(inviteId: String): String = synchronized(lock) {
+        inviteRoutingIds.getOrPut(inviteId) {
+            ByteArray(16).also(random::nextBytes).relayHex()
+        }
+    }
+
+    fun rotateRoutingEndpointIdForInvite(inviteId: String): String = synchronized(lock) {
+        val fresh = ByteArray(16).also(random::nextBytes).relayHex()
+        inviteRoutingIds[inviteId] = fresh
+        fresh
     }
 
     fun loadOrCreateIdentity(): ClientE2eeIdentity = synchronized(lock) {
@@ -151,6 +168,7 @@ internal class E2eeKeyStore(
                 relayId = obj.optString("relayId").takeIf { it.isNotBlank() && it != "null" },
                 roomId = obj.getString("roomId"),
                 revocationEpoch = obj.getLong("revocationEpoch"),
+                routingEndpointId = obj.optString("routingEndpointId").takeIf { it.matches(Regex("[0-9a-f]{32}")) },
             )
         }
     }
@@ -175,6 +193,7 @@ internal class E2eeKeyStore(
                     .put("relayId", item.relayId)
                     .put("roomId", item.roomId)
                     .put("revocationEpoch", item.revocationEpoch)
+                    .apply { if (item.routingEndpointId != null) put("routingEndpointId", item.routingEndpointId) }
             )
         }
         val wrapped = wrap("devices", array.toString().toByteArray(Charsets.UTF_8))

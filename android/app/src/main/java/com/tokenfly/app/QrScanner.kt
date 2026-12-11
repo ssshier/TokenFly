@@ -20,6 +20,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.LaunchedEffect
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -104,24 +105,71 @@ internal object QrCodeDecoder {
     }
 
     fun decodeFromUri(context: Context, uri: Uri): String? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        }
-        val sampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim = 1440)
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: return null
-        return try {
-            decodeFromBitmap(bitmap)
+        val scanner = runCatching {
+            val options = BarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+            BarcodeScanning.getClient(options)
+        }.getOrNull()
+
+        try {
+            if (scanner != null) {
+                runCatching {
+                    val fileImage = InputImage.fromFilePath(context, uri)
+                    Tasks.await(scanner.process(fileImage), 6, TimeUnit.SECONDS)
+                        .firstOrNull { !it.rawValue.isNullOrBlank() }
+                        ?.rawValue
+                }.getOrNull()?.let { return it }
+            }
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            val sampleSize = computeSampleSize(bounds.outWidth, bounds.outHeight, maxDim = 2560)
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return null
+            return try {
+                if (scanner != null) {
+                    decodeBitmapWithMlKit(scanner, bitmap)?.let { return it }
+                    for (fraction in floatArrayOf(0.68f, 0.46f)) {
+                        val minDim = min(bitmap.width, bitmap.height)
+                        val cropSize = (minDim * fraction).toInt()
+                        if (cropSize >= 180) {
+                            val left = (bitmap.width - cropSize) / 2
+                            val top = (bitmap.height - cropSize) / 2
+                            val cropped = Bitmap.createBitmap(bitmap, left, top, cropSize, cropSize)
+                            try {
+                                decodeBitmapWithMlKit(scanner, cropped)?.let { return it }
+                            } finally {
+                                cropped.recycle()
+                            }
+                        }
+                    }
+                }
+                decodeFromBitmap(bitmap)
+            } finally {
+                bitmap.recycle()
+            }
         } finally {
-            bitmap.recycle()
+            runCatching { scanner?.close() }
         }
     }
+
+    private fun decodeBitmapWithMlKit(
+        scanner: com.google.mlkit.vision.barcode.BarcodeScanner,
+        bitmap: Bitmap,
+    ): String? = runCatching {
+        val image = InputImage.fromBitmap(bitmap, 0)
+        Tasks.await(scanner.process(image), 6, TimeUnit.SECONDS)
+            .firstOrNull { !it.rawValue.isNullOrBlank() }
+            ?.rawValue
+    }.getOrNull()
 
     private fun decodeSource(source: com.google.zxing.LuminanceSource): String? {
         decodeSinglePolarity(source)?.let { return it }
@@ -246,17 +294,19 @@ internal fun QrCameraPreview(
 
     fun triggerCenterFocus(camera: Camera?) {
         val cam = camera ?: return
+        if (previewView.width <= 0 || previewView.height <= 0) return
         runCatching {
             val point = previewView.meteringPointFactory.createPoint(previewView.width / 2f, previewView.height / 2f)
             val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                .setAutoCancelDuration(2, TimeUnit.SECONDS)
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
                 .build()
             cam.cameraControl.startFocusAndMetering(action)
         }
     }
 
     LaunchedEffect(boundCamera) {
-        triggerCenterFocus(boundCamera)
+        val cam = boundCamera ?: return@LaunchedEffect
+        previewView.post { triggerCenterFocus(cam) }
     }
 
     DisposableEffect(previewView, boundCamera) {

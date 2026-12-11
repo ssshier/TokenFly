@@ -590,7 +590,6 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           if (regAuth.kind !== 'pairing' || regAuth.grantHash !== challenge.pairingGrantHash) {
             json(response, 401, { error: 'Invalid pairing enrollment' }); return;
           }
-          pairingGrants.delete(challenge.pairingGrantHash);
         } else if (regAuth.kind === 'pairing') {
           json(response, 401, { error: 'Invalid pairing enrollment' }); return;
         }
@@ -605,6 +604,9 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           accountId: challenge.accountId,
           label: challenge.label,
         });
+        if (challenge.pairingGrantHash) {
+          pairingGrants.delete(challenge.pairingGrantHash);
+        }
         json(response, result === 'created' ? 201 : 200, { registered: true });
       } else if (url.pathname === '/v1/connections/challenge') {
         const body = await bodyObject(request);

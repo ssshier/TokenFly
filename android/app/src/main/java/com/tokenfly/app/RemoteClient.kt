@@ -59,16 +59,25 @@ internal class RemoteClient(
         onVerificationCode: (String) -> Unit,
     ): PinnedDevice {
         val relayId = qr.relayId ?: throw IllegalArgumentException(tr(R.string.ui_qr_code_is_missing_relay_id_c0747e))
-        val endpointId = keyStore.loadOrCreateRoutingEndpointId()
-        val relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
+        var endpointId = keyStore.routingEndpointIdForInvite(qr.inviteId)
+        var relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
         relayClient = relay
         val token = qr.enrollmentToken ?: registrationToken?.takeIf { it.isNotBlank() }
         if (token != null) {
             try {
                 relay.register(token)
             } catch (error: RelayException) {
-                // A one-use grant may already have registered this phone before a retry.
-                if (qr.enrollmentToken == null || error.status != 401) throw error
+                val msg = error.message.orEmpty()
+                if (error.status == 400 && msg.contains("Endpoint unavailable", ignoreCase = true)) {
+                    relay.close()
+                    endpointId = keyStore.rotateRoutingEndpointIdForInvite(qr.inviteId)
+                    relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
+                    relayClient = relay
+                    relay.register(token)
+                } else if (qr.enrollmentToken == null || error.status != 401) {
+                    // A one-use grant may already have registered this phone before a retry.
+                    throw error
+                }
             }
         }
         val identity = keyStore.loadOrCreateIdentity()
@@ -96,6 +105,7 @@ internal class RemoteClient(
             relayId = relayId,
             roomId = controlRoomId,
             revocationEpoch = epoch,
+            routingEndpointId = endpointId,
         )
         keyStore.savePinnedDevice(pinned)
         val info = deviceInfo()
@@ -106,7 +116,7 @@ internal class RemoteClient(
 
     suspend fun connect(device: PinnedDevice, timeoutMs: Long = 15_000L) {
         val relayId = device.relayId ?: throw IllegalArgumentException(tr(R.string.ui_paired_device_is_missing_relay_id_44eee0))
-        val endpointId = keyStore.loadOrCreateRoutingEndpointId()
+        val endpointId = device.routingEndpointId ?: keyStore.loadOrCreateRoutingEndpointId()
         val relay = RelayClient(device.relayUrl, relayId, endpointId, relayIdentity)
         relayClient = relay
         val identity = keyStore.loadOrCreateIdentity()
