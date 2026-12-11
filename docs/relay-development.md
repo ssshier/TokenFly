@@ -18,6 +18,7 @@
 | `GET/POST /api/v1/account/enrollment-tokens`、`DELETE .../revoke` | 签发与撤销 64 位十六进制一次性/有次数限制的端点注册令牌 |
 | `GET/POST /api/v1/admin/accounts`、`PATCH .../disable`、`.../role`、`DELETE .../sessions` | `admin` 账号管理、角色控制（RBAC）与级联撤销 |
 | `POST /v1/registrations/challenge`、`complete` | 端点登记 P-256 路由公钥（支持全局注册令牌或账号级 Enrollment Token） |
+| `POST /v1/pairing-enrollments` | 管理员令牌签发短期、单次有效的扫码注册凭据 |
 | `POST /v1/connections/challenge` | 请求绑定房间与角色（`a` / `b`）的短期连接挑战 |
 | `GET /v1/rooms/{roomId}/{role}` | 升级为 WebSocket 并执行密文二进制帧转发 |
 | `POST /v1/endpoints/{endpointId}/revoke` | 立即吊销已登记端点并持久化撤销状态 |
@@ -61,5 +62,6 @@ npm run relay:authenticated -- \
 ## 3. 认证与安全边界
 
 - **路由身份与端到端加密分离**：中继使用 ECDSA P-256/SHA-256 校验端点路由请求头（`X-TokenFly-Endpoint`、`X-TokenFly-Challenge`、`X-TokenFly-Signature`），共享签名格式定义于 [packages/protocol/src/relay-auth.ts](../packages/protocol/src/relay-auth.ts)。每个挑战为一次性、默认 30 秒过期，同时结合单调时钟与墙钟校验。
+- **扫码注册凭据**：Daemon 通过管理员令牌签发最多 5 分钟有效的单次注册凭据；中继只在内存中保存其哈希，注册公钥证明成功后立即消费。该凭据不具备管理权限，也不同于端到端配对密钥；中继重启后需要重新生成二维码。
 - **不持有业务解密密钥**：手机与 Daemon 在打通房间后会执行完整的 `Noise_XX_25519_ChaChaPoly_SHA256` 握手并核验固定公钥。即使中继被攻陷或替换路由公钥，攻击者也无法解密业务载荷或伪造通过设备授权的指令。
 - **内存转发与背压保护**：中继只处理有界内存中的二进制转发帧，不将业务消息写入 SQLite 或持久化队列；接收端缓冲超限时会以专用关闭码 `4008`（慢消费）或 `4012`（计划停机重启）触发客户端主动退避重连，无消息静默丢弃。

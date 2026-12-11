@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -121,22 +123,38 @@ if (relayUrl && relayId) {
   console.log(`Relay endpointId=${routingIdentity.endpointId}`);
   console.log('Commands: pair | confirm <id-prefix> | reject <id-prefix> | clients | revoke <clientId> | workspaces | add-workspace <dir>');
 
-  const qrPngPath = join(dataDir || tmpdir(), 'tokenfly-pairing-qr.png');
-  const printPairingInvite = (): void => {
-    if (!relayBridge) return;
-    const { qr, uri } = relayBridge.createPairingInvite();
-    const compactUri = encodeCompactPairingQrUri(qr);
-    console.log('\nScan this QR code in TokenFly (expires in 5m):');
-    console.log(renderTerminalQr(compactUri));
-    void savePairingQrPng(compactUri, qrPngPath)
-      .then(() => console.log(`QR image (for clear monitor/album scan): ${qrPngPath}`))
-      .catch(() => {});
-    console.log(`Pairing URI (expires in 5m): ${uri}`);
-    console.log(`Daemon fingerprint: ${qr.daemonKeyFp}\n`);
+  let issuingInvite = false;
+  const printPairingInvite = async (): Promise<void> => {
+    if (!relayBridge || issuingInvite) return;
+    if (!relayAdminToken) {
+      console.error('One-scan pairing requires TOKENFLY_RELAY_ADMIN_TOKEN or --relay-admin-token.');
+      return;
+    }
+    issuingInvite = true;
+    try {
+      const { qr } = await relayBridge.createOneScanPairingInvite(relayAdminToken);
+      const compactUri = encodeCompactPairingQrUri(qr);
+      const qrPngPath = join(dataDir || tmpdir(), `tokenfly-pairing-${qr.inviteId}.png`);
+      await savePairingQrPng(compactUri, qrPngPath);
+      const cleanup = setTimeout(() => { void unlink(qrPngPath).catch(() => {}); }, Math.max(1_000, qr.expiresAt - Date.now() + 1_000));
+      cleanup.unref();
+      console.log('\nScan this QR code in TokenFly to pair (expires in 5m):');
+      console.log(renderTerminalQr(compactUri));
+      console.log(`Clear QR image: ${qrPngPath}`);
+      if (process.platform === 'darwin' && process.stdout.isTTY && !process.env.SSH_CONNECTION) {
+        const viewer = spawn('open', [qrPngPath], { detached: true, stdio: 'ignore' });
+        viewer.on('error', () => console.error(`Open this QR image manually: ${qrPngPath}`));
+        viewer.unref();
+      }
+    } catch (error) {
+      console.error(`Could not create pairing QR: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    } finally {
+      issuingInvite = false;
+    }
   };
 
   if (process.argv.includes('--pair')) {
-    printPairingInvite();
+    void printPairingInvite();
   }
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -145,7 +163,7 @@ if (relayUrl && relayId) {
     if (!cmd || !relayBridge || !pairingManager) return;
     try {
       if (cmd === 'pair') {
-        printPairingInvite();
+        void printPairingInvite();
       } else if (cmd === 'confirm' || cmd === 'reject') {
         const target = relayBridge.listPendingPairings().find((p) => !arg || p.pendingId.startsWith(arg) || p.verificationCode === arg);
         if (!target) { console.log('No matching pending pairing'); return; }

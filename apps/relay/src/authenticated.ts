@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
@@ -12,7 +12,7 @@ export { connectionProof, registrationProof } from '../../../packages/protocol/s
 type Role = RelayRole;
 type Room = Partial<Record<Role, { socket: WebSocket; endpointId: string }>>;
 type BaseChallenge = { id: string; nonce: string; endpointId: string; deadline: number; wallDeadline: number };
-type Challenge = (BaseChallenge & { purpose: 'register'; publicKey: string; accountId?: string; label?: string; enrollmentToken?: string }) |
+type Challenge = (BaseChallenge & { purpose: 'register'; publicKey: string; accountId?: string; label?: string; enrollmentToken?: string; pairingGrantHash?: string }) |
   (BaseChallenge & { purpose: 'connect'; roomId: string; role: Role });
 class ChallengeCapacityError extends Error {}
 class HttpStatusError extends Error {
@@ -30,6 +30,8 @@ export const SLOW_CONSUMER_CLOSE_REASON = 'SLOW_CONSUMER';
 const DROPPED_ROOM_TTL_MS = 60_000;
 const MAX_DROPPED_ROOMS = 4_096;
 const MAX_RATE_BUCKETS = 4_096;
+const MAX_PAIRING_GRANTS = 1_000;
+const MAX_PAIRING_GRANT_TTL_MS = 300_000;
 
 export interface AuthenticatedRelayOptions {
   adminToken: string;
@@ -253,12 +255,19 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     );
   }
   const challenges = new Map<string, Challenge>();
+  const pairingGrants = new Map<string, { start: number; wallStart: number; deadline: number; wallDeadline: number }>();
   const rooms = new Map<string, Room>();
   const droppedRooms = new Map<string, number>();
   const clients = new Map<WebSocket, string>();
   const rateBuckets = new Map<string, { count: number; until: number }>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 60 * 1024, perMessageDeflate: false });
   let closed = false;
+
+  function pairingGrantIsValid(grant: { start: number; wallStart: number; deadline: number; wallDeadline: number }): boolean {
+    const now = clock.monotonic();
+    const wall = clock.wall();
+    return now >= grant.start && now < grant.deadline && wall >= grant.wallStart && wall < grant.wallDeadline;
+  }
 
   function allowRate(bucketKey: string, limitPerMin: number): boolean {
     const now = clock.monotonic();
@@ -337,10 +346,19 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     | { kind: 'server_admin' }
     | { kind: 'session'; accountId: string }
     | { kind: 'enrollment'; accountId: string; rawToken: string }
+    | { kind: 'pairing'; grantHash: string }
     | undefined {
     const token = bearerOrCookieToken(request);
     if (!token) return undefined;
     if (equalSecret(token, options.adminToken)) return { kind: 'server_admin' };
+    if (HEX_16.test(token)) {
+      const grantHash = createHash('sha256').update(token, 'utf8').digest('hex');
+      const grant = pairingGrants.get(grantHash);
+      if (grant && pairingGrantIsValid(grant)) {
+        return { kind: 'pairing', grantHash };
+      }
+      pairingGrants.delete(grantHash);
+    }
     const session = identities.authenticateSession(token);
     if (session) return { kind: 'session', accountId: session.account.id };
     const enrollment = identities.validateEnrollmentToken(token);
@@ -521,7 +539,24 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       }
 
       if (request.method !== 'POST') { json(response, 404, { error: 'Not found' }); return; }
-      if (url.pathname === '/v1/registrations/challenge') {
+      if (url.pathname === '/v1/pairing-enrollments') {
+        if (!isAdmin(request)) { json(response, 401, { error: 'Unauthorized' }); return; }
+        const body = await bodyObject(request);
+        const grantTtl = body.ttlMs;
+        if (typeof grantTtl !== 'number' || !Number.isSafeInteger(grantTtl) || grantTtl < 1_000 || grantTtl > MAX_PAIRING_GRANT_TTL_MS) {
+          throw new Error('Invalid pairing enrollment lifetime');
+        }
+        const now = clock.monotonic();
+        const wall = clock.wall();
+        for (const [key, grant] of pairingGrants) {
+          if (!pairingGrantIsValid(grant)) pairingGrants.delete(key);
+        }
+        if (pairingGrants.size >= MAX_PAIRING_GRANTS) { json(response, 503, { error: 'Pairing enrollment capacity reached' }); return; }
+        const pairingToken = randomBytes(16).toString('hex');
+        const grantHash = createHash('sha256').update(pairingToken, 'utf8').digest('hex');
+        pairingGrants.set(grantHash, { start: now, wallStart: wall, deadline: now + grantTtl, wallDeadline: wall + grantTtl });
+        json(response, 201, { relayId: identities.relayId, pairingToken, expiresInMs: grantTtl });
+      } else if (url.pathname === '/v1/registrations/challenge') {
         const regAuth = resolveRegistrationAuth(request);
         if (!regAuth) { json(response, 401, { error: 'Unauthorized' }); return; }
         const body = await bodyObject(request);
@@ -530,8 +565,9 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           purpose: 'register',
           endpointId: body.endpointId,
           publicKey: body.publicKey,
-          ...(regAuth.kind !== 'server_admin' ? { accountId: regAuth.accountId } : {}),
+          ...(regAuth.kind === 'session' || regAuth.kind === 'enrollment' ? { accountId: regAuth.accountId } : {}),
           ...(regAuth.kind === 'enrollment' ? { enrollmentToken: regAuth.rawToken } : {}),
+          ...(regAuth.kind === 'pairing' ? { pairingGrantHash: regAuth.grantHash } : {}),
           ...(typeof body.label === 'string' ? { label: body.label } : {}),
         });
         json(response, 200, { relayId: identities.relayId, challengeId: challenge.id, nonce: challenge.nonce, expiresInMs: ttl });
@@ -544,6 +580,19 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         if (!challenge || challenge.purpose !== 'register' || typeof body.signature !== 'string' ||
             !verifyProof(Buffer.from(challenge.publicKey, 'hex'), body.signature, registrationProof(identities.relayId, challenge.endpointId, challenge.publicKey, challenge.id, challenge.nonce))) {
           json(response, 401, { error: 'Invalid or expired proof' }); return;
+        }
+        if (challenge.pairingGrantHash) {
+          const grant = pairingGrants.get(challenge.pairingGrantHash);
+          if (!grant || !pairingGrantIsValid(grant)) {
+            pairingGrants.delete(challenge.pairingGrantHash);
+            json(response, 401, { error: 'Pairing enrollment expired or already used' }); return;
+          }
+          if (regAuth.kind !== 'pairing' || regAuth.grantHash !== challenge.pairingGrantHash) {
+            json(response, 401, { error: 'Invalid pairing enrollment' }); return;
+          }
+          pairingGrants.delete(challenge.pairingGrantHash);
+        } else if (regAuth.kind === 'pairing') {
+          json(response, 401, { error: 'Invalid pairing enrollment' }); return;
         }
         if (challenge.enrollmentToken) {
           const consumed = identities.consumeEnrollmentToken(challenge.enrollmentToken);

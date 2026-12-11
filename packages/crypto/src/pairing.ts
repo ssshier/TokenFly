@@ -18,6 +18,7 @@ const INVITE_SECRET_REGEX = /^[0-9a-f]{64}$/;
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '10.0.2.2', '[::1]']);
 const BASE45_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
 const COMPACT_QR_PREFIX = 'TOKENFLY://P2/';
+const ONE_SCAN_QR_PREFIX = 'TOKENFLY://P3/';
 
 function encodeBase45(data: Uint8Array): string {
   let out = '';
@@ -69,6 +70,8 @@ export interface PairingQrPayload {
   inviteId: string;
   inviteSecret: string;
   expiresAt: number;
+  /** Short-lived, one-use relay enrollment grant; separate from the E2EE invite secret. */
+  enrollmentToken?: string;
 }
 
 export interface PairedClientRecord {
@@ -129,6 +132,7 @@ export function encodePairingQrUri(qr: PairingQrPayload): string {
     exp: String(qr.expiresAt),
   });
   if (qr.relayId) params.set('relayId', qr.relayId);
+  if (qr.enrollmentToken) params.set('enroll', qr.enrollmentToken);
   return `tokenfly://pair?${params.toString()}`;
 }
 
@@ -141,11 +145,12 @@ export function encodeCompactPairingQrUri(qr: PairingQrPayload): string {
   const isWss = qr.relayUrl.startsWith('wss://');
   const relayBody = qr.relayUrl.replace(/^wss?:\/\//, '');
   const hasRelayId = Boolean(qr.relayId);
-  const flags = (hasRelayId ? 0x01 : 0) | (isWss ? 0x02 : 0);
+  const oneScan = Boolean(qr.enrollmentToken);
+  const flags = (hasRelayId ? 0x01 : 0) | (isWss ? 0x02 : 0) | (oneScan ? 0x04 : 0);
   const expBuf = Buffer.alloc(6);
   expBuf.writeUIntBE(qr.expiresAt, 0, 6);
   const binary = Buffer.concat([
-    Buffer.from([2, flags]),
+    Buffer.from([oneScan ? 3 : 2, flags]),
     Buffer.from(qr.roomId, 'hex'),
     Buffer.from(qr.deviceId, 'hex'),
     Buffer.from(qr.daemonKeyFp, 'hex'),
@@ -153,20 +158,26 @@ export function encodeCompactPairingQrUri(qr: PairingQrPayload): string {
     Buffer.from(qr.inviteSecret, 'hex'),
     expBuf,
     ...(hasRelayId ? [Buffer.from(qr.relayId!, 'hex')] : []),
+    ...(oneScan ? [Buffer.from(qr.enrollmentToken!, 'hex')] : []),
     Buffer.from(relayBody, 'utf8'),
   ]);
-  return `${COMPACT_QR_PREFIX}${encodeBase45(binary)}`;
+  // P3's trailing delimiter protects a valid trailing Base45 space from scanner trimming.
+  return oneScan ? `${ONE_SCAN_QR_PREFIX}${encodeBase45(binary)}/` : `${COMPACT_QR_PREFIX}${encodeBase45(binary)}`;
 }
 
 export function parsePairingQrUri(uri: string): PairingQrPayload {
-  if (uri.toUpperCase().startsWith(COMPACT_QR_PREFIX)) {
-    const raw = decodeBase45(uri.slice(COMPACT_QR_PREFIX.length).toUpperCase());
-    if (raw.length < 121 || raw[0] !== 2) throw new Error('Unsupported pairing QR version');
+  const upper = uri.toUpperCase();
+  const oneScan = upper.startsWith(ONE_SCAN_QR_PREFIX);
+  if (oneScan || upper.startsWith(COMPACT_QR_PREFIX)) {
+    if (oneScan && !uri.endsWith('/')) throw new Error('Invalid one-scan pairing QR');
+    const encoded = oneScan ? uri.slice(ONE_SCAN_QR_PREFIX.length, -1) : uri.slice(COMPACT_QR_PREFIX.length);
+    const raw = decodeBase45(encoded.toUpperCase());
+    if (raw.length < 121 || raw[0] !== (oneScan ? 3 : 2)) throw new Error('Unsupported pairing QR version');
     const flags = raw[1];
-    if ((flags & ~0x03) !== 0) throw new Error('Invalid compact pairing QR flags');
+    if ((flags & ~(oneScan ? 0x07 : 0x03)) !== 0 || (oneScan && (flags & 0x05) !== 0x05)) throw new Error('Invalid compact pairing QR flags');
     const hasRelayId = (flags & 0x01) !== 0;
     const isWss = (flags & 0x02) !== 0;
-    const minLen = 120 + (hasRelayId ? 16 : 0) + 1;
+    const minLen = 120 + (hasRelayId ? 16 : 0) + (oneScan ? 16 : 0) + 1;
     if (raw.length < minLen) throw new Error('Truncated compact pairing QR');
     let offset = 2;
     const takeHex = (byteLen: number) => {
@@ -182,11 +193,13 @@ export function parsePairingQrUri(uri: string): PairingQrPayload {
     const expiresAt = raw.readUIntBE(offset, 6);
     offset += 6;
     const relayId = hasRelayId ? takeHex(16) : undefined;
+    const enrollmentToken = oneScan ? takeHex(16) : undefined;
     const relayUrl = `${isWss ? 'wss' : 'ws'}://${raw.subarray(offset).toString('utf8')}`;
     const payload: PairingQrPayload = {
       v: 1,
       relayUrl,
       ...(relayId ? { relayId } : {}),
+      ...(enrollmentToken ? { enrollmentToken } : {}),
       roomId,
       deviceId,
       daemonKeyFp,
@@ -210,10 +223,12 @@ export function parsePairingQrUri(uri: string): PairingQrPayload {
   const version = Number(params.get('v'));
   const expiresAt = Number(params.get('exp'));
   const relayId = params.get('relayId') ?? undefined;
+  const enrollmentToken = params.get('enroll') ?? undefined;
   const payload: PairingQrPayload = {
     v: version as 1,
     relayUrl: params.get('relay') ?? '',
     ...(relayId ? { relayId } : {}),
+    ...(enrollmentToken ? { enrollmentToken } : {}),
     roomId: params.get('room') ?? '',
     deviceId: params.get('device') ?? '',
     daemonKeyFp: params.get('fp') ?? '',
@@ -229,6 +244,7 @@ function validatePairingQrPayload(qr: PairingQrPayload): void {
   if (qr.v !== 1) throw new Error('Unsupported pairing QR version');
   if (!isValidRelayUrl(qr.relayUrl)) throw new Error('Pairing relay URL must use wss:// or loopback ws://');
   if (qr.relayId !== undefined && !HEX_16.test(qr.relayId)) throw new Error('Invalid relay ID');
+  if (qr.enrollmentToken !== undefined && (!HEX_16.test(qr.enrollmentToken) || !qr.relayId)) throw new Error('Invalid pairing enrollment token');
   if (!HEX_16.test(qr.roomId)) throw new Error('Invalid room ID');
   if (!HEX_16.test(qr.deviceId)) throw new Error('Invalid device ID');
   if (!HEX_32.test(qr.daemonKeyFp)) throw new Error('Invalid daemon key fingerprint');

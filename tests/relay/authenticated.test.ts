@@ -72,6 +72,53 @@ async function start(t: import('node:test').TestContext, options: Omit<Parameter
   return { relay, root: `http://127.0.0.1:${address.port}` };
 }
 
+test('pairing enrollment grants are scoped, short-lived, and consumed only once after proof', async (t) => {
+  let wall = 1_000_000;
+  let monotonic = 50_000;
+  const { root } = await start(t, { clock: { wall: () => wall, monotonic: () => monotonic } });
+  assert.equal((await post(root, '/v1/pairing-enrollments', { ttlMs: 2_000 })).status, 401);
+  assert.equal((await post(root, '/v1/pairing-enrollments', { ttlMs: 300_001 }, true)).status, 400);
+  const issued = await post(root, '/v1/pairing-enrollments', { ttlMs: 2_000 }, true);
+  assert.equal(issued.status, 201);
+  const grant = await issued.json() as { pairingToken: string };
+  assert.match(grant.pairingToken, /^[0-9a-f]{32}$/);
+  const grantPost = (path: string, body: Record<string, unknown>) => fetch(root + path, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${grant.pairingToken}` }, body: JSON.stringify(body),
+  });
+  assert.equal((await grantPost('/v1/pairing-enrollments', { ttlMs: 2_000 })).status, 401);
+  assert.equal((await grantPost(`/v1/endpoints/${room}/revoke`, {})).status, 401);
+  const a = identity();
+  const b = identity();
+  const getGrantChallenge = async (device: Identity): Promise<Challenge> => {
+    const response = await grantPost('/v1/registrations/challenge', { endpointId: device.id, publicKey: device.publicKey });
+    assert.equal(response.status, 200);
+    return response.json() as Promise<Challenge>;
+  };
+  const bad = await getGrantChallenge(a);
+  assert.equal((await grantPost('/v1/registrations/complete', {
+    challengeId: bad.challengeId,
+    signature: signature(b.privateKey, registrationProof(bad.relayId, a.id, a.publicKey, bad.challengeId, bad.nonce)),
+  })).status, 401);
+  const ca = await getGrantChallenge(a);
+  const cb = await getGrantChallenge(b);
+  const complete = (device: Identity, challenge: Challenge) => grantPost('/v1/registrations/complete', {
+    challengeId: challenge.challengeId,
+    signature: signature(device.privateKey, registrationProof(challenge.relayId, device.id, device.publicKey, challenge.challengeId, challenge.nonce)),
+  });
+  const results = await Promise.all([complete(a, ca), complete(b, cb)]);
+  assert.deepEqual(results.map((result) => result.status).sort(), [201, 401]);
+  assert.equal((await grantPost('/v1/registrations/challenge', { endpointId: a.id, publicKey: a.publicKey })).status, 401);
+
+  const expiring = await (await post(root, '/v1/pairing-enrollments', { ttlMs: 1_000 }, true)).json() as { pairingToken: string };
+  wall += 1_001;
+  const expired = await fetch(root + '/v1/registrations/challenge', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${expiring.pairingToken}` },
+    body: JSON.stringify({ endpointId: a.id, publicKey: a.publicKey }),
+  });
+  assert.equal(expired.status, 401);
+  monotonic += 1_001;
+});
+
 test('endpoint registration and room connections require one-use, correctly bound proofs', async (t) => {
   const { root } = await start(t);
   const a = identity();

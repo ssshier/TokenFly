@@ -55,7 +55,7 @@ internal class RelayClient(
 
     suspend fun register(adminToken: String) {
         val cleanToken = adminToken.trim().lowercase()
-        require(cleanToken.matches(Regex("[0-9a-f]{64}"))) { tr(R.string.ui_registration_token_format_is_incorrect_90f388) }
+        require(cleanToken.matches(Regex("(?:[0-9a-f]{32}|[0-9a-f]{64})"))) { tr(R.string.ui_registration_token_format_is_incorrect_90f388) }
         val publicKeyHex = identity.publicKey().relayHex()
         val challenge = postChallenge(
             path = "/v1/registrations/challenge",

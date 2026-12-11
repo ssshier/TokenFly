@@ -4,11 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DaemonRelayBridge, type HostPendingPairing } from '../../apps/daemon/src/relay-bridge.ts';
+import { renderPairingQrPng } from '../../apps/daemon/src/qr-terminal.ts';
 import { createAuthenticatedDevelopmentRelay } from '../../apps/relay/src/authenticated.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import {
   PairingManager,
   PairingStore,
+  encodeCompactPairingQrUri,
   loadOrCreateDaemonIdentity,
 } from '../../packages/crypto/src/index.ts';
 import {
@@ -26,6 +28,7 @@ const manager = new SessionManager({
 });
 
 const adminToken = 'e'.repeat(64);
+const androidRelayHost = process.env.TOKENFLY_ANDROID_FIXTURE_HOST ?? '10.0.2.2';
 const relay = createAuthenticatedDevelopmentRelay({ adminToken });
 relay.server.listen(8792, '127.0.0.1', async () => {
   const daemonIdentity = loadOrCreateDaemonIdentity({ allowEphemeral: true });
@@ -41,7 +44,7 @@ relay.server.listen(8792, '127.0.0.1', async () => {
 
   const pendingList: HostPendingPairing[] = [];
   const createBridge = () => new DaemonRelayBridge({
-    manager, pairing, relayClient, publicRelayUrl: 'ws://10.0.2.2:8792', reconnectBaseMs: 25,
+    manager, pairing, relayClient, publicRelayUrl: `ws://${androidRelayHost}:8792`, reconnectBaseMs: 25,
     onPendingPairing: (p) => pendingList.push(p),
   });
   let bridge = createBridge();
@@ -76,6 +79,21 @@ relay.server.listen(8792, '127.0.0.1', async () => {
     if (req.method === 'POST' && url.pathname === '/invite') {
       const { qr, uri } = bridge.createPairingInvite();
       sendJson(200, { qrUri: uri, deviceId: qr.deviceId, adminToken });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/one-scan-invite') {
+      void bridge.createOneScanPairingInvite(adminToken)
+        .then(({ qr }) => sendJson(200, { qrUri: encodeCompactPairingQrUri(qr) }))
+        .catch((error: unknown) => sendJson(500, { error: error instanceof Error ? error.message : 'Pairing failed' }));
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/one-scan-png') {
+      void bridge.createOneScanPairingInvite(adminToken)
+        .then(({ qr }) => renderPairingQrPng(encodeCompactPairingQrUri(qr)))
+        .then((png) => { res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length }); res.end(png); })
+        .catch((error: unknown) => sendJson(500, { error: error instanceof Error ? error.message : 'Pairing failed' }));
       return;
     }
 

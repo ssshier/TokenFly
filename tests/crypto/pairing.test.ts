@@ -66,6 +66,14 @@ test('validates pairing QR URIs and rejects remote cleartext relays', () => {
   assert.ok(compact.startsWith('TOKENFLY://P2/'));
   assert.deepEqual(parsePairingQrUri(compact), qr);
 
+  const oneScan = { ...qr, enrollmentToken: 'c'.repeat(32) };
+  const compactOneScan = encodeCompactPairingQrUri(oneScan);
+  assert.ok(compactOneScan.startsWith('TOKENFLY://P3/'));
+  assert.ok(compactOneScan.endsWith('/'));
+  assert.deepEqual(parsePairingQrUri(compactOneScan.trim()), oneScan);
+  assert.deepEqual(parsePairingQrUri(encodePairingQrUri(oneScan)), oneScan);
+  assert.throws(() => parsePairingQrUri(compactOneScan.slice(0, -1)), /one-scan/i);
+
   const { qr: noRelayIdQr } = manager.createInvite({ relayUrl: 'ws://127.0.0.1:8788' });
   assert.deepEqual(parsePairingQrUri(encodeCompactPairingQrUri(noRelayIdQr)), noRelayIdQr);
 

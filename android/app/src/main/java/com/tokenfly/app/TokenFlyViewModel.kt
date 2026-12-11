@@ -166,8 +166,10 @@ internal class TokenFlyViewModel(
                 )
             }
             var remote: RemoteClient? = null
+            var oneScan = false
             try {
                 val baseQr = PairingQrParser.parse(qrUri.trim())
+                oneScan = baseQr.enrollmentToken != null
                 val normalizedOverride = relayUrlOverride?.trim()?.takeIf { it.isNotEmpty() }?.let {
                     PairingQrParser.normalizeRelayUrl(it)
                 }
@@ -183,7 +185,7 @@ internal class TokenFlyViewModel(
                 remote = createRemoteClient()
                 val clientName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android" }
                 val pinned = remote.pair(qr, registrationToken?.takeIf { it.isNotBlank() }, clientName) { code ->
-                    mutableState.update { it.copy(pendingVerificationCode = code) }
+                    if (!oneScan) mutableState.update { it.copy(pendingVerificationCode = code) }
                 }
                 activePinnedDevice = pinned
                 val deviceInfo = remote.deviceInfo()
@@ -197,9 +199,10 @@ internal class TokenFlyViewModel(
                     it.copy(
                         connection = ConnectionStatus.Unpaired,
                         pendingVerificationCode = null,
-                        pairingRegistrationRequired = (error is RelayException && error.status in setOf(401, 403)) ||
-                            (error is ApiException && error.status in setOf(401, 403)),
-                        error = error.message ?: tr(R.string.ui_pairing_failed_aea73b),
+                        pairingRegistrationRequired = !oneScan && ((error is RelayException && error.status in setOf(401, 403)) ||
+                            (error is ApiException && error.status in setOf(401, 403))),
+                        error = if (oneScan && error is RelayException && error.status == 401) tr(R.string.pairing_one_scan_expired)
+                            else error.message ?: tr(R.string.ui_pairing_failed_aea73b),
                     )
                 }
             } finally {

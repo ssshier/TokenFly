@@ -7,6 +7,7 @@ import type { AgentKind, PermissionMode, PromptAttachment, SessionManager } from
 import { AGENT_IDS } from '../../../packages/protocol/src/agents.ts';
 import {
   PairingManager,
+  encodePairingQrUri,
   type DaemonE2eeSession,
   type PairedClientRecord,
   type PairingQrPayload,
@@ -269,6 +270,8 @@ type RoomEntry = {
   reconnectTimer: NodeJS.Timeout | null;
   retryAttempt: number;
   closed: boolean;
+  inviteId?: string;
+  autoApprove?: boolean;
   expiryTimer?: NodeJS.Timeout;
   direct?: DirectEntry;
 };
@@ -357,7 +360,7 @@ export class DaemonRelayBridge {
     }
   }
 
-  createPairingInvite(ttlMs = 300_000): { qr: PairingQrPayload; uri: string } {
+  createPairingInvite(ttlMs = 300_000, autoApprove = false): { qr: PairingQrPayload; uri: string } {
     if (this.closed) throw new Error('Relay bridge is closed');
     const invite = this.pairing.createInvite({
       relayUrl: this.publicRelayUrl,
@@ -365,6 +368,8 @@ export class DaemonRelayBridge {
       ttlMs,
     });
     const entry = this.ensureRoom(invite.qr.roomId, 'pairing');
+    entry.inviteId = invite.qr.inviteId;
+    entry.autoApprove = autoApprove;
     entry.expiryTimer = setTimeout(() => {
       if (entry.session?.getPhase() !== 'authorized') {
         this.closeRoom(invite.qr.roomId);
@@ -372,6 +377,14 @@ export class DaemonRelayBridge {
     }, ttlMs + 5_000);
     entry.expiryTimer.unref();
     return invite;
+  }
+
+  async createOneScanPairingInvite(adminToken: string, ttlMs = 300_000): Promise<{ qr: PairingQrPayload; uri: string }> {
+    if (this.closed) throw new Error('Relay bridge is closed');
+    const enrollmentToken = await this.relayClient.createPairingEnrollment(adminToken, ttlMs);
+    const invite = this.createPairingInvite(ttlMs, true);
+    const qr = { ...invite.qr, enrollmentToken };
+    return { qr, uri: encodePairingQrUri(qr) };
   }
 
   listPendingPairings(): HostPendingPairing[] {
@@ -519,7 +532,17 @@ export class DaemonRelayBridge {
       this.sendFrames(socket, result.outgoing);
 
       if (result.pendingPairing) {
-        this.registerPendingPairing(entry, socket, result.pendingPairing);
+        if (entry.autoApprove && result.pendingPairing.inviteId === entry.inviteId) {
+          const { record, outgoing } = result.pendingPairing.confirm();
+          this.sendFrames(socket, outgoing);
+          this.ensureRoom(record.roomId, 'reconnect');
+          this.onLog?.('Device paired successfully.');
+        } else if (entry.autoApprove) {
+          this.sendFrames(socket, result.pendingPairing.reject('Pairing invite does not match this room'));
+          socket.close(1008, 'Pairing invite mismatch');
+        } else {
+          this.registerPendingPairing(entry, socket, result.pendingPairing);
+        }
       }
 
       if (result.businessMessage) {

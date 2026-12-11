@@ -1,6 +1,7 @@
 package com.tokenfly.app
 
 import android.app.Application
+import android.graphics.BitmapFactory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -11,9 +12,11 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
@@ -28,6 +31,90 @@ import kotlin.concurrent.thread
 /** Uses the local relay-daemon-android fixture; no real pairing data is touched. */
 @RunWith(AndroidJUnit4::class)
 class ConnectionRecoveryTest {
+    private val fixtureHost: String get() = InstrumentationRegistry.getArguments().getString("tokenflyFixtureHost") ?: "10.0.2.2"
+    @Test fun oneScanPairsWithoutRegistrationInputOrConfirmation() = runBlocking {
+        verifyOneScanPairing(preRegister = false)
+    }
+
+    @Test fun oneScanRetriesWhenPhoneWasAlreadyRegistered() = runBlocking {
+        verifyOneScanPairing(preRegister = true)
+    }
+
+    private suspend fun verifyOneScanPairing(preRegister: Boolean) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext as Application
+        val suffix = UUID.randomUUID().toString()
+        val dir = File(application.noBackupFilesDir, "one-scan-test-$suffix")
+        val keys = E2eeKeyStore(File(dir, "keys"), "tokenfly.e2ee.test.$suffix")
+        val prefsName = "one-scan-test-$suffix"
+        val pins = SessionPinStore(application.getSharedPreferences(prefsName, 0))
+        val cacheAlias = "tokenfly.sessioncache.test.$suffix"
+        val relayAlias = "tokenfly.relay.test.$suffix"
+        val otherRelayAlias = "tokenfly.relay.other.test.$suffix"
+        val relayIdentity = RelayIdentity(relayAlias)
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = TokenFlyViewModel(
+                application, keys, pins, SessionCacheStore(File(dir, "cache"), cacheAlias), relayIdentity, false,
+            ) as T
+        }
+        val model = ViewModelProvider(store, factory)[TokenFlyViewModel::class.java]
+        try {
+            val raw = if (preRegister) http("POST", "/one-scan-invite").getString("qrUri") else decodeOneScanPng()
+            assertTrue(raw.startsWith("TOKENFLY://P3/"))
+            val qr = PairingQrParser.parse(raw)
+            assertNotNull(qr.enrollmentToken)
+            if (preRegister) {
+                val relay = RelayClient(qr.relayUrl, qr.relayId!!, keys.loadOrCreateRoutingEndpointId(), relayIdentity)
+                try { relay.register(qr.enrollmentToken!!) } finally { relay.close() }
+            }
+            instrumentation.runOnMainSync { model.onForeground(); model.pairAndConnect(raw, null) }
+            withTimeout(30_000L) {
+                while (model.state.value.connection != ConnectionStatus.Online) {
+                    assertNull(model.state.value.pendingVerificationCode)
+                    assertFalse(model.state.value.pairingRegistrationRequired)
+                    delay(50)
+                }
+            }
+            assertNotNull(model.state.value.activeDeviceId)
+            assertEquals(0, http("GET", "/pending").getJSONArray("pending").length())
+
+            val otherRelay = RelayClient(qr.relayUrl, qr.relayId!!, UUID.randomUUID().toString().replace("-", ""), RelayIdentity(otherRelayAlias))
+            try {
+                otherRelay.register(qr.enrollmentToken!!)
+                fail("A one-use enrollment grant must not register a second endpoint")
+            } catch (expected: RelayException) {
+                assertEquals(401, expected.status)
+            } finally {
+                otherRelay.close()
+            }
+        } finally {
+            instrumentation.runOnMainSync { model.onBackground(); store.clear() }
+            keys.clearAll()
+            application.deleteSharedPreferences(prefsName)
+            dir.deleteRecursively()
+            val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            listOf(cacheAlias, relayAlias, otherRelayAlias).forEach { if (keyStore.containsAlias(it)) keyStore.deleteEntry(it) }
+        }
+    }
+
+    private fun decodeOneScanPng(): String {
+        val connection = (URL("http://$fixtureHost:8793/one-scan-png").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 5_000
+            readTimeout = 5_000
+        }
+        try {
+            assertEquals(200, connection.responseCode)
+            val bitmap = connection.inputStream.use { BitmapFactory.decodeStream(it) }
+            assertNotNull(bitmap)
+            return try { requireNotNull(QrCodeDecoder.decodeFromBitmap(bitmap!!)) } finally { bitmap!!.recycle() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     @Test fun developmentConnectionDetectsOutageAndRecovers() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val application = instrumentation.targetContext.applicationContext as Application
@@ -156,7 +243,7 @@ class ConnectionRecoveryTest {
     }
 
     private fun http(method: String, path: String): JSONObject {
-        val connection = (URL("http://10.0.2.2:8793$path").openConnection() as HttpURLConnection).apply {
+        val connection = (URL("http://$fixtureHost:8793$path").openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 5_000
             readTimeout = 5_000

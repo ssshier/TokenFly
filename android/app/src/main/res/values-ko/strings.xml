@@ -437,6 +437,7 @@
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">처음 5000개 행만 표시</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[이 줄은 잘렸습니다.]</string>
     <string name="pairing_scan_hint">작업 기기 터미널의 페어링 QR 코드를 스캔하세요.</string>
+    <string name="pairing_one_scan_expired">페어링 코드가 만료되었거나 이미 사용되었습니다. 새 QR 코드를 만들어 다시 스캔하세요.</string>
     <string name="pairing_relay_address">릴레이 주소 (선택 사항)</string>
     <string name="pairing_relay_hint">비워 두면 QR 코드의 주소를 사용합니다.</string>
     <string name="pairing_details">페어링 상세 정보</string>

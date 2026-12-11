@@ -437,6 +437,7 @@
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">Show only first 5000 rows</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[This line has been truncated]</string>
     <string name="pairing_scan_hint">Scan the QR code in the work device terminal.</string>
+    <string name="pairing_one_scan_expired">This pairing code has expired or already been used. Generate a new code and scan again.</string>
     <string name="pairing_relay_address">Relay address (optional)</string>
     <string name="pairing_relay_hint">Leave empty to use the address in the QR code.</string>
     <string name="pairing_details">Pairing details</string>

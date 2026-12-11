@@ -437,6 +437,7 @@
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">仅显示前 5000 行</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020… [该行已截断]</string>
     <string name="pairing_scan_hint">扫描工作设备终端中的配对二维码。</string>
+    <string name="pairing_one_scan_expired">配对码已过期或已使用，请重新生成二维码并扫码。</string>
     <string name="pairing_relay_address">中继地址（可选）</string>
     <string name="pairing_relay_hint">留空时使用二维码中的地址。</string>
     <string name="pairing_details">配对详情</string>

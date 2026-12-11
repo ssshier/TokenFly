@@ -62,8 +62,14 @@ internal class RemoteClient(
         val endpointId = keyStore.loadOrCreateRoutingEndpointId()
         val relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
         relayClient = relay
-        if (!registrationToken.isNullOrBlank()) {
-            relay.register(registrationToken)
+        val token = qr.enrollmentToken ?: registrationToken?.takeIf { it.isNotBlank() }
+        if (token != null) {
+            try {
+                relay.register(token)
+            } catch (error: RelayException) {
+                // A one-use grant may already have registered this phone before a retry.
+                if (qr.enrollmentToken == null || error.status != 401) throw error
+            }
         }
         val identity = keyStore.loadOrCreateIdentity()
         clientIdentity = identity

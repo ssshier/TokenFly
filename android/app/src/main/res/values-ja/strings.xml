@@ -437,6 +437,7 @@
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">最初の 5000 行のみを表示</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[この行は切り詰められています]</string>
     <string name="pairing_scan_hint">作業端末に表示されたペアリング用 QR コードをスキャンします。</string>
+    <string name="pairing_one_scan_expired">ペアリングコードは期限切れか使用済みです。新しい QR コードを生成してスキャンしてください。</string>
     <string name="pairing_relay_address">リレーアドレス（任意）</string>
     <string name="pairing_relay_hint">空欄の場合は QR コード内のアドレスを使用します。</string>
     <string name="pairing_details">ペアリングの詳細</string>

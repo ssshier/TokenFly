@@ -4,6 +4,7 @@ import { connectionProof, registrationProof, type RelayRole } from '../../protoc
 
 const ID = /^[0-9a-f]{32}$/;
 const NONCE = /^[0-9a-f]{64}$/;
+const PAIRING_TOKEN = /^[0-9a-f]{32}$/;
 const SPKI_PREFIX = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '10.0.2.2']);
 
@@ -70,11 +71,21 @@ export class AuthenticatedRelayClient {
   }
 
   async register(adminToken: string): Promise<void> {
-    if (!NONCE.test(adminToken)) throw new Error('Invalid registration token');
+    if (!NONCE.test(adminToken) && !PAIRING_TOKEN.test(adminToken)) throw new Error('Invalid registration token');
     const challenge = await this.challenge('/v1/registrations/challenge', { endpointId: this.identity.endpointId, publicKey: this.identity.publicKey }, adminToken);
     const proof = registrationProof(this.relayId, this.identity.endpointId, this.identity.publicKey, challenge.challengeId, challenge.nonce);
     const result = await this.post('/v1/registrations/complete', { challengeId: challenge.challengeId, signature: this.identity.sign(proof) }, adminToken);
     if (result.registered !== true) throw new Error('Invalid relay registration response');
+  }
+
+  async createPairingEnrollment(adminToken: string, ttlMs = 300_000): Promise<string> {
+    if (!NONCE.test(adminToken) || !Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 300_000) throw new Error('Invalid pairing enrollment request');
+    const result = await this.post('/v1/pairing-enrollments', { ttlMs }, adminToken);
+    if (result.relayId !== this.relayId) throw new Error('Relay identity does not match the expected identity');
+    if (typeof result.pairingToken !== 'string' || !PAIRING_TOKEN.test(result.pairingToken) || result.expiresInMs !== ttlMs) {
+      throw new Error('Invalid pairing enrollment response');
+    }
+    return result.pairingToken;
   }
 
   async revokeEndpoint(adminToken: string, endpointId: string): Promise<boolean> {

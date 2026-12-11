@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import QRCode from 'qrcode';
 import { renderTerminalQr } from '../../apps/daemon/src/qr-terminal.ts';
 import { encodeCompactPairingQrUri } from '../../packages/crypto/src/index.ts';
 
@@ -23,6 +24,30 @@ test('renderTerminalQr outputs crisp half-block QR matrix for pairing URI', () =
   assert.match(plain, /[█▀▄]/);
 
   const ansi = renderTerminalQr(sampleUri, { ansi: true });
-  assert.ok(ansi.includes('\u001b[107m\u001b[30m'));
+  const matrix = QRCode.create(sampleUri, { errorCorrectionLevel: 'L' }).modules;
+  const margin = 4;
+  const total = matrix.size + margin * 2;
+  const expected = (y: number, x: number) => y >= margin && x >= margin && y < matrix.size + margin && x < matrix.size + margin
+    ? Boolean(matrix.data[(y - margin) * matrix.size + x - margin]) : false;
+  for (const [lineNumber, line] of ansi.split('\n').entries()) {
+    let bg: boolean | undefined;
+    let fg: boolean | undefined;
+    let column = 0;
+    for (const match of line.matchAll(/\u001b\[([\d;]+)m|([ ▄])/g)) {
+      if (match[1]) {
+        if (match[1] === '48;2;0;0;0') bg = true;
+        if (match[1] === '48;2;255;255;255') bg = false;
+        if (match[1] === '38;2;0;0;0') fg = true;
+        if (match[1] === '38;2;255;255;255') fg = false;
+      } else {
+        assert.notEqual(bg, undefined);
+        assert.equal(bg, expected(lineNumber * 2, column));
+        assert.equal(match[2] === '▄' ? fg : bg, expected(lineNumber * 2 + 1, column));
+        column++;
+      }
+    }
+    assert.equal(column, total);
+  }
+  assert.ok(ansi.includes('\u001b[48;2;0;0;0m'), 'solid black modules use the full cell background');
   assert.throws(() => renderTerminalQr(''), /empty/i);
 });

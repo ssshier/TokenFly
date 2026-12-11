@@ -27,6 +27,7 @@ internal data class PairingQrPayload(
     val inviteId: String,
     val inviteSecret: String,
     val expiresAt: Long,
+    val enrollmentToken: String? = null,
 )
 
 internal object PairingQrParser {
@@ -34,12 +35,17 @@ internal object PairingQrParser {
     private val hex32 = Regex("^[0-9a-f]{64}$")
     private val loopbackHosts = setOf("127.0.0.1", "localhost", "10.0.2.2", "::1", "[::1]")
     private const val COMPACT_PREFIX = "TOKENFLY://P2/"
+    private const val ONE_SCAN_PREFIX = "TOKENFLY://P3/"
     private const val BASE45_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ \$%*+-./:"
 
     fun parse(uriString: String): PairingQrPayload {
         val trimmed = uriString.trim()
+        if (trimmed.uppercase().startsWith(ONE_SCAN_PREFIX)) {
+            require(trimmed.endsWith('/')) { "Invalid one-scan pairing QR" }
+            return parseCompact(trimmed.substring(ONE_SCAN_PREFIX.length, trimmed.length - 1).uppercase(), oneScan = true)
+        }
         if (trimmed.uppercase().startsWith(COMPACT_PREFIX)) {
-            return parseCompact(trimmed.substring(COMPACT_PREFIX.length).uppercase())
+            return parseCompact(trimmed.substring(COMPACT_PREFIX.length).uppercase(), oneScan = false)
         }
         val uri = Uri.parse(trimmed)
         require(uri.scheme == "tokenfly" && uri.host == "pair") { "Unsupported pairing URI scheme" }
@@ -48,6 +54,7 @@ internal object PairingQrParser {
         val relayUrl = uri.getQueryParameter("relay").orEmpty()
         require(isValidRelayUrl(relayUrl)) { "Pairing relay URL must use wss:// or loopback ws://" }
         val relayId = uri.getQueryParameter("relayId")?.takeIf { it.isNotEmpty() }
+        val enrollmentToken = uri.getQueryParameter("enroll")?.takeIf { it.isNotEmpty() }
         if (relayId != null) require(hex16.matches(relayId)) { "Invalid relay ID" }
         val roomId = uri.getQueryParameter("room").orEmpty()
         val deviceId = uri.getQueryParameter("device").orEmpty()
@@ -70,17 +77,19 @@ internal object PairingQrParser {
             inviteId = inviteId,
             inviteSecret = inviteSecret,
             expiresAt = expiresAt,
+            enrollmentToken = enrollmentToken,
         )
     }
 
-    private fun parseCompact(encoded: String): PairingQrPayload {
+    private fun parseCompact(encoded: String, oneScan: Boolean): PairingQrPayload {
         val raw = decodeBase45(encoded)
-        require(raw.size >= 121 && raw[0].toInt() == 2) { "Unsupported pairing QR version" }
+        require(raw.size >= 121 && raw[0].toInt() == (if (oneScan) 3 else 2)) { "Unsupported pairing QR version" }
         val flags = raw[1].toInt() and 0xFF
-        require((flags and 0x03.inv()) == 0) { "Invalid compact pairing QR flags" }
+        val allowedFlags = if (oneScan) 0x07 else 0x03
+        require((flags and allowedFlags.inv()) == 0 && (!oneScan || (flags and 0x05) == 0x05)) { "Invalid compact pairing QR flags" }
         val hasRelayId = (flags and 0x01) != 0
         val isWss = (flags and 0x02) != 0
-        val minLen = 120 + (if (hasRelayId) 16 else 0) + 1
+        val minLen = 120 + (if (hasRelayId) 16 else 0) + (if (oneScan) 16 else 0) + 1
         require(raw.size >= minLen) { "Truncated compact pairing QR" }
         var offset = 2
         fun takeHex(len: Int): String {
@@ -99,6 +108,7 @@ internal object PairingQrParser {
         }
         offset += 6
         val relayId = if (hasRelayId) takeHex(16) else null
+        val enrollmentToken = if (oneScan) takeHex(16) else null
         val hostPath = String(raw, offset, raw.size - offset, Charsets.UTF_8)
         val relayUrl = "${if (isWss) "wss" else "ws"}://$hostPath"
         return buildAndValidate(
@@ -110,6 +120,7 @@ internal object PairingQrParser {
             inviteId = inviteId,
             inviteSecret = inviteSecret,
             expiresAt = expiresAt,
+            enrollmentToken = enrollmentToken,
         )
     }
 
@@ -148,9 +159,11 @@ internal object PairingQrParser {
         inviteId: String,
         inviteSecret: String,
         expiresAt: Long,
+        enrollmentToken: String? = null,
     ): PairingQrPayload {
         require(isValidRelayUrl(relayUrl)) { "Pairing relay URL must use wss:// or loopback ws://" }
         if (relayId != null) require(hex16.matches(relayId)) { "Invalid relay ID" }
+        if (enrollmentToken != null) require(relayId != null && hex16.matches(enrollmentToken)) { "Invalid pairing enrollment token" }
         require(hex16.matches(roomId)) { "Invalid room ID" }
         require(hex16.matches(deviceId)) { "Invalid device ID" }
         require(hex32.matches(daemonKeyFp)) { "Invalid daemon key fingerprint" }
@@ -166,6 +179,7 @@ internal object PairingQrParser {
             inviteId = inviteId,
             inviteSecret = inviteSecret,
             expiresAt = expiresAt,
+            enrollmentToken = enrollmentToken,
         )
     }
 
