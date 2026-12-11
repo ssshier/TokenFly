@@ -461,6 +461,13 @@ internal class TokenFlyViewModel(
         }
     }
 
+    fun clearReadingAnchor(sessionId: String) {
+        mutableState.update { current ->
+            if (sessionId !in current.readingAnchors) current
+            else current.copy(readingAnchors = current.readingAnchors - sessionId)
+        }
+    }
+
     fun select(id: String?) {
         generation++
         loadedSessionId = null

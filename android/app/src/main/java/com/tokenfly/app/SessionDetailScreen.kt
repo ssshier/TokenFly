@@ -52,9 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,12 +74,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyViewModel) {
     val colors = LocalTokenFlyColors.current
-    val scope = rememberCoroutineScope()
     BackHandler { model.select(null) }
 
     var confirmForceStop by remember(session.id) { mutableStateOf(false) }
@@ -90,21 +86,12 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     var previewCode by remember(session.id) { mutableStateOf<Pair<String, String>?>(null) }
     var editingConfig by remember(session.id) { mutableStateOf<SessionConfigOption?>(null) }
 
+    val timelineEntries = remember(session.timeline) { groupTimelineItems(session.timeline) }
     val savedAnchor = state.readingAnchors[session.id]
     val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = savedAnchor?.first ?: 0,
+        initialFirstVisibleItemIndex = savedAnchor?.first ?: if (timelineEntries.isNotEmpty()) timelineEntries.size + 1 else 0,
         initialFirstVisibleItemScrollOffset = savedAnchor?.second ?: 0,
     )
-    DisposableEffect(session.id) {
-        onDispose {
-            model.saveReadingAnchor(
-                session.id,
-                listState.firstVisibleItemIndex,
-                listState.firstVisibleItemScrollOffset,
-            )
-        }
-    }
-
     val isAtBottom by remember(listState) {
         derivedStateOf {
             val total = listState.layoutInfo.totalItemsCount
@@ -112,25 +99,38 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         }
     }
     val userDragging by listState.interactionSource.collectIsDraggedAsState()
-    val timelineEntries = remember(session.timeline) { groupTimelineItems(session.timeline) }
     var bottomDockHeightPx by remember(session.id) { mutableIntStateOf(0) }
     var seenCount by remember(session.id) { mutableIntStateOf(session.timeline.size) }
-    var initialAligned by remember(session.id) { mutableStateOf(savedAnchor != null) }
     var followTail by remember(session.id) { mutableStateOf(savedAnchor == null) }
 
-    LaunchedEffect(session.id, timelineEntries.size) {
-        if (!initialAligned && timelineEntries.isNotEmpty()) {
-            initialAligned = true
-            listState.scrollToItem(timelineEntries.size + 1)
-            seenCount = session.timeline.size
+    DisposableEffect(session.id) {
+        onDispose {
+            if (followTail || isAtBottom) {
+                model.clearReadingAnchor(session.id)
+            } else {
+                model.saveReadingAnchor(
+                    session.id,
+                    listState.firstVisibleItemIndex,
+                    listState.firstVisibleItemScrollOffset,
+                )
+            }
         }
     }
-    LaunchedEffect(session.timeline.size, timelineEntries.size, session.timeline.lastOrNull()?.text?.length, followTail, bottomDockHeightPx) {
-        if (followTail && timelineEntries.isNotEmpty()) {
-            listState.scrollToItem(timelineEntries.size + 1)
-            withFrameNanos { }
-            if (followTail && !userDragging && listState.canScrollForward) {
-                listState.scrollToItem(timelineEntries.size + 1)
+
+    LaunchedEffect(
+        session.id,
+        session.timeline.size,
+        timelineEntries.size,
+        session.timeline.lastOrNull()?.text?.length,
+        followTail,
+        userDragging,
+        listState.canScrollForward,
+        bottomDockHeightPx,
+    ) {
+        if (followTail && !userDragging && timelineEntries.isNotEmpty()) {
+            if (listState.canScrollForward) {
+                val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(timelineEntries.size + 1)
+                listState.scrollToItem(targetIndex)
             }
             seenCount = session.timeline.size
         }
@@ -294,10 +294,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             .floatingSurface(RoundedCornerShape(20.dp))
                             .clickable {
                                 followTail = true
-                                scope.launch {
-                                    listState.animateScrollToItem(timelineEntries.size + 1)
-                                    seenCount = session.timeline.size
-                                }
+                                seenCount = session.timeline.size
                             }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
