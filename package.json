@@ -9,6 +9,7 @@
     "daemon": "node apps/daemon/src/cli.ts",
     "relay": "node apps/relay/src/cli.ts",
     "relay:authenticated": "node apps/relay/src/authenticated-cli.ts",
+    "icons:generate": "node scripts/generate-lucide-icons.mjs",
     "test": "node --test tests/**/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
@@ -25,6 +26,7 @@
     "@types/node": "24.19.4",
     "@types/qrcode": "^1.5.6",
     "@types/ws": "8.18.1",
+    "lucide-static": "1.89.0",
     "typescript": "5.9.3"
   },
   "overrides": {

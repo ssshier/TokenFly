@@ -23,8 +23,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -141,13 +139,15 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
                                 .padding(horizontal = 20.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = when (entry.kind) {
-                                    "directory" -> "▣"
-                                    "symlink" -> "↗"
-                                    else -> "▤"
+                            Icon(
+                                imageVector = when (entry.kind) {
+                                    "directory" -> AppIcons.Folder
+                                    "symlink" -> AppIcons.FileLink
+                                    else -> AppIcons.FileText
                                 },
-                                color = colors.muted,
+                                contentDescription = null,
+                                tint = if (enabled) colors.muted else colors.faint,
+                                modifier = Modifier.size(20.dp),
                             )
                             Spacer(Modifier.width(14.dp))
                             Text(

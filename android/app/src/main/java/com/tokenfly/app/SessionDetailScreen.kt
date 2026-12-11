@@ -40,12 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -286,7 +280,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = tr(R.string.ui_back_to_bottom_2fdb6c), tint = colors.ink, modifier = Modifier.size(16.dp))
+                        Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_back_to_bottom_2fdb6c), tint = colors.ink, modifier = Modifier.size(16.dp))
                         Text(
                             text = if (unreadCount > 0) tr(R.string.ui_there_are_new_messages_e78ad7, unreadCount) else tr(R.string.ui_back_to_bottom_2fdb6c),
                             color = colors.ink,
@@ -517,7 +511,7 @@ private fun SessionFloatingHeader(
                 }
                 Box {
                     IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.MoreVert, contentDescription = tr(R.string.ui_session_options_e25c1b), tint = colors.ink)
+                        Icon(AppIcons.More, contentDescription = tr(R.string.ui_session_options_e25c1b), tint = colors.ink)
                     }
                     TokenFlyPopupMenu(
                         expanded = showMenu,
@@ -634,7 +628,7 @@ private fun TimelineRow(
                         }
                     }
                     Icon(
-                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
                         contentDescription = if (expanded) tr(R.string.ui_close_afd4b7) else tr(R.string.ui_expand_00bd39),
                         tint = colors.muted,
                         modifier = Modifier.size(18.dp),
@@ -699,7 +693,7 @@ private fun ApprovalCard(
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(tr(R.string.ui_requires_your_authorization_confirmati_61c675), color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
             if (!isOnline) {
-                Icon(Icons.Default.Warning, contentDescription = tr(R.string.ui_offline_disabled_171bb5), tint = colors.statusWarning, modifier = Modifier.size(18.dp))
+                Icon(AppIcons.Warning, contentDescription = tr(R.string.ui_offline_disabled_171bb5), tint = colors.statusWarning, modifier = Modifier.size(18.dp))
             }
         }
         SelectionContainer {

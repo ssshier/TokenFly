@@ -29,9 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -217,7 +214,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                     ) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(deviceDisplayName(device.deviceId, state.deviceAliases), color = colors.ink, fontWeight = FontWeight.Medium)
-                            StatusPill(tr(R.string.ui_e2ee_fixed_0a9321), colors.statusAccent, colors.statusAccentText, Icons.Default.Lock)
+                            StatusPill(tr(R.string.ui_e2ee_fixed_0a9321), colors.statusAccent, colors.statusAccentText, AppIcons.Lock)
                         }
                         Text(
                             device.relayUrl,
@@ -433,7 +430,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                                 onClick = { model.pairAndConnect(qrUri, registrationToken, activeRelayOverride()) },
                                 enabled = state.connection != ConnectionStatus.Connecting,
                             ) {
-                                Icon(Icons.Default.Refresh, contentDescription = tr(R.string.ui_reconnect_and_pair_05612b), tint = colors.statusAccentText)
+                                Icon(AppIcons.Refresh, contentDescription = tr(R.string.ui_reconnect_and_pair_05612b), tint = colors.statusAccentText)
                             }
                         }
                     }

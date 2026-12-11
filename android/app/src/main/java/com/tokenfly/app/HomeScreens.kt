@@ -1,6 +1,5 @@
 package com.tokenfly.app
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,18 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -53,26 +40,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
@@ -199,7 +179,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                     modifier = Modifier.weight(1f),
                                 )
                                 Icon(
-                                    if (isCurrent) Icons.Default.Check else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    if (isCurrent) AppIcons.Check else AppIcons.ChevronRight,
                                     contentDescription = if (isCurrent) tr(R.string.ui_current_device_c68978) else tr(R.string.ui_switch_device_28465d),
                                     tint = if (isCurrent) colors.statusAccentText else colors.muted,
                                     modifier = Modifier.size(18.dp),
@@ -218,7 +198,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         ) {
                             when (tab) {
                                 HomeTab.Active -> HomeOutlineGlyph(colors.ink)
-                                HomeTab.Archived -> ArchiveGlyph(colors.ink, restore = false)
+                                HomeTab.Archived -> ArchiveGlyph(colors.ink, restore = false, modifier = Modifier.size(22.dp))
                                 HomeTab.Devices -> LaptopGlyph(colors.ink)
                             }
                             Spacer(Modifier.width(12.dp))
@@ -362,7 +342,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Icon(Icons.Default.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                     if (searchQuery.isEmpty()) {
                                         Text(tr(R.string.ui_search_session_title_table_of_contents_8bdcd1), color = colors.muted, fontSize = 14.sp)
@@ -382,7 +362,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                     },
                                     modifier = Modifier.size(26.dp),
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_close_search_ab008e), tint = colors.muted, modifier = Modifier.size(16.dp))
+                                    Icon(AppIcons.Close, contentDescription = tr(R.string.ui_close_search_ab008e), tint = colors.muted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -428,7 +408,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(
-                                        Icons.Default.Refresh,
+                                        AppIcons.Refresh,
                                         contentDescription = tr(R.string.ui_synchronize_sessions_in_the_past_days_07175c, state.retentionDays),
                                         tint = if (state.connection == ConnectionStatus.Online) colors.ink else colors.faint,
                                         modifier = Modifier.size(20.dp),
@@ -557,7 +537,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    FloatingIconButton(Icons.Default.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
+                    FloatingIconButton(AppIcons.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
 
                     Box(contentAlignment = Alignment.Center) {
                         val currentAgentFilter = selectedAgentFilter
@@ -572,7 +552,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
+                            Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
                         }
                         TokenFlyPopupMenu(
                             expanded = showAgentMenu,
@@ -582,7 +562,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             TokenFlyPopupRow(
                                 title = tr(R.string.ui_all_agents_faac9c),
                                 trailing = if (selectedAgentFilter == null) {
-                                    { Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                                    { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
                                 } else null,
                                 onClick = { selectedAgentFilter = null; showAgentMenu = false },
                             )
@@ -590,7 +570,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 TokenFlyPopupRow(
                                     title = agentLabel(agentId),
                                     trailing = if (selectedAgentFilter == agentId) {
-                                        { Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                                        { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
                                     } else null,
                                     onClick = { selectedAgentFilter = agentId; showAgentMenu = false },
                                 )
@@ -620,7 +600,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
-                                Icons.Default.Search,
+                                AppIcons.Search,
                                 contentDescription = tr(R.string.ui_search_session_feb955),
                                 tint = if (searchVisible) colors.statusAccentText else colors.ink,
                                 modifier = Modifier.size(20.dp),
@@ -682,7 +662,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         modifier = Modifier.size(36.dp).clip(CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = if (composerEnabled) colors.ink else colors.faint, modifier = Modifier.size(22.dp))
+                        Icon(AppIcons.Add, contentDescription = null, tint = if (composerEnabled) colors.ink else colors.faint, modifier = Modifier.size(22.dp))
                     }
                     val targetName = selectedAgentFilter?.let { agentLabel(it) } ?: "Agent"
                     Text(
@@ -817,7 +797,7 @@ private fun DeviceEnvPill(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-        LaptopGlyph(colors.ink)
+        LaptopGlyph(colors.ink, modifier = Modifier.size(18.dp))
         Text(
             text = label,
             color = colors.ink,
@@ -826,7 +806,7 @@ private fun DeviceEnvPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.muted, modifier = Modifier.size(16.dp))
+        Icon(AppIcons.ChevronDown, contentDescription = null, tint = colors.muted, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -842,7 +822,7 @@ private fun NewSessionButton(enabled: Boolean, onClick: () -> Unit) {
         colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
     ) {
-        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(22.dp))
+        Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(22.dp))
     }
 }
 
@@ -941,7 +921,7 @@ private fun SessionGroupHeader(
         )
         Spacer(Modifier.width(8.dp))
         Icon(
-            imageVector = if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+            imageVector = if (collapsed) AppIcons.ChevronRight else AppIcons.ChevronDown,
             contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
             tint = colors.muted,
             modifier = Modifier.size(18.dp),
@@ -1000,7 +980,7 @@ private fun SessionSubgroupHeader(
         )
         Spacer(Modifier.width(6.dp))
         Icon(
-            imageVector = if (collapsed) Icons.AutoMirrored.Filled.KeyboardArrowRight else Icons.Default.KeyboardArrowDown,
+            imageVector = if (collapsed) AppIcons.ChevronRight else AppIcons.ChevronDown,
             contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
             tint = colors.muted,
             modifier = Modifier.size(16.dp),
@@ -1015,75 +995,6 @@ private fun SessionSubgroupHeader(
                 ComposeBoxGlyph(if (canCreate) colors.muted else colors.faint)
             }
         }
-    }
-}
-
-@Composable
-private fun PinGlyph(color: Color, filled: Boolean) {
-    Canvas(Modifier.size(16.dp)) {
-        val shape = Path().apply {
-            moveTo(size.width * .32f, size.height * .16f)
-            lineTo(size.width * .70f, size.height * .16f)
-            lineTo(size.width * .65f, size.height * .47f)
-            lineTo(size.width * .79f, size.height * .62f)
-            lineTo(size.width * .21f, size.height * .62f)
-            lineTo(size.width * .35f, size.height * .47f)
-            close()
-        }
-        if (filled) drawPath(shape, color) else drawPath(shape, color, style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round))
-        drawLine(color, Offset(size.width * .5f, size.height * .62f), Offset(size.width * .5f, size.height * .9f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun LaptopGlyph(color: Color) {
-    Canvas(Modifier.size(15.dp)) {
-        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.16f, size.height * 0.22f),
-            size = Size(size.width * 0.68f, size.height * 0.46f),
-            cornerRadius = CornerRadius(1.5.dp.toPx()),
-            style = stroke,
-        )
-        drawLine(color, Offset(size.width * 0.08f, size.height * 0.78f), Offset(size.width * 0.92f, size.height * 0.78f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun WaveformSyncGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = 1.8.dp.toPx()
-        val bars = listOf(0.24f to 0.28f, 0.41f to 0.56f, 0.59f to 0.40f, 0.76f to 0.24f)
-        bars.forEach { (x, frac) ->
-            val halfH = size.height * frac / 2f
-            drawLine(
-                color = color,
-                start = Offset(size.width * x, size.height * 0.5f - halfH),
-                end = Offset(size.width * x, size.height * 0.5f + halfH),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ComposeBoxGlyph(color: Color) {
-    Canvas(Modifier.size(18.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val box = Path().apply {
-            moveTo(size.width * 0.56f, size.height * 0.18f)
-            lineTo(size.width * 0.22f, size.height * 0.18f)
-            quadraticTo(size.width * 0.14f, size.height * 0.18f, size.width * 0.14f, size.height * 0.26f)
-            lineTo(size.width * 0.14f, size.height * 0.78f)
-            quadraticTo(size.width * 0.14f, size.height * 0.86f, size.width * 0.22f, size.height * 0.86f)
-            lineTo(size.width * 0.74f, size.height * 0.86f)
-            quadraticTo(size.width * 0.82f, size.height * 0.86f, size.width * 0.82f, size.height * 0.78f)
-            lineTo(size.width * 0.82f, size.height * 0.44f)
-        }
-        drawPath(box, color, style = stroke)
-        drawLine(color, Offset(size.width * 0.46f, size.height * 0.54f), Offset(size.width * 0.84f, size.height * 0.16f), strokeWidth = 1.7.dp.toPx(), cap = StrokeCap.Round)
     }
 }
 
@@ -1156,7 +1067,7 @@ private fun DevicesPanel(
                 }
                 state.activeDeviceId?.let { activeId ->
                     IconButton(onClick = { onRename(activeId) }) {
-                        Icon(Icons.Default.Edit, contentDescription = tr(R.string.ui_rename_current_device_f6f8a7), tint = colors.inkSoft, modifier = Modifier.size(20.dp))
+                        Icon(AppIcons.Edit, contentDescription = tr(R.string.ui_rename_current_device_f6f8a7), tint = colors.inkSoft, modifier = Modifier.size(20.dp))
                     }
                 }
                 TextButton(onClick = { model.disconnect() }, enabled = !state.busy) {
@@ -1172,7 +1083,7 @@ private fun DevicesPanel(
         ) {
             Text(tr(R.string.ui_paired_pc_list_9eb1ca, state.pinnedDevices.size), color = colors.muted, fontSize = 12.sp)
             IconButton(onClick = { model.startAddDevice() }) {
-                Icon(Icons.Default.Add, contentDescription = tr(R.string.ui_pair_a_new_pc_c057e2), tint = colors.statusAccentText)
+                Icon(AppIcons.Add, contentDescription = tr(R.string.ui_pair_a_new_pc_c057e2), tint = colors.statusAccentText)
             }
         }
 
@@ -1214,7 +1125,7 @@ private fun DevicesPanel(
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                         IconButton(onClick = { onRename(device.deviceId) }) {
-                            Icon(Icons.Default.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
+                            Icon(AppIcons.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
                         }
                         TextButton(onClick = { model.removeDevice(device.deviceId) }) {
                             Text(tr(R.string.ui_remove_6135d4), color = colors.errorText, fontSize = 12.sp)
@@ -1278,10 +1189,10 @@ internal fun DeviceSwitcherDialog(
                             Text(device.relayUrl, color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(onClick = { onRename(device.deviceId) }) {
-                            Icon(Icons.Default.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
+                            Icon(AppIcons.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
                         }
                         Icon(
-                            if (isCurrent) Icons.Default.Check else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            if (isCurrent) AppIcons.Check else AppIcons.ChevronRight,
                             contentDescription = if (isCurrent) tr(R.string.ui_current_device_c68978) else tr(R.string.ui_connect_devices_7b4be6),
                             tint = colors.statusAccentText,
                             modifier = Modifier.size(20.dp),
@@ -1406,7 +1317,7 @@ private fun NewSessionDialog(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = tr(R.string.ui_select_working_directory_18240a), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+                        Icon(AppIcons.ChevronRight, contentDescription = tr(R.string.ui_select_working_directory_18240a), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                     }
                     Text(selectedWorkspace, color = colors.muted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -1435,7 +1346,7 @@ private fun NewSessionDialog(
                             },
                             modifier = Modifier.size(40.dp),
                         ) {
-                            Icon(Icons.Default.Refresh, contentDescription = tr(R.string.ui_refresh_the_model_and_think_about_the_3958fa), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+                            Icon(AppIcons.Refresh, contentDescription = tr(R.string.ui_refresh_the_model_and_think_about_the_3958fa), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1482,7 +1393,7 @@ private fun NewSessionDialog(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+                            Icon(AppIcons.ChevronRight, contentDescription = null, tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1564,7 +1475,7 @@ internal fun PermissionPresetDropdown(selectedPermission: String, onSelect: (Str
         ) {
             PermissionModeGlyph(selected.id, if (selected.isHighRisk) colors.statusWarning else colors.ink)
             Text(selected.title, color = colors.ink, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+            Icon(AppIcons.ChevronDown, contentDescription = null, tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
         }
         TokenFlyPopupMenu(
             expanded = expanded,
@@ -1577,7 +1488,7 @@ internal fun PermissionPresetDropdown(selectedPermission: String, onSelect: (Str
                     subtitle = preset.subtitle,
                     leading = { PermissionModeGlyph(preset.id, if (preset.isHighRisk) colors.statusWarning else colors.ink) },
                     trailing = if (preset.id == selected.id) {
-                        { Icon(Icons.Default.Check, contentDescription = tr(R.string.ui_current_permissions_fb871c), tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                        { Icon(AppIcons.Check, contentDescription = tr(R.string.ui_current_permissions_fb871c), tint = colors.ink, modifier = Modifier.size(18.dp)) }
                     } else null,
                     onClick = { expanded = false; onSelect(preset.id) },
                 )
@@ -1605,7 +1516,7 @@ internal fun NativeHistorySyncDialog(
         subtitle = tr(R.string.ui_only_external_sessions_active_in_the_r_2d1b2d, state.retentionDays),
         headerAction = {
             IconButton(onClick = onRefresh, enabled = !busySync) {
-                Icon(Icons.Default.Refresh, contentDescription = tr(R.string.ui_refresh_local_session_68a74d), tint = if (busySync) colors.faint else colors.statusAccentText)
+                Icon(AppIcons.Refresh, contentDescription = tr(R.string.ui_refresh_local_session_68a74d), tint = if (busySync) colors.faint else colors.statusAccentText)
             }
         },
         secondaryLabel = tr(R.string.ui_close_3fd47e),

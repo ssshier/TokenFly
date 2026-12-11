@@ -1,9 +1,12 @@
 package com.tokenfly.app
 
 import android.app.Application
+import android.app.LocaleManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
+import android.os.LocaleList
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +40,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.LocaleListCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.zxing.BarcodeFormat
@@ -46,6 +51,8 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.AfterClass
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,7 +60,56 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class UiRenderingTest {
+    companion object {
+        private var previousLocales = LocaleListCompat.getEmptyLocaleList()
+        private var previousPlatformLocales: LocaleList? = null
+
+        @BeforeClass @JvmStatic fun useChineseForUiAssertions() {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    val localeManager = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(LocaleManager::class.java)
+                    previousPlatformLocales = localeManager.applicationLocales
+                    localeManager.applicationLocales = LocaleList.forLanguageTags("zh-CN")
+                } else {
+                    previousLocales = AppCompatDelegate.getApplicationLocales()
+                    AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags("zh-CN"))
+                }
+            }
+        }
+
+        @AfterClass @JvmStatic fun restoreAppLocales() {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(LocaleManager::class.java).applicationLocales = previousPlatformLocales ?: LocaleList.getEmptyLocaleList()
+                } else {
+                    AppCompatDelegate.setApplicationLocales(previousLocales)
+                }
+            }
+        }
+    }
+
     @get:Rule val composeRule = createComposeRule()
+
+    @Test fun workspaceEntriesRemainAccessibleAndSymlinksAreDisabled() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val model = TokenFlyViewModel(context)
+        val workspace = WorkspaceState(
+            open = true,
+            workspacePath = "/tmp/demo",
+            entries = listOf(
+                WorkspaceEntry("src", "/tmp/demo/src", "directory"),
+                WorkspaceEntry("README.md", "/tmp/demo/README.md", "file"),
+                WorkspaceEntry("shortcut", "/tmp/demo/shortcut", "symlink"),
+            ),
+        )
+        composeRule.setContent {
+            TokenFlyTheme(ThemeMode.Light) { WorkspaceScreen(AppState(workspace = "/tmp/demo"), workspace, model) }
+        }
+        composeRule.onNodeWithText("src").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("README.md").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithText("shortcut").assertIsDisplayed().assertIsNotEnabled()
+        composeRule.onNodeWithText("符号链接（受限）").assertIsDisplayed()
+    }
 
     @Test fun floatingComposerKeepsFocusAndItsActionsWorkWhenExpanded() {
         val session = Session(
@@ -473,7 +529,8 @@ class UiRenderingTest {
         composeRule.onNodeWithTag("session_list").performScrollToKey("sub:agent:pi|ws:/tmp/ws-beta")
         composeRule.onNodeWithText("Pi Agent").assertIsDisplayed()
         composeRule.onNodeWithText("ws-beta (1)").assertIsDisplayed()
-        composeRule.onNodeWithText("同步近30天会话").assertIsDisplayed()
+        composeRule.onNodeWithTag("session_list").performScrollToKey("section_header")
+        composeRule.onNodeWithContentDescription("同步近30天会话").assertIsDisplayed()
 
         // Switch hierarchy direction Workdir -> Agent via toggle
         composeRule.onNodeWithText("Agent → 目录").performClick()

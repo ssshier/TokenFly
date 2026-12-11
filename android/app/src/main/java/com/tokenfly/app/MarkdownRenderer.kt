@@ -20,8 +20,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -319,7 +317,7 @@ internal fun CodePreviewDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_close_3fd47e), tint = colors.ink)
+                        Icon(AppIcons.Close, contentDescription = tr(R.string.ui_close_3fd47e), tint = colors.ink)
                     }
                     Text(
                         text = (language.ifEmpty { tr(R.string.ui_code_preview_f30a3e) }) + tr(R.string.ui_ok_befa22, lines.size),

@@ -21,9 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -266,9 +263,9 @@ internal fun PcDirectoryPickerDialog(
                                         modifier = Modifier.weight(1f),
                                     )
                                     if (item.registered) {
-                                        Icon(Icons.Default.Check, contentDescription = tr(R.string.ui_added_889839), tint = colors.statusAccentText, modifier = Modifier.size(15.dp))
+                                        Icon(AppIcons.Check, contentDescription = tr(R.string.ui_added_889839), tint = colors.statusAccentText, modifier = Modifier.size(15.dp))
                                     }
-                                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = colors.faint, modifier = Modifier.size(18.dp))
+                                    Icon(AppIcons.ChevronRight, contentDescription = null, tint = colors.faint, modifier = Modifier.size(18.dp))
                                 }
                                 HorizontalDivider(color = colors.border, modifier = Modifier.padding(start = 38.dp))
                             }

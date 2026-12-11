@@ -22,16 +22,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -103,20 +93,20 @@ internal fun ConnectionBadge(
         ConnectionStatus.Unpaired -> Triple(tr(R.string.ui_not_connected_3d5257), colors.faint, colors.muted)
     }
     val icon = when (status) {
-        ConnectionStatus.Unpaired -> Icons.Default.Close
-        ConnectionStatus.Connecting, ConnectionStatus.Reconnecting -> Icons.Default.Refresh
+        ConnectionStatus.Unpaired -> AppIcons.Close
+        ConnectionStatus.Connecting, ConnectionStatus.Reconnecting -> AppIcons.Refresh
         ConnectionStatus.Online -> when {
-            !isRemote -> Icons.Default.Home
-            transportMode == TransportMode.WebRtcDirect -> Icons.Default.Share
-            transportMode == TransportMode.WebRtcConnecting -> Icons.Default.Refresh
-            else -> Icons.AutoMirrored.Filled.Send
+            !isRemote -> AppIcons.Home
+            transportMode == TransportMode.WebRtcDirect -> AppIcons.Share
+            transportMode == TransportMode.WebRtcConnecting -> AppIcons.Refresh
+            else -> AppIcons.Send
         }
     }
     StatusPill(label, dot, text, icon)
 }
 
 @Composable
-internal fun StatusPill(text: String, dotColor: Color, iconColor: Color, icon: ImageVector = Icons.Default.Check) {
+internal fun StatusPill(text: String, dotColor: Color, iconColor: Color, icon: ImageVector = AppIcons.Check) {
     val colors = LocalTokenFlyColors.current
     var expanded by remember { mutableStateOf(false) }
     Box {
@@ -162,7 +152,7 @@ internal fun ErrorBanner(
         Text(text, color = colors.errorText, fontSize = 12.sp, modifier = Modifier.weight(1f))
         if (onDismiss != null) {
             IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_close_error_message_ee618f), tint = colors.errorText, modifier = Modifier.size(18.dp))
+                Icon(AppIcons.Close, contentDescription = tr(R.string.ui_close_error_message_ee618f), tint = colors.errorText, modifier = Modifier.size(18.dp))
             }
         }
     }
@@ -190,15 +180,15 @@ internal fun SessionStatusIcon(session: Session, isOnline: Boolean, modifier: Mo
         else -> sessionStatusLabel(session)
     }
     val icon = when {
-        !isOnline -> Icons.Default.Close
-        session.approvals.isNotEmpty() || session.status == "waiting_approval" -> Icons.Default.Warning
-        historyOnly -> Icons.Default.Check
-        session.status == "failed" || session.status == "unknown" || session.error != null -> Icons.Default.Warning
-        session.status in setOf("starting", "dispatching") -> Icons.Default.Refresh
-        session.status == "running" -> Icons.Default.PlayArrow
-        session.status == "cancelling" -> Icons.Default.Close
-        session.status == "idle" -> Icons.Default.Check
-        else -> Icons.Default.Info
+        !isOnline -> AppIcons.Close
+        session.approvals.isNotEmpty() || session.status == "waiting_approval" -> AppIcons.Warning
+        historyOnly -> AppIcons.Check
+        session.status == "failed" || session.status == "unknown" || session.error != null -> AppIcons.Warning
+        session.status in setOf("starting", "dispatching") -> AppIcons.Refresh
+        session.status == "running" -> AppIcons.Play
+        session.status == "cancelling" -> AppIcons.Close
+        session.status == "idle" -> AppIcons.Check
+        else -> AppIcons.Info
     }
     val tint = when {
         !isOnline -> colors.statusWarning
@@ -524,7 +514,7 @@ internal fun ConfigOptionPickerDialog(
                         }
                         if (active) {
                             Spacer(Modifier.width(8.dp))
-                            Icon(Icons.Default.Check, contentDescription = tr(R.string.ui_current_cb62eb), tint = colors.ink, modifier = Modifier.size(18.dp))
+                            Icon(AppIcons.Check, contentDescription = tr(R.string.ui_current_cb62eb), tint = colors.ink, modifier = Modifier.size(18.dp))
                         }
                     }
                 }

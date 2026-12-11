@@ -1,7 +1,6 @@
 package com.tokenfly.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,39 +27,24 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -219,7 +203,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             title = tr(R.string.ui_transmission_channel_260d31),
             value = transportValue,
             searchTerms = tr(R.string.ui_transmission_channel_webrtc_p2p_turn_c_accc3c),
-            leading = { SettingsGlobeGlyph(colors.ink) },
+            leading = { SettingsTransportGlyph(colors.ink) },
             onClick = { activeModal = SettingsModal.Transport },
         ),
         SettingsRowModel(
@@ -333,7 +317,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 ) {
                     Text(tr(R.string.ui_settings_df3d58), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
-                FloatingIconButton(Icons.Default.Info, tr(R.string.ui_privacy_and_security_statement_224791), onClick = { activeModal = SettingsModal.Security })
+                FloatingIconButton(AppIcons.Info, tr(R.string.ui_privacy_and_security_statement_224791), onClick = { activeModal = SettingsModal.Security })
             }
         }
 
@@ -354,7 +338,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp))
+                Icon(AppIcons.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(20.dp))
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (searchQuery.isEmpty()) {
                         Text(tr(R.string.ui_search_settings_287415), color = colors.muted, fontSize = 16.sp)
@@ -375,7 +359,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 }
                 if (searchQuery.isNotEmpty()) {
                     IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = tr(R.string.ui_clear_search_ee32f2), tint = colors.muted, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.Close, contentDescription = tr(R.string.ui_clear_search_ee32f2), tint = colors.muted, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -463,7 +447,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(label, color = colors.ink, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                            if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
+                            if (selected) Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -498,7 +482,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                                 Text(mode.label, color = colors.ink, fontSize = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal)
                             }
                             if (active) {
-                                Icon(Icons.Default.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
+                                Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -637,7 +621,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                                     Text(workspaceShortTitle(path), color = colors.ink, fontWeight = FontWeight.Medium, fontSize = 14.sp)
                                     Text(path, color = colors.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
-                                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = tr(R.string.ui_browse_catalog_5a4540), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
+                                Icon(AppIcons.ChevronRight, contentDescription = tr(R.string.ui_browse_catalog_5a4540), tint = colors.statusAccentText, modifier = Modifier.size(20.dp))
                                 if (!isDefault && state.connection == ConnectionStatus.Online) {
                                     Text(
                                         text = tr(R.string.ui_remove_6135d4),
@@ -762,7 +746,7 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
                 }
                 if (row.showChevron) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        imageVector = AppIcons.ChevronRight,
                         contentDescription = null,
                         tint = colors.muted,
                         modifier = Modifier.size(18.dp),
@@ -777,188 +761,5 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun SettingsSwitchGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        // Top arrow right
-        drawLine(color, Offset(size.width * 0.15f, size.height * 0.34f), Offset(size.width * 0.82f, size.height * 0.34f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-        val topHead = Path().apply {
-            moveTo(size.width * 0.64f, size.height * 0.17f)
-            lineTo(size.width * 0.84f, size.height * 0.34f)
-            lineTo(size.width * 0.64f, size.height * 0.51f)
-        }
-        drawPath(topHead, color, style = stroke)
-        // Bottom arrow left
-        drawLine(color, Offset(size.width * 0.85f, size.height * 0.70f), Offset(size.width * 0.18f, size.height * 0.70f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-        val botHead = Path().apply {
-            moveTo(size.width * 0.36f, size.height * 0.53f)
-            lineTo(size.width * 0.16f, size.height * 0.70f)
-            lineTo(size.width * 0.36f, size.height * 0.87f)
-        }
-        drawPath(botHead, color, style = stroke)
-    }
-}
-
-@Composable
-private fun SettingsSparkleGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val r = size.minDimension * 0.44f
-        val inner = r * 0.28f
-        val path = Path().apply {
-            moveTo(cx, cy - r)
-            lineTo(cx + inner, cy - inner)
-            lineTo(cx + r, cy)
-            lineTo(cx + inner, cy + inner)
-            lineTo(cx, cy + r)
-            lineTo(cx - inner, cy + inner)
-            lineTo(cx - r, cy)
-            lineTo(cx - inner, cy - inner)
-            close()
-        }
-        drawPath(path, color, style = Stroke(width = 1.6.dp.toPx(), join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-private fun SettingsInboxGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.14f, size.height * 0.24f),
-            size = Size(size.width * 0.72f, size.height * 0.58f),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-            style = stroke,
-        )
-        drawLine(color, Offset(size.width * 0.5f, size.height * 0.12f), Offset(size.width * 0.5f, size.height * 0.52f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-        val head = Path().apply {
-            moveTo(size.width * 0.34f, size.height * 0.39f)
-            lineTo(size.width * 0.5f, size.height * 0.54f)
-            lineTo(size.width * 0.66f, size.height * 0.39f)
-        }
-        drawPath(head, color, style = stroke)
-    }
-}
-
-@Composable
-private fun SettingsGlobeGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx())
-        drawCircle(color, radius = size.minDimension * 0.40f, style = stroke)
-        drawOval(
-            color = color,
-            topLeft = Offset(size.width * 0.30f, size.height * 0.10f),
-            size = Size(size.width * 0.40f, size.height * 0.80f),
-            style = stroke,
-        )
-        drawLine(color, Offset(size.width * 0.12f, size.height * 0.50f), Offset(size.width * 0.88f, size.height * 0.50f), strokeWidth = 1.4.dp.toPx())
-    }
-}
-
-@Composable
-private fun SettingsActivityGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.12f, size.height * 0.16f),
-            size = Size(size.width * 0.76f, size.height * 0.68f),
-            cornerRadius = CornerRadius(3.5.dp.toPx()),
-            style = stroke,
-        )
-        val wave = Path().apply {
-            moveTo(size.width * 0.24f, size.height * 0.58f)
-            lineTo(size.width * 0.38f, size.height * 0.42f)
-            lineTo(size.width * 0.52f, size.height * 0.56f)
-            lineTo(size.width * 0.68f, size.height * 0.36f)
-            lineTo(size.width * 0.77f, size.height * 0.45f)
-        }
-        drawPath(wave, color, style = stroke)
-    }
-}
-
-@Composable
-private fun SettingsShieldGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val shield = Path().apply {
-            moveTo(size.width * 0.50f, size.height * 0.10f)
-            lineTo(size.width * 0.84f, size.height * 0.24f)
-            lineTo(size.width * 0.82f, size.height * 0.54f)
-            quadraticTo(size.width * 0.76f, size.height * 0.78f, size.width * 0.50f, size.height * 0.90f)
-            quadraticTo(size.width * 0.24f, size.height * 0.78f, size.width * 0.18f, size.height * 0.54f)
-            lineTo(size.width * 0.16f, size.height * 0.24f)
-            close()
-        }
-        drawPath(shield, color, style = stroke)
-        val check = Path().apply {
-            moveTo(size.width * 0.36f, size.height * 0.50f)
-            lineTo(size.width * 0.46f, size.height * 0.61f)
-            lineTo(size.width * 0.65f, size.height * 0.40f)
-        }
-        drawPath(check, color, style = stroke)
-    }
-}
-
-@Composable
-private fun SettingsPowerGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round)
-        drawArc(
-            color = color,
-            startAngle = -55f,
-            sweepAngle = 290f,
-            useCenter = false,
-            topLeft = Offset(size.width * 0.16f, size.height * 0.20f),
-            size = Size(size.width * 0.68f, size.height * 0.68f),
-            style = stroke,
-        )
-        drawLine(color, Offset(size.width * 0.5f, size.height * 0.12f), Offset(size.width * 0.5f, size.height * 0.46f), strokeWidth = stroke.width, cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-internal fun FolderGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val path = Path().apply {
-            moveTo(size.width * 0.12f, size.height * 0.24f)
-            lineTo(size.width * 0.40f, size.height * 0.24f)
-            lineTo(size.width * 0.50f, size.height * 0.35f)
-            lineTo(size.width * 0.88f, size.height * 0.35f)
-            lineTo(size.width * 0.88f, size.height * 0.79f)
-            lineTo(size.width * 0.12f, size.height * 0.79f)
-            close()
-        }
-        drawPath(path, color, style = stroke)
-    }
-}
-
-@Composable
-private fun SettingsRelayGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.14f, size.height * 0.18f),
-            size = Size(size.width * 0.72f, size.height * 0.28f),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-            style = stroke,
-        )
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.14f, size.height * 0.56f),
-            size = Size(size.width * 0.72f, size.height * 0.28f),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-            style = stroke,
-        )
-        drawCircle(color, radius = 1.2.dp.toPx(), center = Offset(size.width * 0.30f, size.height * 0.32f))
-        drawCircle(color, radius = 1.2.dp.toPx(), center = Offset(size.width * 0.30f, size.height * 0.70f))
     }
 }

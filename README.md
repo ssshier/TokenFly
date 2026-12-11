@@ -117,6 +117,8 @@ export TOKENFLY_RELEASE_KEY_PASSWORD='<key-password>'
 
 ## 测试与验证
 
+Android 界面图标使用固定版本的 [Lucide](https://lucide.dev/icons/)。需要新增或更新图标时，在 `scripts/generate-lucide-icons.mjs` 的映射中维护语义名称，然后执行 `npm install` 和 `npm run icons:generate`；生成的 `AppIcons.kt` 与 Android 矢量资源需要一并提交。常用图标尺寸和状态映射集中在 `AppGlyphs.kt`。图标资源随应用打包，不需要运行时联网。
+
 ```sh
 # Node / TypeScript 类型检查与全部测试
 npm run typecheck

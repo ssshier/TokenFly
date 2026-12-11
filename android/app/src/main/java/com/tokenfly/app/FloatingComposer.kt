@@ -2,7 +2,6 @@ package com.tokenfly.app
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,10 +23,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,22 +31,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.window.PopupProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -144,7 +131,7 @@ internal fun FloatingComposer(
                 enabled = isOnline,
                 modifier = Modifier.size(44.dp).testTag("composer_add_button"),
             ) {
-                Icon(Icons.Default.Add, contentDescription = tr(R.string.ui_more_actions_9f07d2), tint = if (isOnline) colors.ink else colors.faint, modifier = Modifier.size(24.dp))
+                Icon(AppIcons.Add, contentDescription = tr(R.string.ui_more_actions_9f07d2), tint = if (isOnline) colors.ink else colors.faint, modifier = Modifier.size(24.dp))
             }
             TokenFlyPopupMenu(
                 expanded = showActions,
@@ -254,7 +241,7 @@ internal fun FloatingComposer(
                         trailing = if (selected) {
                             {
                                 Icon(
-                                    imageVector = Icons.Default.Check,
+                                    imageVector = AppIcons.Check,
                                     contentDescription = tr(R.string.ui_current_permissions_fb871c),
                                     tint = colors.ink,
                                     modifier = Modifier.size(18.dp),
@@ -366,7 +353,7 @@ internal fun FloatingComposer(
                         )
                         Spacer(Modifier.width(4.dp))
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = AppIcons.Close,
                             contentDescription = tr(R.string.ui_remove_c46b03, att.name),
                             tint = colors.muted,
                             modifier = Modifier
@@ -447,198 +434,8 @@ internal fun FloatingComposer(
     }
 }
 
-@Composable
-internal fun PermissionModeGlyph(mode: String, color: Color) {
-    when (mode) {
-        "auto_approve" -> PermissionShieldCheckGlyph(color)
-        "read_only" -> PermissionLockGlyph(color)
-        "full_access" -> PermissionWarningGlyph(color)
-        else -> PermissionHandGlyph(color)
-    }
-}
-
-@Composable
-private fun PermissionHandGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.25f, size.height * 0.44f),
-            size = Size(size.width * 0.50f, size.height * 0.42f),
-            cornerRadius = CornerRadius(4.dp.toPx()),
-            style = stroke,
-        )
-        listOf(0.32f to 0.20f, 0.46f to 0.13f, 0.60f to 0.16f, 0.72f to 0.26f).forEach { (x, topY) ->
-            drawLine(color, Offset(size.width * x, size.height * topY), Offset(size.width * x, size.height * 0.44f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-        }
-        drawLine(color, Offset(size.width * 0.16f, size.height * 0.52f), Offset(size.width * 0.25f, size.height * 0.65f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun PermissionShieldCheckGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val shield = Path().apply {
-            moveTo(size.width * 0.50f, size.height * 0.11f)
-            lineTo(size.width * 0.84f, size.height * 0.25f)
-            lineTo(size.width * 0.82f, size.height * 0.55f)
-            quadraticTo(size.width * 0.76f, size.height * 0.78f, size.width * 0.50f, size.height * 0.90f)
-            quadraticTo(size.width * 0.24f, size.height * 0.78f, size.width * 0.18f, size.height * 0.55f)
-            lineTo(size.width * 0.16f, size.height * 0.25f)
-            close()
-        }
-        drawPath(shield, color, style = stroke)
-        val check = Path().apply {
-            moveTo(size.width * 0.36f, size.height * 0.50f)
-            lineTo(size.width * 0.46f, size.height * 0.61f)
-            lineTo(size.width * 0.65f, size.height * 0.39f)
-        }
-        drawPath(check, color, style = stroke)
-    }
-}
-
-@Composable
-private fun PermissionLockGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val shield = Path().apply {
-            moveTo(size.width * 0.50f, size.height * 0.11f)
-            lineTo(size.width * 0.84f, size.height * 0.25f)
-            lineTo(size.width * 0.82f, size.height * 0.55f)
-            quadraticTo(size.width * 0.76f, size.height * 0.78f, size.width * 0.50f, size.height * 0.90f)
-            quadraticTo(size.width * 0.24f, size.height * 0.78f, size.width * 0.18f, size.height * 0.55f)
-            lineTo(size.width * 0.16f, size.height * 0.25f)
-            close()
-        }
-        drawPath(shield, color, style = stroke)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.38f, size.height * 0.49f),
-            size = Size(size.width * 0.24f, size.height * 0.19f),
-            cornerRadius = CornerRadius(1.5.dp.toPx()),
-            style = stroke,
-        )
-        drawArc(
-            color = color,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(size.width * 0.42f, size.height * 0.36f),
-            size = Size(size.width * 0.16f, size.height * 0.20f),
-            style = stroke,
-        )
-    }
-}
-
-@Composable
-private fun PermissionWarningGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val tri = Path().apply {
-            moveTo(size.width * 0.50f, size.height * 0.14f)
-            lineTo(size.width * 0.90f, size.height * 0.84f)
-            lineTo(size.width * 0.10f, size.height * 0.84f)
-            close()
-        }
-        drawPath(tri, color, style = stroke)
-        drawLine(color, Offset(size.width * 0.50f, size.height * 0.42f), Offset(size.width * 0.50f, size.height * 0.62f), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
-        drawCircle(color, radius = 1.dp.toPx(), center = Offset(size.width * 0.50f, size.height * 0.73f))
-    }
-}
-
-@Composable
-private fun SlidersGlyph(color: Color) {
-    Canvas(Modifier.size(20.dp)) {
-        val stroke = 1.6.dp.toPx()
-        drawLine(color, Offset(size.width * 0.14f, size.height * 0.34f), Offset(size.width * 0.86f, size.height * 0.34f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawCircle(color, radius = 2.4.dp.toPx(), center = Offset(size.width * 0.36f, size.height * 0.34f))
-        drawLine(color, Offset(size.width * 0.14f, size.height * 0.68f), Offset(size.width * 0.86f, size.height * 0.68f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawCircle(color, radius = 2.4.dp.toPx(), center = Offset(size.width * 0.66f, size.height * 0.68f))
-    }
-}
-
-@Composable
-private fun AtConfigGlyph(color: Color) {
-    Canvas(Modifier.size(19.dp)) {
-        val stroke = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
-        drawArc(
-            color = color,
-            startAngle = -35f,
-            sweepAngle = 290f,
-            useCenter = false,
-            topLeft = Offset(size.width * 0.15f, size.height * 0.15f),
-            size = Size(size.width * 0.70f, size.height * 0.70f),
-            style = stroke,
-        )
-        drawCircle(color, radius = size.minDimension * 0.16f, style = stroke)
-        drawLine(color, Offset(size.width * 0.66f, size.height * 0.38f), Offset(size.width * 0.66f, size.height * 0.65f), strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-    }
-}
-
 private fun formatAttachmentSize(bytes: Int): String = when {
     bytes >= 1024 * 1024 -> String.format("%.1f MB", bytes / (1024f * 1024f))
     bytes >= 1024 -> "${(bytes / 1024).coerceAtLeast(1)} KB"
     else -> "${bytes} B"
-}
-
-@Composable
-private fun CameraGlyph(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
-    Canvas(modifier) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val body = Path().apply {
-            moveTo(size.width * 0.14f, size.height * 0.34f)
-            lineTo(size.width * 0.30f, size.height * 0.34f)
-            lineTo(size.width * 0.37f, size.height * 0.21f)
-            lineTo(size.width * 0.63f, size.height * 0.21f)
-            lineTo(size.width * 0.70f, size.height * 0.34f)
-            lineTo(size.width * 0.86f, size.height * 0.34f)
-            lineTo(size.width * 0.88f, size.height * 0.82f)
-            lineTo(size.width * 0.12f, size.height * 0.82f)
-            close()
-        }
-        drawPath(body, color, style = stroke)
-        drawCircle(color, radius = size.minDimension * 0.17f, center = Offset(size.width * 0.50f, size.height * 0.57f), style = stroke)
-    }
-}
-
-@Composable
-private fun PhotoGlyph(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
-    Canvas(modifier) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(size.width * 0.14f, size.height * 0.20f),
-            size = Size(size.width * 0.72f, size.height * 0.60f),
-            cornerRadius = CornerRadius(3.dp.toPx()),
-            style = stroke,
-        )
-        drawCircle(color, radius = size.minDimension * 0.08f, center = Offset(size.width * 0.34f, size.height * 0.40f))
-        val ridge = Path().apply {
-            moveTo(size.width * 0.18f, size.height * 0.74f)
-            lineTo(size.width * 0.43f, size.height * 0.50f)
-            lineTo(size.width * 0.57f, size.height * 0.64f)
-            lineTo(size.width * 0.69f, size.height * 0.52f)
-            lineTo(size.width * 0.84f, size.height * 0.74f)
-        }
-        drawPath(ridge, color, style = stroke)
-    }
-}
-
-@Composable
-private fun FileGlyph(color: Color, modifier: Modifier = Modifier.size(20.dp)) {
-    Canvas(modifier) {
-        val stroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val doc = Path().apply {
-            moveTo(size.width * 0.24f, size.height * 0.14f)
-            lineTo(size.width * 0.58f, size.height * 0.14f)
-            lineTo(size.width * 0.78f, size.height * 0.34f)
-            lineTo(size.width * 0.78f, size.height * 0.86f)
-            lineTo(size.width * 0.24f, size.height * 0.86f)
-            close()
-        }
-        drawPath(doc, color, style = stroke)
-        drawLine(color, Offset(size.width * 0.58f, size.height * 0.14f), Offset(size.width * 0.58f, size.height * 0.34f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
-        drawLine(color, Offset(size.width * 0.58f, size.height * 0.34f), Offset(size.width * 0.78f, size.height * 0.34f), strokeWidth = 1.4.dp.toPx(), cap = StrokeCap.Round)
-    }
 }
