@@ -40,6 +40,7 @@
     <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">仅在配对扫描时调用相机，不会保存或上传视频画面</string>
     <string name="ui_retry_camera_scan_170e2c" formatted="false">重试相机</string>
     <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">开启相机</string>
+    <string name="pairing_close_camera">关闭相机</string>
     <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">前往设置允许相机</string>
     <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">从相册选择</string>
     <string name="ui_read_device_d23060">已读取设备 %1$s…</string>

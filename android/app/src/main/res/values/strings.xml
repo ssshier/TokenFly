@@ -40,6 +40,7 @@
     <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">The camera is only called during pairing scan, and video footage will not be saved or uploaded.</string>
     <string name="ui_retry_camera_scan_170e2c" formatted="false">Retry camera</string>
     <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">Open camera</string>
+    <string name="pairing_close_camera">Close camera</string>
     <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">Allow camera in Settings</string>
     <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">Choose from photos</string>
     <string name="ui_read_device_d23060">Read device %1$s…</string>

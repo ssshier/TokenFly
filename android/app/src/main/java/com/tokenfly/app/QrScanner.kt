@@ -43,6 +43,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -286,6 +288,7 @@ internal fun QrCameraPreview(
         val executor = Executors.newSingleThreadExecutor()
         val disposed = AtomicBoolean(false)
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        var boundProvider: ProcessCameraProvider? = null
         val mlkitScanner = runCatching {
             val options = BarcodeScannerOptions.Builder()
                 .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
@@ -295,6 +298,23 @@ internal fun QrCameraPreview(
         var lastRejectedText = ""
         var lastRejectedAt = 0L
         var lastZxingFallbackAt = 0L
+
+        fun releaseBoundCamera() {
+            runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+            runCatching {
+                val provider = boundProvider ?: if (cameraProviderFuture.isDone) cameraProviderFuture.get() else null
+                provider?.unbindAll()
+            }
+            boundProvider = null
+            boundCamera = null
+        }
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                releaseBoundCamera()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         fun emitCandidate(decoded: String) {
             val now = System.currentTimeMillis()
@@ -309,7 +329,9 @@ internal fun QrCameraPreview(
         }
 
         cameraProviderFuture.addListener({
-            if (disposed.get()) return@addListener
+            if (disposed.get() || !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                return@addListener
+            }
             try {
                 val cameraProvider = cameraProviderFuture.get()
                 val resolutionSelector = ResolutionSelector.Builder()
@@ -376,6 +398,7 @@ internal fun QrCameraPreview(
 
                 cameraProvider.unbindAll()
                 val camera = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, analysis)
+                boundProvider = cameraProvider
                 boundCamera = camera
                 if (camera.cameraInfo.hasFlashUnit()) {
                     camera.cameraControl.enableTorch(torchEnabled)
@@ -387,9 +410,9 @@ internal fun QrCameraPreview(
 
         onDispose {
             disposed.set(true)
-            runCatching { cameraProviderFuture.get().unbindAll() }
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            releaseBoundCamera()
             runCatching { mlkitScanner?.close() }
-            boundCamera = null
             executor.shutdown()
         }
     }

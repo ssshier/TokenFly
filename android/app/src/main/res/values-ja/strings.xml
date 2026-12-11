@@ -40,6 +40,7 @@
     <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">カメラはペアリング スキャン中にのみ呼び出され、ビデオ映像は保存またはアップロードされません。</string>
     <string name="ui_retry_camera_scan_170e2c" formatted="false">カメラを再試行</string>
     <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">カメラを起動</string>
+    <string name="pairing_close_camera">カメラを閉じる</string>
     <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">設定でカメラを許可</string>
     <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">写真から選択</string>
     <string name="ui_read_device_d23060">デバイス %1$s を読み取ります…</string>

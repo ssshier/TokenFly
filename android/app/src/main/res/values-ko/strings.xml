@@ -40,6 +40,7 @@
     <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">카메라는 페어링 스캔 중에만 호출되며 영상은 저장되거나 업로드되지 않습니다.</string>
     <string name="ui_retry_camera_scan_170e2c" formatted="false">카메라 다시 켜기</string>
     <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">카메라 켜기</string>
+    <string name="pairing_close_camera">카메라 닫기</string>
     <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">설정에서 카메라 허용</string>
     <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">사진에서 선택</string>
     <string name="ui_read_device_d23060">장치 %1$s 읽기…</string>

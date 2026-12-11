@@ -40,6 +40,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,6 +63,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,6 +76,7 @@ private enum class ConnectPage { Pairing, Devices, Development }
 internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
     val colors = LocalTokenFlyColors.current
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val compactHeight = LocalConfiguration.current.screenHeightDp < 700
@@ -83,8 +88,28 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
     var scanFeedback by remember { mutableStateOf<String?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
+    var cameraOpen by remember { mutableStateOf(false) }
     var hasCameraPermission by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+
+    fun closeCamera() {
+        cameraOpen = false
+        torchEnabled = false
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> closeCamera()
+                Lifecycle.Event.ON_RESUME -> {
+                    hasCameraPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun openPairing() {
@@ -103,6 +128,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
             return
         }
         if (fromCamera) runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+        closeCamera()
         qrUri = text
         scanFeedback = null
         cameraError = null
@@ -111,6 +137,8 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasCameraPermission = granted
+        cameraOpen = granted
+        if (!granted) torchEnabled = false
         cameraError = if (granted) null else tr(R.string.ui_if_you_have_not_obtained_camera_permis_5e1147)
     }
     val pickImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -183,11 +211,17 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         .border(1.dp, colors.border, RoundedCornerShape(18.dp)).padding(16.dp).testTag("qr_scan_panel"),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val showLiveCamera = cameraOpen && hasCameraPermission && cameraError == null
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(tr(R.string.ui_scan_code_to_pair_3e7119), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        if (hasCameraPermission && cameraError == null) {
-                            TextButton(onClick = { torchEnabled = !torchEnabled }) {
-                                Text(if (torchEnabled) tr(R.string.ui_turn_off_flashlight_3c7bda) else tr(R.string.ui_flashlight_c389ea), fontSize = 12.sp)
+                        if (showLiveCamera) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { torchEnabled = !torchEnabled }) {
+                                    Text(if (torchEnabled) tr(R.string.ui_turn_off_flashlight_3c7bda) else tr(R.string.ui_flashlight_c389ea), fontSize = 12.sp)
+                                }
+                                TextButton(onClick = ::closeCamera, modifier = Modifier.testTag("close_camera_scan_button")) {
+                                    Text(tr(R.string.pairing_close_camera), fontSize = 12.sp)
+                                }
                             }
                         }
                     }
@@ -197,12 +231,12 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                             .clip(RoundedCornerShape(14.dp)).background(colors.canvas),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (hasCameraPermission && cameraError == null) {
+                        if (showLiveCamera) {
                             QrCameraPreview(
                                 torchEnabled = torchEnabled,
                                 scanningActive = state.connection != ConnectionStatus.Connecting && state.error == null,
                                 onQrDetected = { handleQr(it, fromCamera = true) },
-                                onCameraError = { cameraError = it },
+                                onCameraError = { cameraError = it; closeCamera() },
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
@@ -218,14 +252,21 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                             }
                         }
                     }
-                    if (!hasCameraPermission || cameraError != null) {
+                    if (!showLiveCamera) {
                         Button(
-                            onClick = { if (hasCameraPermission) cameraError = null else cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
+                            onClick = {
+                                if (hasCameraPermission) {
+                                    cameraError = null
+                                    cameraOpen = true
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            },
                             enabled = state.connection != ConnectionStatus.Connecting,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_camera_scan_button"),
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
-                        ) { Text(if (hasCameraPermission) tr(R.string.ui_retry_camera_scan_170e2c) else tr(R.string.ui_turn_on_camera_to_scan_qr_code_020dd8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
+                        ) { Text(if (cameraError != null && hasCameraPermission) tr(R.string.ui_retry_camera_scan_170e2c) else tr(R.string.ui_turn_on_camera_to_scan_qr_code_020dd8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                         if (!hasCameraPermission && cameraError != null) {
                             TextButton(onClick = {
                                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
@@ -270,18 +311,24 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         enabled = !state.pairingRegistrationRequired || registrationToken.matches(Regex("[0-9a-f]{64}")),
                         modifier = Modifier.fillMaxWidth(), shape = CircleShape,
                     ) { Text(tr(R.string.ui_reconnect_and_pair_05612b)) }
-                    TextButton(onClick = { qrUri = ""; scanFeedback = null; model.dismissError() }) {
+                    TextButton(onClick = {
+                        qrUri = ""
+                        scanFeedback = null
+                        cameraError = null
+                        model.dismissError()
+                        if (hasCameraPermission) cameraOpen = true else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                    }) {
                         Text(tr(R.string.ui_retry_camera_scan_170e2c))
                     }
                 }
             }
             if (state.pinnedDevices.isNotEmpty()) {
-                OutlinedButton(onClick = { page = ConnectPage.Devices }, enabled = state.connection != ConnectionStatus.Connecting, modifier = Modifier.fillMaxWidth().testTag("paired_devices_button"), shape = CircleShape) {
+                OutlinedButton(onClick = { closeCamera(); page = ConnectPage.Devices }, enabled = state.connection != ConnectionStatus.Connecting, modifier = Modifier.fillMaxWidth().testTag("paired_devices_button"), shape = CircleShape) {
                     Text(tr(R.string.pairing_details))
                 }
             }
             if (BuildConfig.DEBUG) {
-                TextButton(onClick = { model.dismissError(); page = ConnectPage.Development }, enabled = state.connection != ConnectionStatus.Connecting, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("development_connection_button")) {
+                TextButton(onClick = { closeCamera(); model.dismissError(); page = ConnectPage.Development }, enabled = state.connection != ConnectionStatus.Connecting, modifier = Modifier.align(Alignment.CenterHorizontally).testTag("development_connection_button")) {
                     Text(tr(R.string.ui_native_development_33e832), color = colors.muted, fontSize = 12.sp)
                 }
             }
