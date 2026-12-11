@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -79,18 +79,18 @@ internal fun ContextHeaderTitle(
         ConnectionStatus.Unpaired -> colors.faint
     }
     Column(
-        modifier = modifier.heightIn(min = 56.dp).floatingSurface(CircleShape)
-            .padding(horizontal = 28.dp, vertical = 8.dp),
+        modifier = modifier.height(48.dp).floatingSurface(CircleShape)
+            .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(title, color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 17.sp,
+        Text(title, color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 16.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             Icon(AppIcons.Folder, contentDescription = null, tint = colors.muted, modifier = Modifier.size(12.dp))
-            Text(contextPathName(workspace).ifBlank { tr(R.string.ui_workspace_379798) }, color = colors.muted, fontSize = 10.sp, lineHeight = 14.sp,
+            Text(contextPathName(workspace).ifBlank { tr(R.string.ui_workspace_379798) }, color = colors.muted, fontSize = 10.sp, lineHeight = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
             Icon(AppIcons.Laptop, contentDescription = null, tint = colors.muted, modifier = Modifier.size(12.dp))
-            Text(deviceName, color = colors.muted, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            Text(deviceName, color = colors.muted, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false))
             val statusDescription = when (connection) {
                 ConnectionStatus.Online -> tr(R.string.connection_online)

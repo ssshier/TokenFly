@@ -108,20 +108,21 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         }
     }
     val userDragging by listState.interactionSource.collectIsDraggedAsState()
+    val timelineEntries = remember(session.timeline) { groupTimelineItems(session.timeline) }
     var seenCount by remember(session.id) { mutableIntStateOf(session.timeline.size) }
     var initialAligned by remember(session.id) { mutableStateOf(savedAnchor != null) }
     var followTail by remember(session.id) { mutableStateOf(savedAnchor == null) }
 
-    LaunchedEffect(session.id, session.timeline.size) {
-        if (!initialAligned && session.timeline.isNotEmpty()) {
+    LaunchedEffect(session.id, timelineEntries.size) {
+        if (!initialAligned && timelineEntries.isNotEmpty()) {
             initialAligned = true
-            listState.scrollToItem(session.timeline.size + 1)
+            listState.scrollToItem(timelineEntries.size + 1)
             seenCount = session.timeline.size
         }
     }
-    LaunchedEffect(session.timeline.size, session.timeline.lastOrNull()?.text?.length, followTail) {
-        if (followTail && session.timeline.isNotEmpty()) {
-            listState.scrollToItem(session.timeline.size + 1)
+    LaunchedEffect(session.timeline.size, timelineEntries.size, session.timeline.lastOrNull()?.text?.length, followTail) {
+        if (followTail && timelineEntries.isNotEmpty()) {
+            listState.scrollToItem(timelineEntries.size + 1)
             seenCount = session.timeline.size
         }
     }
@@ -220,13 +221,22 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                         }
                     }
                 }
-                items(session.timeline, key = { it.id }) { item ->
-                    TimelineRow(
-                        item = item,
-                        expanded = item.id in expandedSet,
-                        onToggleExpand = { model.toggleExpandedItem(session.id, item.id) },
-                        onOpenCodePreview = { lang, code -> previewCode = lang to code },
-                    )
+                items(timelineEntries, key = { it.key }) { entry ->
+                    when (entry) {
+                        is TimelineEntry.Single -> TimelineRow(
+                            item = entry.item,
+                            expanded = entry.item.id in expandedSet,
+                            onToggleExpand = { model.toggleExpandedItem(session.id, entry.item.id) },
+                            onOpenCodePreview = { lang, code -> previewCode = lang to code },
+                        )
+                        is TimelineEntry.IntermediateGroup -> IntermediateGroupRow(
+                            group = entry,
+                            groupExpanded = entry.key in expandedSet,
+                            expandedItemIds = expandedSet,
+                            onToggleGroup = { model.toggleExpandedItem(session.id, entry.key) },
+                            onToggleItem = { itemId -> model.toggleExpandedItem(session.id, itemId) },
+                        )
+                    }
                 }
                 item(key = "footer-spacer") { Spacer(Modifier.height(10.dp)) }
             }
@@ -274,7 +284,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             .clickable {
                                 followTail = true
                                 scope.launch {
-                                    listState.animateScrollToItem(session.timeline.size + 1)
+                                    listState.animateScrollToItem(timelineEntries.size + 1)
                                     seenCount = session.timeline.size
                                 }
                             }
@@ -559,6 +569,185 @@ private fun SessionFloatingHeader(
     }
 }
 
+private sealed interface TimelineEntry {
+    val key: String
+    data class Single(val item: TimelineItem) : TimelineEntry {
+        override val key: String get() = item.id
+    }
+    data class IntermediateGroup(override val key: String, val items: List<TimelineItem>) : TimelineEntry
+}
+
+private fun isIntermediateKind(kind: String): Boolean = kind == "thought" || kind == "tool"
+
+private fun groupTimelineItems(timeline: List<TimelineItem>): List<TimelineEntry> {
+    if (timeline.isEmpty()) return emptyList()
+    val entries = mutableListOf<TimelineEntry>()
+    var i = 0
+    while (i < timeline.size) {
+        val current = timeline[i]
+        if (!isIntermediateKind(current.kind)) {
+            entries.add(TimelineEntry.Single(current))
+            i++
+            continue
+        }
+        val start = i
+        while (i < timeline.size && isIntermediateKind(timeline[i].kind)) {
+            i++
+        }
+        val run = timeline.subList(start, i)
+        if (run.size == 1) {
+            entries.add(TimelineEntry.Single(run.first()))
+        } else {
+            entries.add(TimelineEntry.IntermediateGroup(key = "intermediate:${run.first().id}", items = run))
+        }
+    }
+    return entries
+}
+
+@Composable
+private fun IntermediateGroupRow(
+    group: TimelineEntry.IntermediateGroup,
+    groupExpanded: Boolean,
+    expandedItemIds: Set<String>,
+    onToggleGroup: () -> Unit,
+    onToggleItem: (String) -> Unit,
+) {
+    val colors = LocalTokenFlyColors.current
+    val thoughtCount = remember(group.items) { group.items.count { it.kind == "thought" } }
+    val toolCount = remember(group.items) { group.items.count { it.kind == "tool" } }
+    val thoughtLabel = tr(R.string.ui_reasoning_process_649f36)
+    val toolLabel = tr(R.string.ui_tool_call_a8ca3c)
+    val headerLabel = buildString {
+        if (thoughtCount > 0) append("$thoughtLabel $thoughtCount")
+        if (thoughtCount > 0 && toolCount > 0) append(" · ")
+        if (toolCount > 0) append("$toolLabel $toolCount")
+    }
+    val latestSummary = remember(group.items) {
+        group.items.lastOrNull()?.let { last ->
+            sanitizeRenderText(last.text).lineSequence().firstOrNull { it.isNotBlank() }?.take(80)
+        }.orEmpty()
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.activitySurface)
+            .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleGroup)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(headerLabel, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (!groupExpanded && latestSummary.isNotEmpty()) {
+                    Text(
+                        text = latestSummary,
+                        color = colors.muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Icon(
+                imageVector = if (groupExpanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                contentDescription = if (groupExpanded) tr(R.string.ui_close_afd4b7) else tr(R.string.ui_expand_00bd39),
+                tint = colors.muted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        if (groupExpanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                group.items.forEach { item ->
+                    IntermediateStepCard(
+                        item = item,
+                        expanded = item.id in expandedItemIds,
+                        onToggleExpand = { onToggleItem(item.id) },
+                        horizontalPadding = 6.dp,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IntermediateStepCard(
+    item: TimelineItem,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
+) {
+    val colors = LocalTokenFlyColors.current
+    val label = if (item.kind == "thought") tr(R.string.ui_reasoning_process_649f36) else tr(R.string.ui_tool_call_a8ca3c)
+    val clean = remember(item.text) { sanitizeRenderText(item.text) }
+    val summary = remember(clean) {
+        clean.lineSequence().firstOrNull { it.isNotBlank() }?.take(80) ?: label
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (expanded) colors.activitySurface else colors.activitySurface.copy(alpha = 0.55f))
+            .border(1.dp, if (expanded) colors.border else colors.border.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onToggleExpand)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(label, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (!expanded) {
+                    Text(
+                        text = summary,
+                        color = colors.muted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            Icon(
+                imageVector = if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
+                contentDescription = if (expanded) tr(R.string.ui_close_afd4b7) else tr(R.string.ui_expand_00bd39),
+                tint = colors.muted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        if (expanded) {
+            Spacer(Modifier.height(8.dp))
+            SelectionContainer {
+                Text(
+                    text = clean,
+                    color = colors.inkSoft,
+                    fontSize = 12.sp,
+                    fontFamily = if (item.kind == "tool") FontFamily.Monospace else FontFamily.SansSerif,
+                    lineHeight = 19.sp,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun TimelineRow(
     item: TimelineItem,
@@ -589,59 +778,11 @@ private fun TimelineRow(
             }
         }
         "thought", "tool" -> {
-            val label = if (item.kind == "thought") tr(R.string.ui_reasoning_process_649f36) else tr(R.string.ui_tool_call_a8ca3c)
-            val clean = remember(item.text) { sanitizeRenderText(item.text) }
-            val summary = remember(clean) {
-                clean.lineSequence().firstOrNull { it.isNotBlank() }?.take(80) ?: label
-            }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (expanded) colors.activitySurface else Color.Transparent)
-                    .border(1.dp, if (expanded) colors.border else Color.Transparent, RoundedCornerShape(12.dp))
-                    .clickable(onClick = onToggleExpand)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(label, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        if (!expanded) {
-                            Text(
-                                text = summary,
-                                color = colors.muted,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                    Icon(
-                        imageVector = if (expanded) AppIcons.ChevronUp else AppIcons.ChevronDown,
-                        contentDescription = if (expanded) tr(R.string.ui_close_afd4b7) else tr(R.string.ui_expand_00bd39),
-                        tint = colors.muted,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                if (expanded) {
-                    Spacer(Modifier.height(8.dp))
-                    SelectionContainer {
-                        Text(
-                            text = clean,
-                            color = colors.inkSoft,
-                            fontSize = 12.sp,
-                            fontFamily = if (item.kind == "tool") FontFamily.Monospace else FontFamily.SansSerif,
-                            lineHeight = 19.sp,
-                        )
-                    }
-                }
-            }
+            IntermediateStepCard(
+                item = item,
+                expanded = expanded,
+                onToggleExpand = onToggleExpand,
+            )
         }
         "notice" -> {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {

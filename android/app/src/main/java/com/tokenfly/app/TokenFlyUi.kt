@@ -197,7 +197,15 @@ internal fun SessionStatusIcon(session: Session, isOnline: Boolean, modifier: Mo
         session.status in setOf("starting", "dispatching", "running") -> colors.statusRunning
         else -> colors.muted
     }
-    Icon(icon, contentDescription = label, tint = tint, modifier = modifier.size(16.dp))
+    val isAnimatedActive = isOnline &&
+        session.approvals.isEmpty() &&
+        session.error == null &&
+        session.status in setOf("starting", "dispatching", "running")
+    if (isAnimatedActive) {
+        RunningStatusGlyph(color = tint, contentDescription = label, modifier = modifier)
+    } else {
+        Icon(icon, contentDescription = label, tint = tint, modifier = modifier.size(16.dp))
+    }
 }
 
 internal fun statusLabel(status: String): String = when (status) {

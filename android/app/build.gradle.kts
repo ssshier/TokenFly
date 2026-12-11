@@ -55,6 +55,9 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    // Apache-2.0 Compose Multiplatform Markdown renderer (0.28.0 targets Kotlin 2.0.x).
+    implementation("com.mikepenz:multiplatform-markdown-renderer:0.28.0")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.28.0")
     // MIT-licensed Noise Protocol Framework implementation (Noise_XX_25519_ChaChaPoly_SHA256).
     implementation("org.signal.forks:noise-java:0.1.1")
     // Apache-2.0 HTTP + RFC 6455 WebSocket client for authenticated relay connections.

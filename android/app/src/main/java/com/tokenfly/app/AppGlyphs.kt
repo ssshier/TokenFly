@@ -1,11 +1,25 @@
 package com.tokenfly.app
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -14,6 +28,46 @@ import androidx.compose.ui.unit.dp
 @Composable
 private fun Glyph(icon: ImageVector, color: Color, size: Dp, modifier: Modifier = Modifier) {
     Icon(icon, contentDescription = null, tint = color, modifier = modifier.size(size))
+}
+
+/**
+ * Animated Lucide-style `loader-circle` glyph (24x24 viewport, 2dp stroke, round cap/join)
+ * for active/running session states. Scales stroke proportionally so it visually matches
+ * the app's 16dp Lucide vector icons in both light and dark themes.
+ */
+@Composable
+internal fun RunningStatusGlyph(
+    color: Color,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    size: Dp = 16.dp,
+) {
+    val transition = rememberInfiniteTransition(label = "running_status")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(durationMillis = 900, easing = LinearEasing)),
+        label = "running_status_rotation",
+    )
+    Canvas(
+        modifier = modifier
+            .size(size)
+            .semantics { this.contentDescription = contentDescription },
+    ) {
+        val dim = this.size.minDimension
+        val strokePx = dim * (2f / 24f)
+        val inset = dim * (3f / 24f)
+        val arcDiameter = dim - inset * 2f
+        drawArc(
+            color = color,
+            startAngle = rotation - 90f,
+            sweepAngle = 270f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = Size(arcDiameter, arcDiameter),
+            style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+        )
+    }
 }
 
 @Composable internal fun BackGlyph(color: Color, modifier: Modifier = Modifier) = Glyph(AppIcons.Back, color, 22.dp, modifier)

@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -33,15 +33,19 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownColor
+import com.mikepenz.markdown.m3.markdownTypography
 
 internal sealed interface MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock
@@ -63,8 +67,8 @@ internal fun sanitizeRenderText(raw: String): String {
 }
 
 /**
- * Lightweight, bounded Markdown parser designed to avoid Compose Subcompose/Layout crashes
- * on deep nesting or huge code blocks (Issue #274 regression guard).
+ * Bounded helper parser retained for deterministic unit/instrumentation checks
+ * on sanitization and large fenced code blocks.
  */
 internal fun parseSafeMarkdown(rawInput: String): List<MarkdownBlock> {
     val sanitized = sanitizeRenderText(rawInput)
@@ -132,6 +136,43 @@ internal fun parseSafeMarkdown(rawInput: String): List<MarkdownBlock> {
     return blocks
 }
 
+private fun extractCodeFence(content: String, startOffset: Int, endOffset: Int): Pair<String, String> {
+    val safeStart = startOffset.coerceIn(0, content.length)
+    val safeEnd = endOffset.coerceIn(safeStart, content.length)
+    val raw = content.substring(safeStart, safeEnd)
+    val lines = raw.split('\n')
+    if (lines.isEmpty()) return "" to ""
+    val opening = lines.first().trimStart()
+    val fenceChar = opening.firstOrNull()?.takeIf { it == '`' || it == '~' }
+    if (fenceChar == null) return "" to raw
+    val fenceLen = opening.takeWhile { it == fenceChar }.length
+    val language = opening.drop(fenceLen).trim().substringBefore(' ').take(32)
+    val bodyLines = lines.drop(1).let { rest ->
+        val last = rest.lastOrNull()?.trim()
+        if (last != null && last.length >= fenceLen && last.all { it == fenceChar }) {
+            rest.dropLast(1)
+        } else {
+            rest
+        }
+    }
+    return language to bodyLines.joinToString("\n")
+}
+
+private fun extractIndentedCodeBlock(content: String, startOffset: Int, endOffset: Int): String {
+    val safeStart = startOffset.coerceIn(0, content.length)
+    val safeEnd = endOffset.coerceIn(safeStart, content.length)
+    return content.substring(safeStart, safeEnd)
+        .lines()
+        .joinToString("\n") { line ->
+            when {
+                line.startsWith("    ") -> line.drop(4)
+                line.startsWith("\t") -> line.drop(1)
+                else -> line
+            }
+        }
+        .trimEnd('\n')
+}
+
 @Composable
 internal fun SafeMarkdownText(
     rawText: String,
@@ -139,77 +180,76 @@ internal fun SafeMarkdownText(
     onOpenCodePreview: ((language: String, code: String) -> Unit)? = null,
 ) {
     val colors = LocalTokenFlyColors.current
-    val parsed = remember(rawText) {
-        runCatching { parseSafeMarkdown(rawText) }.getOrNull()
+    val truncatedNotice = tr(R.string.ui_content_truncated_3944d9)
+    val safeContent = remember(rawText, truncatedNotice) {
+        val sanitized = sanitizeRenderText(rawText)
+        if (sanitized.length > MAX_PARSE_CHARS) {
+            sanitized.take(MAX_PARSE_CHARS) + truncatedNotice
+        } else {
+            sanitized
+        }
     }
 
-    if (parsed == null) {
-        // Fallback: never let a single malformed message crash the timeline.
-        SelectionContainer {
-            Text(
-                text = sanitizeRenderText(rawText),
-                color = colors.inkSoft,
-                fontSize = 15.sp,
-                lineHeight = 24.sp,
-                modifier = modifier,
-            )
-        }
-        return
+    val mdColors = markdownColor(
+        text = colors.inkSoft,
+        codeBackground = colors.codeSurface,
+        inlineCodeBackground = colors.subtle,
+        dividerColor = colors.border,
+    )
+    val mdTypography = markdownTypography(
+        h1 = TextStyle(color = colors.ink, fontSize = 20.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold),
+        h2 = TextStyle(color = colors.ink, fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+        h3 = TextStyle(color = colors.ink, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+        h4 = TextStyle(color = colors.ink, fontSize = 15.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+        h5 = TextStyle(color = colors.ink, fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold),
+        h6 = TextStyle(color = colors.muted, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
+        text = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
+        paragraph = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
+        quote = TextStyle(color = colors.muted, fontSize = 14.sp, lineHeight = 22.sp, fontStyle = FontStyle.Italic),
+        code = TextStyle(color = colors.inkSoft, fontSize = 12.sp, lineHeight = 19.sp, fontFamily = FontFamily.Monospace),
+        inlineCode = TextStyle(color = colors.ink, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
+        ordered = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
+        bullet = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
+        list = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
+        link = TextStyle(color = colors.statusAccentText, fontSize = 15.sp, lineHeight = 24.sp, textDecoration = TextDecoration.Underline),
+    )
+    val mdComponents = remember(onOpenCodePreview) {
+        markdownComponents(
+            codeFence = { model ->
+                val (language, code) = remember(model.content, model.node.startOffset, model.node.endOffset) {
+                    extractCodeFence(model.content, model.node.startOffset, model.node.endOffset)
+                }
+                val lineCount = remember(code) { if (code.isEmpty()) 0 else code.lineSequence().count() }
+                CodeBlockCard(
+                    language = language,
+                    code = code,
+                    lineCount = lineCount,
+                    onOpenFull = onOpenCodePreview,
+                )
+            },
+            codeBlock = { model ->
+                val code = remember(model.content, model.node.startOffset, model.node.endOffset) {
+                    extractIndentedCodeBlock(model.content, model.node.startOffset, model.node.endOffset)
+                }
+                val lineCount = remember(code) { if (code.isEmpty()) 0 else code.lineSequence().count() }
+                CodeBlockCard(
+                    language = "",
+                    code = code,
+                    lineCount = lineCount,
+                    onOpenFull = onOpenCodePreview,
+                )
+            },
+        )
     }
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (block in parsed) {
-            when (block) {
-                is MarkdownBlock.Heading -> {
-                    val size = when (block.level) {
-                        1 -> 18.sp
-                        2 -> 16.sp
-                        else -> 15.sp
-                    }
-                    SelectionContainer {
-                        Text(
-                            text = formatInlineMarkdown(block.text, colors),
-                            color = colors.ink,
-                            fontSize = size,
-                            fontWeight = FontWeight.SemiBold,
-                            lineHeight = 24.sp,
-                        )
-                    }
-                }
-                is MarkdownBlock.Paragraph -> {
-                    SelectionContainer {
-                        Text(
-                            text = formatInlineMarkdown(block.text, colors),
-                            color = colors.inkSoft,
-                            fontSize = 15.sp,
-                            lineHeight = 24.sp,
-                        )
-                    }
-                }
-                is MarkdownBlock.Bullet -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("•", color = colors.muted, fontSize = 15.sp, lineHeight = 24.sp)
-                        SelectionContainer {
-                            Text(
-                                text = formatInlineMarkdown(block.text, colors),
-                                color = colors.inkSoft,
-                                fontSize = 15.sp,
-                                lineHeight = 24.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
-                    }
-                }
-                is MarkdownBlock.CodeBlock -> {
-                    CodeBlockCard(
-                        language = block.language,
-                        code = block.code,
-                        lineCount = block.lineCount,
-                        onOpenFull = onOpenCodePreview,
-                    )
-                }
-            }
-        }
+    SelectionContainer {
+        Markdown(
+            content = safeContent,
+            colors = mdColors,
+            typography = mdTypography,
+            components = mdComponents,
+            modifier = modifier,
+        )
     }
 }
 
@@ -235,35 +275,37 @@ private fun CodeBlockCard(
             .background(colors.codeSurface)
             .border(1.dp, colors.border, RoundedCornerShape(12.dp)),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.activitySurface)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = (language.ifEmpty { "code" }) + tr(R.string.ui_ok_befa22, lineCount),
-                color = colors.muted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        DisableSelection {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(colors.activitySurface)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = tr(R.string.ui_copy_63d90d),
-                    color = colors.statusAccentText,
+                    text = (language.ifEmpty { "code" }) + tr(R.string.ui_ok_befa22, lineCount),
+                    color = colors.muted,
                     fontSize = 11.sp,
-                    modifier = Modifier.clickable { clipboard.setText(AnnotatedString(code)) },
+                    fontFamily = FontFamily.Monospace,
                 )
-                if (truncated && onOpenFull != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = tr(R.string.ui_view_all_fa2ff3),
-                        color = colors.ink,
+                        text = tr(R.string.ui_copy_63d90d),
+                        color = colors.statusAccentText,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clickable { onOpenFull(language, code) },
+                        modifier = Modifier.clickable { clipboard.setText(AnnotatedString(code)) },
                     )
+                    if (truncated && onOpenFull != null) {
+                        Text(
+                            text = tr(R.string.ui_view_all_fa2ff3),
+                            color = colors.ink,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.clickable { onOpenFull(language, code) },
+                        )
+                    }
                 }
             }
         }
@@ -284,15 +326,17 @@ private fun CodeBlockCard(
             }
         }
         if (truncated && onOpenFull != null) {
-            Text(
-                text = tr(R.string.ui_the_code_block_is_long_click_view_all_ddbac2),
-                color = colors.muted,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenFull(language, code) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            )
+            DisableSelection {
+                Text(
+                    text = tr(R.string.ui_the_code_block_is_long_click_view_all_ddbac2),
+                    color = colors.muted,
+                    fontSize = 11.sp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenFull(language, code) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
         }
     }
 }
@@ -358,61 +402,6 @@ internal fun CodePreviewDialog(
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-private fun formatInlineMarkdown(text: String, colors: TokenFlyColors): AnnotatedString = buildAnnotatedString {
-    var i = 0
-    while (i < text.length) {
-        when {
-            text.startsWith("`", i) -> {
-                val end = text.indexOf('`', i + 1)
-                if (end > i + 1) {
-                    pushStyle(
-                        SpanStyle(
-                            fontFamily = FontFamily.Monospace,
-                            background = colors.codeSurface,
-                            color = colors.ink,
-                            fontSize = 13.sp,
-                        )
-                    )
-                    append(text.substring(i + 1, end))
-                    pop()
-                    i = end + 1
-                } else {
-                    append(text[i])
-                    i++
-                }
-            }
-            text.startsWith("**", i) -> {
-                val end = text.indexOf("**", i + 2)
-                if (end > i + 2) {
-                    pushStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = colors.ink))
-                    append(text.substring(i + 2, end))
-                    pop()
-                    i = end + 2
-                } else {
-                    append(text[i])
-                    i++
-                }
-            }
-            text.startsWith("*", i) && (i + 1 < text.length && text[i + 1] != ' ') -> {
-                val end = text.indexOf('*', i + 1)
-                if (end > i + 1) {
-                    pushStyle(SpanStyle(fontStyle = FontStyle.Italic))
-                    append(text.substring(i + 1, end))
-                    pop()
-                    i = end + 1
-                } else {
-                    append(text[i])
-                    i++
-                }
-            }
-            else -> {
-                append(text[i])
-                i++
             }
         }
     }
