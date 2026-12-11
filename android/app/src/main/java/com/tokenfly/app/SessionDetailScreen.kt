@@ -777,6 +777,28 @@ private fun IntermediateStepCard(
     }
 }
 
+private fun formatNoticeText(item: TimelineItem): String {
+    val fallbackTool = tr(R.string.ui_tool_call_a8ca3c)
+    val text = when (item.code) {
+        "turn.end" -> tr(R.string.notice_turn_end)
+        "turn.cancelled" -> tr(R.string.notice_turn_cancelled)
+        "turn.max_tokens" -> tr(R.string.notice_turn_max_tokens)
+        "turn.max_turn_requests" -> tr(R.string.notice_turn_max_turn_requests)
+        "turn.refusal" -> tr(R.string.notice_turn_refusal)
+        "turn.error" -> tr(R.string.notice_turn_error)
+        "permission.mode_changed" -> {
+            val mode = item.params["mode"]?.takeIf { it.isNotBlank() }
+            if (mode != null) tr(R.string.notice_permission_mode_changed, permissionLabel(mode))
+            else item.text
+        }
+        "permission.blocked_read_only" -> tr(R.string.notice_permission_blocked_read_only, item.params["tool"]?.ifBlank { fallbackTool } ?: fallbackTool)
+        "permission.auto_approved" -> tr(R.string.notice_permission_auto_approved, item.params["tool"]?.ifBlank { fallbackTool } ?: fallbackTool)
+        "permission.full_access_allowed" -> tr(R.string.notice_permission_full_access_allowed, item.params["tool"]?.ifBlank { fallbackTool } ?: fallbackTool)
+        else -> item.text
+    }
+    return sanitizeRenderText(text)
+}
+
 @Composable
 private fun TimelineRow(
     item: TimelineItem,
@@ -818,7 +840,7 @@ private fun TimelineRow(
         "notice" -> {
             Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    text = sanitizeRenderText(item.text),
+                    text = formatNoticeText(item),
                     color = colors.statusNeutralText,
                     fontSize = 11.sp,
                     modifier = Modifier

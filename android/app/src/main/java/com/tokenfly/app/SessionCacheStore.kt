@@ -172,6 +172,14 @@ internal class SessionCacheStore(
                             .put("sequence", item.sequence)
                             .put("kind", item.kind)
                             .put("text", item.text)
+                            .apply {
+                                item.code?.let { put("code", it) }
+                                if (item.params.isNotEmpty()) {
+                                    put("params", JSONObject().apply {
+                                        item.params.forEach { (k, v) -> put(k, v) }
+                                    })
+                                }
+                            }
                     )
                 }
             })

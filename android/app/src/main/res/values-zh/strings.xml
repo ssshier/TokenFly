@@ -465,4 +465,14 @@
     <string name="notif_active_body_approval">%1$d 项授权等待确认，点击处理</string>
     <string name="ui_copied" formatted="false">已复制</string>
     <string name="ui_copy_reply" formatted="false">复制回复</string>
+    <string name="notice_turn_end" formatted="false">本轮已结束</string>
+    <string name="notice_turn_cancelled" formatted="false">任务已取消</string>
+    <string name="notice_turn_max_tokens" formatted="false">本轮达到输出上限</string>
+    <string name="notice_turn_max_turn_requests" formatted="false">本轮达到请求次数上限</string>
+    <string name="notice_turn_refusal" formatted="false">Agent 拒绝了该请求</string>
+    <string name="notice_turn_error" formatted="false">Agent 报告本轮失败</string>
+    <string name="notice_permission_mode_changed">权限模式已切换为：%1$s</string>
+    <string name="notice_permission_blocked_read_only">只读权限已拦截：%1$s</string>
+    <string name="notice_permission_auto_approved">自动审核已允许：%1$s</string>
+    <string name="notice_permission_full_access_allowed">完整访问权限已允许：%1$s</string>
 </resources>

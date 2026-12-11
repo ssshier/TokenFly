@@ -15,12 +15,6 @@ export const PERMISSION_MODES: readonly PermissionMode[] = ['default', 'auto_app
 export function isPermissionMode(value: unknown): value is PermissionMode {
   return typeof value === 'string' && (PERMISSION_MODES as readonly string[]).includes(value);
 }
-const PERMISSION_LABELS: Record<PermissionMode, string> = {
-  default: '默认权限',
-  auto_approve: '自动审核',
-  read_only: '只读',
-  full_access: '完整访问权限',
-};
 export const DEFAULT_RETENTION_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SYNC_PAGE_BYTES = 256 * 1024;
@@ -31,6 +25,8 @@ export interface TimelineItem {
   sequence: number;
   kind: 'user' | 'assistant' | 'thought' | 'tool' | 'notice';
   text: string;
+  code?: string;
+  params?: Record<string, string>;
 }
 export interface PromptAttachment {
   name: string;
@@ -1093,9 +1089,13 @@ export class SessionManager {
       for (const approval of session.approvals.values()) client.rejectPermissionRequest(approval.requestId);
       session.approvals.clear();
       session.view.approvals = [];
-      const notices: Record<string, string> = {
-        cancelled: '任务已取消', end_turn: '本轮已结束', max_tokens: '本轮达到输出上限',
-        max_turn_requests: '本轮达到请求次数上限', refusal: 'Agent 拒绝了该请求', error: 'Agent 报告本轮失败',
+      const notices: Record<string, { code: string; text: string }> = {
+        cancelled: { code: 'turn.cancelled', text: 'Task cancelled' },
+        end_turn: { code: 'turn.end', text: 'Turn completed' },
+        max_tokens: { code: 'turn.max_tokens', text: 'Output limit reached' },
+        max_turn_requests: { code: 'turn.max_turn_requests', text: 'Request limit reached' },
+        refusal: { code: 'turn.refusal', text: 'Request declined by agent' },
+        error: { code: 'turn.error', text: 'Turn failed' },
       };
       if (typeof stopReason !== 'string' || !Object.hasOwn(notices, stopReason)) {
         session.view.status = 'unknown';
@@ -1103,7 +1103,8 @@ export class SessionManager {
         this.touch(session);
       } else {
         session.view.status = 'idle';
-        this.append(session, 'notice', notices[stopReason]);
+        const notice = notices[stopReason];
+        this.appendNotice(session, notice.code, notice.text);
       }
     }).catch((error: unknown) => {
       if (session.activeRunId !== runId) return;
@@ -1162,7 +1163,7 @@ export class SessionManager {
         session.view.status = session.activeRunId ? 'running' : 'idle';
       }
     }
-    this.append(session, 'notice', `权限模式已切换为：${PERMISSION_LABELS[mode]}`);
+    this.appendNotice(session, 'permission.mode_changed', `Permission mode: ${mode}`, { mode });
     this.flush(session);
     return this.copy(session.view);
   }
@@ -1334,7 +1335,15 @@ export class SessionManager {
     }
   }
 
-  private appendView(view: SessionView, kind: TimelineItem['kind'], text: string, changed: () => void, mergeUser = false, live?: LiveSession): void {
+  private appendView(
+    view: SessionView,
+    kind: TimelineItem['kind'],
+    text: string,
+    changed: () => void,
+    mergeUser = false,
+    live?: LiveSession,
+    meta?: { code?: string; params?: Record<string, string> },
+  ): void {
     const itemLimit = 64 * 1024;
     const totalLimit = 1024 * 1024;
     for (let offset = 0; offset < text.length;) {
@@ -1342,11 +1351,18 @@ export class SessionManager {
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
       const part = text.slice(offset, end);
       const last = view.timeline.at(-1);
-      if ((kind === 'assistant' || kind === 'thought' || (kind === 'user' && mergeUser)) && last?.kind === kind && last.text.length + part.length <= itemLimit) {
+      if (!meta?.code && (kind === 'assistant' || kind === 'thought' || (kind === 'user' && mergeUser)) && last?.kind === kind && last.text.length + part.length <= itemLimit) {
         last.text += part;
         last.sequence = view.revision + 1;
       } else {
-        view.timeline.push({ id: randomUUID(), sequence: view.revision + 1, kind, text: part });
+        view.timeline.push({
+          id: randomUUID(),
+          sequence: view.revision + 1,
+          kind,
+          text: part,
+          ...(meta?.code ? { code: meta.code } : {}),
+          ...(meta?.params && Object.keys(meta.params).length > 0 ? { params: meta.params } : {}),
+        });
       }
       changed();
       offset = end;
@@ -1362,6 +1378,10 @@ export class SessionManager {
 
   private append(session: LiveSession, kind: TimelineItem['kind'], text: string): void {
     this.appendView(session.view, kind, text, () => this.touch(session), false, session);
+  }
+
+  private appendNotice(session: LiveSession, code: string, text: string, params?: Record<string, string>): void {
+    this.appendView(session.view, 'notice', text, () => this.touch(session), false, session, { code, params });
   }
 
   private onUpdate(session: LiveSession, params: unknown): void {
@@ -1416,10 +1436,10 @@ export class SessionManager {
     }
     const mode = session.view.permissionMode ?? 'default';
     const toolObj = asObject(permission.toolCall);
-    const toolTitle = typeof toolObj?.title === 'string' && toolObj.title.trim() ? toolObj.title.trim() : '工具调用';
+    const toolTitle = typeof toolObj?.title === 'string' && toolObj.title.trim() ? toolObj.title.trim() : 'Tool call';
     if (mode === 'read_only') {
       session.client?.rejectPermissionRequest(permission.id);
-      this.append(session, 'notice', `只读权限已拦截：${toolTitle}`);
+      this.appendNotice(session, 'permission.blocked_read_only', `Blocked (read-only): ${toolTitle}`, { tool: toolTitle });
       return;
     }
     if (mode === 'auto_approve') {
@@ -1427,7 +1447,7 @@ export class SessionManager {
       const allowOnce = permission.options.find((opt) => opt.kind === 'allow_once');
       if (hasDetails && allowOnce) {
         session.client?.respondPermission(permission.id, allowOnce.optionId);
-        this.append(session, 'notice', `自动审核已允许：${toolTitle}`);
+        this.appendNotice(session, 'permission.auto_approved', `Auto-approved: ${toolTitle}`, { tool: toolTitle });
         return;
       }
     }
@@ -1437,7 +1457,7 @@ export class SessionManager {
         ?? permission.options.find((opt) => opt.kind.startsWith('allow'));
       if (allow) {
         session.client?.respondPermission(permission.id, allow.optionId);
-        this.append(session, 'notice', `完整访问权限已允许：${toolTitle}`);
+        this.appendNotice(session, 'permission.full_access_allowed', `Allowed (full access): ${toolTitle}`, { tool: toolTitle });
         return;
       }
     }

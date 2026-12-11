@@ -208,17 +208,35 @@ internal object SessionJsonParser {
         }
     }
 
+    private fun parseTimelineItem(item: JSONObject): TimelineItem {
+        val rawParams = item.optJSONObject("params")
+        val params = if (rawParams == null) {
+            emptyMap()
+        } else {
+            buildMap {
+                val keys = rawParams.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val v = rawParams.optString(key)
+                    if (v.isNotEmpty() && v != "null") put(key, v)
+                }
+            }
+        }
+        return TimelineItem(
+            id = item.getString("id"),
+            kind = item.getString("kind"),
+            text = item.optString("text"),
+            sequence = item.optLong("sequence", 0L),
+            code = item.optString("code").takeIf { it.isNotBlank() && it != "null" },
+            params = params,
+        )
+    }
+
     fun parseSession(value: JSONObject): Session {
         val timeline = value.optJSONArray("timeline")
         val approvals = value.optJSONArray("approvals")
         val items = if (timeline == null) emptyList() else List(timeline.length()) { index ->
-            val item = timeline.getJSONObject(index)
-            TimelineItem(
-                id = item.getString("id"),
-                kind = item.getString("kind"),
-                text = item.optString("text"),
-                sequence = item.optLong("sequence", 0L),
-            )
+            parseTimelineItem(timeline.getJSONObject(index))
         }
         return Session(
             id = value.getString("id"),
@@ -258,13 +276,7 @@ internal object SessionJsonParser {
 
     fun parseTimelineItems(arr: JSONArray?): List<TimelineItem> =
         if (arr == null) emptyList() else List(arr.length()) { index ->
-            val item = arr.getJSONObject(index)
-            TimelineItem(
-                id = item.getString("id"),
-                kind = item.getString("kind"),
-                text = item.optString("text"),
-                sequence = item.optLong("sequence", 0L),
-            )
+            parseTimelineItem(arr.getJSONObject(index))
         }
 
     fun parseSyncList(value: JSONObject): SessionSyncListResponse {

@@ -10,7 +10,14 @@ import java.net.URLEncoder
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
-data class TimelineItem(val id: String, val kind: String, val text: String, val sequence: Long = 0L)
+data class TimelineItem(
+    val id: String,
+    val kind: String,
+    val text: String,
+    val sequence: Long = 0L,
+    val code: String? = null,
+    val params: Map<String, String> = emptyMap(),
+)
 data class ApprovalOption(val id: String, val name: String, val kind: String)
 data class Approval(val id: String, val details: String, val options: List<ApprovalOption>)
 data class WorkspaceEntry(val name: String, val path: String, val kind: String)

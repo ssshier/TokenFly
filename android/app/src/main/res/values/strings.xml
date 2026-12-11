@@ -465,4 +465,14 @@
     <string name="notif_active_body_approval">%1$d approval(s) waiting for confirmation</string>
     <string name="ui_copied" formatted="false">Copied</string>
     <string name="ui_copy_reply" formatted="false">Copy reply</string>
+    <string name="notice_turn_end" formatted="false">Turn completed</string>
+    <string name="notice_turn_cancelled" formatted="false">Task cancelled</string>
+    <string name="notice_turn_max_tokens" formatted="false">Output limit reached</string>
+    <string name="notice_turn_max_turn_requests" formatted="false">Request limit reached</string>
+    <string name="notice_turn_refusal" formatted="false">Request declined by agent</string>
+    <string name="notice_turn_error" formatted="false">Turn failed</string>
+    <string name="notice_permission_mode_changed">Permission mode: %1$s</string>
+    <string name="notice_permission_blocked_read_only">Blocked (read-only): %1$s</string>
+    <string name="notice_permission_auto_approved">Auto-approved: %1$s</string>
+    <string name="notice_permission_full_access_allowed">Allowed (full access): %1$s</string>
 </resources>

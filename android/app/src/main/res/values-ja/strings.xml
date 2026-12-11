@@ -465,4 +465,14 @@
     <string name="notif_active_body_approval">%1$d 件の承認待ちがあります</string>
     <string name="ui_copied" formatted="false">コピー済み</string>
     <string name="ui_copy_reply" formatted="false">返信をコピー</string>
+    <string name="notice_turn_end" formatted="false">ターン完了</string>
+    <string name="notice_turn_cancelled" formatted="false">タスクをキャンセルしました</string>
+    <string name="notice_turn_max_tokens" formatted="false">出力上限に達しました</string>
+    <string name="notice_turn_max_turn_requests" formatted="false">リクエスト上限に達しました</string>
+    <string name="notice_turn_refusal" formatted="false">エージェントがリクエストを拒否しました</string>
+    <string name="notice_turn_error" formatted="false">ターンが失敗しました</string>
+    <string name="notice_permission_mode_changed">権限モード：%1$s</string>
+    <string name="notice_permission_blocked_read_only">読み取り専用でブロック：%1$s</string>
+    <string name="notice_permission_auto_approved">自動承認しました：%1$s</string>
+    <string name="notice_permission_full_access_allowed">フルアクセスで許可：%1$s</string>
 </resources>

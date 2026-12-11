@@ -465,4 +465,14 @@
     <string name="notif_active_body_approval">%1$d건의 승인이 대기 중입니다</string>
     <string name="ui_copied" formatted="false">복사됨</string>
     <string name="ui_copy_reply" formatted="false">응답 복사</string>
+    <string name="notice_turn_end" formatted="false">턴 완료</string>
+    <string name="notice_turn_cancelled" formatted="false">작업이 취소됨</string>
+    <string name="notice_turn_max_tokens" formatted="false">출력 한도에 도달함</string>
+    <string name="notice_turn_max_turn_requests" formatted="false">요청 한도에 도달함</string>
+    <string name="notice_turn_refusal" formatted="false">에이전트가 요청을 거부함</string>
+    <string name="notice_turn_error" formatted="false">턴 실패</string>
+    <string name="notice_permission_mode_changed">권한 모드: %1$s</string>
+    <string name="notice_permission_blocked_read_only">읽기 전용으로 차단됨: %1$s</string>
+    <string name="notice_permission_auto_approved">자동 승인됨: %1$s</string>
+    <string name="notice_permission_full_access_allowed">전체 접근으로 허용됨: %1$s</string>
 </resources>

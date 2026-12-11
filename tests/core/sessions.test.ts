@@ -60,7 +60,8 @@ test('only an explicit cancellation stops the active turn', async (t) => {
   assert.equal(manager.get(session.id).status, 'running');
   manager.cancel(session.id);
   await until(() => manager.get(session.id).status === 'idle');
-  assert.equal(manager.get(session.id).timeline.at(-1)?.text, '任务已取消');
+  assert.equal(manager.get(session.id).timeline.at(-1)?.code, 'turn.cancelled');
+  assert.equal(manager.get(session.id).timeline.at(-1)?.text, 'Task cancelled');
 });
 
 test('closing an idle session releases a slot and supports explicit history loading', async (t) => {
