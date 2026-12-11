@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import QRCode from 'qrcode';
-import { renderTerminalQr } from '../../apps/daemon/src/qr-terminal.ts';
+import { renderTerminalQr } from '../../apps/tokenfly/src/qr-terminal.ts';
 import { encodeCompactPairingQrUri } from '../../packages/crypto/src/index.ts';
 
 test('renderTerminalQr outputs crisp half-block QR matrix for pairing URI', () => {

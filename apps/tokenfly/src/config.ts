@@ -6,12 +6,12 @@ import { parseStorageKey } from '../../../packages/storage/src/encrypted-store.t
 import { expandWorkspaceInputPath } from '../../../packages/workspace/src/browser.ts';
 import { parseToml, type TomlTable, type TomlValue } from './toml.ts';
 
-export const DEFAULT_DAEMON_PORT = 8787;
+export const DEFAULT_PORT = 8787;
 export const DEFAULT_MAX_SESSIONS = 8;
 export const CONFIG_FILE_NAME = 'config.toml';
 export const STORAGE_KEY_FILE_NAME = 'storage.key';
 
-export interface DaemonConfigFile {
+export interface TokenFlyConfigFile {
   workspace?: string;
   workspaces?: string[];
   port?: number;
@@ -36,7 +36,7 @@ export interface DaemonConfigFile {
   };
 }
 
-export interface ResolvedDaemonConfig {
+export interface ResolvedTokenFlyConfig {
   configPath: string;
   configLoaded: boolean;
   primaryWorkspace: string;
@@ -53,6 +53,8 @@ export interface ResolvedDaemonConfig {
   iceServersRaw?: string;
   iceEnv: Record<string, string | undefined>;
   pairOnStart: boolean;
+  jsonReady: boolean;
+  noInteractive: boolean;
 }
 
 function asTable(value: TomlValue | undefined, name: string): TomlTable | undefined {
@@ -92,7 +94,7 @@ function asOptionalStringArray(value: TomlValue | undefined, name: string): stri
   return (value as string[]).map((item) => item.trim()).filter(Boolean);
 }
 
-export function parseDaemonConfigToml(content: string): DaemonConfigFile {
+export function parseTokenFlyConfigToml(content: string): TokenFlyConfigFile {
   const table = parseToml(content);
   const relayTable = asTable(table.relay, 'relay');
   const webrtcTable = asTable(table.webrtc, 'webrtc');
@@ -134,7 +136,7 @@ export function getDefaultConfigPath(platform: PlatformAdapter = currentPlatform
 export function renderDefaultConfigToml(options: { workspace?: string } = {}): string {
   const escapedWorkspace = (options.workspace ?? '~/projects').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return [
-    '# TokenFly Daemon Configuration (~/.tokenfly/config.toml)',
+    '# TokenFly Configuration (~/.tokenfly/config.toml)',
     '# Precedence: CLI flags > Environment variables > config.toml > Built-in defaults',
     '',
     '# Primary workspace directory (supports ~ expansion)',
@@ -143,8 +145,8 @@ export function renderDefaultConfigToml(options: { workspace?: string } = {}): s
     '# Additional allowed workspace directories',
     'workspaces = []',
     '',
-    '# Local loopback API port',
-    `port = ${DEFAULT_DAEMON_PORT}`,
+    '# Local loopback API port (0 = auto-assign free port)',
+    `port = ${DEFAULT_PORT}`,
     '',
     '# Maximum concurrent live agent sessions (1-32)',
     `max_sessions = ${DEFAULT_MAX_SESSIONS}`,
@@ -177,7 +179,7 @@ export function renderDefaultConfigToml(options: { workspace?: string } = {}): s
   ].join('\n');
 }
 
-export function initDaemonConfigFile(options: {
+export function initTokenFlyConfigFile(options: {
   configPath?: string;
   workspace?: string;
   force?: boolean;
@@ -225,12 +227,12 @@ export function loadOrCreateStorageKey(
   return { key, source: 'generated', keyPath };
 }
 
-function argument(argv: readonly string[], name: string): string | undefined {
+export function cliArgValue(argv: readonly string[], name: string): string | undefined {
   const index = argv.indexOf(name);
   return index >= 0 ? argv[index + 1] : undefined;
 }
 
-function argumentsList(argv: readonly string[], name: string): string[] {
+function cliArgList(argv: readonly string[], name: string): string[] {
   const results: string[] = [];
   for (let i = 0; i < argv.length - 1; i++) {
     if (argv[i] === name) results.push(argv[i + 1]);
@@ -238,67 +240,81 @@ function argumentsList(argv: readonly string[], name: string): string[] {
   return results;
 }
 
-export function resolveDaemonConfig(options: {
+export function resolveConfigPath(options: {
   argv: readonly string[];
   env?: NodeJS.ProcessEnv;
   platform?: PlatformAdapter;
   homeDir?: string;
-}): ResolvedDaemonConfig {
+}): { configPath: string; explicit: boolean } {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? currentPlatform;
+  const explicitConfigArg = cliArgValue(options.argv, '--config') ?? env.TOKENFLY_CONFIG;
+  return {
+    configPath: explicitConfigArg
+      ? expandWorkspaceInputPath(explicitConfigArg)
+      : getDefaultConfigPath(platform, options.homeDir),
+    explicit: Boolean(explicitConfigArg),
+  };
+}
+
+export function resolveTokenFlyConfig(options: {
+  argv: readonly string[];
+  env?: NodeJS.ProcessEnv;
+  platform?: PlatformAdapter;
+  homeDir?: string;
+  requireWorkspace?: boolean;
+}): ResolvedTokenFlyConfig {
   const { argv } = options;
   const env = options.env ?? process.env;
   const platform = options.platform ?? currentPlatform;
+  const { configPath, explicit } = resolveConfigPath(options);
 
-  const explicitConfigArg = argument(argv, '--config') ?? env.TOKENFLY_CONFIG;
-  const configPath = explicitConfigArg
-    ? expandWorkspaceInputPath(explicitConfigArg)
-    : getDefaultConfigPath(platform, options.homeDir);
-
-  let fileConfig: DaemonConfigFile = {};
+  let fileConfig: TokenFlyConfigFile = {};
   let configLoaded = false;
   if (existsSync(configPath)) {
-    fileConfig = parseDaemonConfigToml(readFileSync(configPath, 'utf8'));
+    fileConfig = parseTokenFlyConfigToml(readFileSync(configPath, 'utf8'));
     configLoaded = true;
-  } else if (explicitConfigArg) {
+  } else if (explicit) {
     throw new Error(`Config file not found: ${configPath}`);
   }
 
-  const cliWorkspaces = argumentsList(argv, '--workspace');
+  const cliWorkspaces = cliArgList(argv, '--workspace');
   const primaryWorkspaceRaw = cliWorkspaces[0] ?? fileConfig.workspace;
-  if (!primaryWorkspaceRaw) {
+  if (!primaryWorkspaceRaw && options.requireWorkspace !== false) {
     throw new Error(`Workspace is required. Pass --workspace <dir> or configure it in ${configPath}`);
   }
 
   const extraWorkspacesRaw = [
     ...(fileConfig.workspaces ?? []),
     ...cliWorkspaces.slice(1),
-    ...(argument(argv, '--workspaces')?.split(',').map((s) => s.trim()).filter(Boolean) ?? []),
+    ...(cliArgValue(argv, '--workspaces')?.split(',').map((s) => s.trim()).filter(Boolean) ?? []),
   ];
 
-  const portArg = argument(argv, '--port');
-  const port = portArg !== undefined ? Number(portArg) : (fileConfig.port ?? DEFAULT_DAEMON_PORT);
-  const maxSessionsArg = argument(argv, '--max-sessions');
+  const portArg = cliArgValue(argv, '--port');
+  const port = portArg !== undefined ? Number(portArg) : (fileConfig.port ?? DEFAULT_PORT);
+  const maxSessionsArg = cliArgValue(argv, '--max-sessions');
   const maxSessions = maxSessionsArg !== undefined
     ? Number(maxSessionsArg)
     : (fileConfig.maxSessions ?? DEFAULT_MAX_SESSIONS);
 
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(`Invalid port: ${port}`);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`Invalid port: ${port} (expected 0..65535)`);
   }
   if (!Number.isInteger(maxSessions) || maxSessions < 1 || maxSessions > 32) {
     throw new Error(`Invalid max_sessions: ${maxSessions} (expected 1..32)`);
   }
 
-  const ephemeral = argv.includes('--ephemeral') || (!argument(argv, '--data-dir') && fileConfig.ephemeral === true);
-  const dataDirRaw = argument(argv, '--data-dir') ?? env.TOKENFLY_DATA_DIR ?? fileConfig.dataDir;
+  const ephemeral = argv.includes('--ephemeral') || (!cliArgValue(argv, '--data-dir') && fileConfig.ephemeral === true);
+  const dataDirRaw = cliArgValue(argv, '--data-dir') ?? env.TOKENFLY_DATA_DIR ?? fileConfig.dataDir;
   const dataDir = ephemeral
     ? undefined
     : expandWorkspaceInputPath(dataDirRaw ?? platform.getDefaultDataDir(options.homeDir));
 
   const storageKey = env.TOKENFLY_STORAGE_KEY?.trim() || fileConfig.storageKey;
-  const relayUrl = argument(argv, '--relay') ?? fileConfig.relay?.url;
-  const publicRelayUrl = argument(argv, '--public-relay') ?? fileConfig.relay?.publicUrl;
-  const relayId = argument(argv, '--relay-id') ?? fileConfig.relay?.id;
-  const relayAdminToken = argument(argv, '--relay-admin-token')
+  const relayUrl = cliArgValue(argv, '--relay') ?? fileConfig.relay?.url;
+  const publicRelayUrl = cliArgValue(argv, '--public-relay') ?? fileConfig.relay?.publicUrl;
+  const relayId = cliArgValue(argv, '--relay-id') ?? fileConfig.relay?.id;
+  const relayAdminToken = cliArgValue(argv, '--relay-admin-token')
     ?? env.TOKENFLY_RELAY_ADMIN_TOKEN
     ?? fileConfig.relay?.adminToken;
 
@@ -306,7 +322,7 @@ export function resolveDaemonConfig(options: {
     throw new Error('--relay / relay.url and --relay-id / relay.id must be provided together');
   }
 
-  const iceServersRaw = argument(argv, '--ice-servers')
+  const iceServersRaw = cliArgValue(argv, '--ice-servers')
     ?? env.TOKENFLY_ICE_SERVERS
     ?? fileConfig.webrtc?.iceServers;
 
@@ -323,7 +339,7 @@ export function resolveDaemonConfig(options: {
   return {
     configPath,
     configLoaded,
-    primaryWorkspace: expandWorkspaceInputPath(primaryWorkspaceRaw),
+    primaryWorkspace: primaryWorkspaceRaw ? expandWorkspaceInputPath(primaryWorkspaceRaw) : '',
     extraWorkspaces: extraWorkspacesRaw.map((dir) => expandWorkspaceInputPath(dir)),
     port,
     maxSessions,
@@ -337,5 +353,38 @@ export function resolveDaemonConfig(options: {
     iceServersRaw,
     iceEnv,
     pairOnStart: argv.includes('--pair'),
+    jsonReady: argv.includes('--json-ready'),
+    noInteractive: argv.includes('--no-interactive'),
+  };
+}
+
+/** Returns a safe display snapshot of the resolved config with secrets redacted. */
+export function redactResolvedConfig(config: ResolvedTokenFlyConfig): Record<string, unknown> {
+  return {
+    configPath: config.configPath,
+    configLoaded: config.configLoaded,
+    workspace: config.primaryWorkspace || null,
+    workspaces: config.extraWorkspaces,
+    port: config.port,
+    maxSessions: config.maxSessions,
+    dataDir: config.dataDir ?? null,
+    ephemeral: config.ephemeral,
+    storageKeyConfigured: Boolean(config.storageKey),
+    relay: config.relayUrl
+      ? {
+          url: config.relayUrl,
+          publicUrl: config.publicRelayUrl ?? null,
+          id: config.relayId ?? null,
+          adminToken: config.relayAdminToken ? '[redacted]' : null,
+        }
+      : null,
+    webrtc: {
+      stunUrls: config.iceEnv.TOKENFLY_STUN_URLS?.split(',').filter(Boolean) ?? [],
+      turnUrls: config.iceEnv.TOKENFLY_TURN_URLS?.split(',').filter(Boolean) ?? [],
+      turnSecret: config.iceEnv.TOKENFLY_TURN_SECRET ? '[redacted]' : null,
+      turnUsername: config.iceEnv.TOKENFLY_TURN_USERNAME ?? null,
+      turnPassword: config.iceEnv.TOKENFLY_TURN_PASSWORD ? '[redacted]' : null,
+      turnTtlSeconds: config.iceEnv.TOKENFLY_TURN_TTL_SECONDS ? Number(config.iceEnv.TOKENFLY_TURN_TTL_SECONDS) : 300,
+    },
   };
 }

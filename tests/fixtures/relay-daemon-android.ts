@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DaemonRelayBridge, type HostPendingPairing } from '../../apps/daemon/src/relay-bridge.ts';
-import { renderPairingQrPng } from '../../apps/daemon/src/qr-terminal.ts';
+import { DaemonRelayBridge, type HostPendingPairing } from '../../apps/tokenfly/src/relay-bridge.ts';
+import { renderPairingQrPng } from '../../apps/tokenfly/src/qr-terminal.ts';
 import { createAuthenticatedDevelopmentRelay } from '../../apps/relay/src/authenticated.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import {

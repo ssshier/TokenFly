@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { RemoteRpcDispatcher } from '../../apps/daemon/src/relay-bridge.ts';
+import { RemoteRpcDispatcher } from '../../apps/tokenfly/src/relay-bridge.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import { parseRemoteRequest } from '../../packages/protocol/src/remote-rpc.ts';
 import { EncryptedStore } from '../../packages/storage/src/encrypted-store.ts';

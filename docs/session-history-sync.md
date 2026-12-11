@@ -1,7 +1,7 @@
 # TokenFly 历史会话同步方案（v0.1 设计稿）
 
 > 状态：方案设计稿（尚未修改现有历史存储格式或 ACP 导入行为）。  
-> 适用范围：`packages/core/src/sessions.ts`、`packages/storage/src/encrypted-store.ts`、`packages/protocol/src/remote-rpc.ts`、`apps/daemon/src/relay-bridge.ts` 及 Android 客户端。
+> 适用范围：`packages/core/src/sessions.ts`、`packages/storage/src/encrypted-store.ts`、`packages/protocol/src/remote-rpc.ts`、`apps/tokenfly/src/relay-bridge.ts` 及 Android 客户端。
 
 ---
 

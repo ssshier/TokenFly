@@ -1,12 +1,16 @@
 {
   "name": "tokenfly",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "tokenfly": "./apps/tokenfly/src/cli.ts"
+  },
   "engines": {
     "node": ">=24.0.0"
   },
   "scripts": {
-    "daemon": "node apps/daemon/src/cli.ts",
+    "tokenfly": "node apps/tokenfly/src/cli.ts",
     "relay": "node apps/relay/src/cli.ts",
     "relay:authenticated": "node apps/relay/src/authenticated-cli.ts",
     "icons:generate": "node scripts/generate-lucide-icons.mjs",

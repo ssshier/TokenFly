@@ -8,7 +8,7 @@ import { browseHostDirectories, expandWorkspaceInputPath, WorkspaceBrowser } fro
 import { EncryptedStore } from '../../packages/storage/src/encrypted-store.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import { parseRemoteRequest } from '../../packages/protocol/src/remote-rpc.ts';
-import { RemoteRpcDispatcher } from '../../apps/daemon/src/relay-bridge.ts';
+import { RemoteRpcDispatcher } from '../../apps/tokenfly/src/relay-bridge.ts';
 import { randomBytes } from 'node:crypto';
 
 test('workspace browser permits bounded text reads and rejects traversal or symlinks', async (t) => {

@@ -4,12 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
-  initDaemonConfigFile,
+  initTokenFlyConfigFile,
   loadOrCreateStorageKey,
-  parseDaemonConfigToml,
-  resolveDaemonConfig,
-} from '../../apps/daemon/src/config.ts';
-import { parseToml } from '../../apps/daemon/src/toml.ts';
+  parseTokenFlyConfigToml,
+  redactResolvedConfig,
+  resolveTokenFlyConfig,
+} from '../../apps/tokenfly/src/config.ts';
+import { runDoctor } from '../../apps/tokenfly/src/doctor.ts';
+import { parseToml } from '../../apps/tokenfly/src/toml.ts';
 import { linuxPlatform } from '../../packages/platform/src/index.ts';
 
 test('parseToml handles tables, comments, literal strings, booleans, ints, and multi-line arrays', () => {
@@ -46,20 +48,20 @@ test('parseToml handles tables, comments, literal strings, booleans, ints, and m
   });
 });
 
-test('initDaemonConfigFile creates ~/.tokenfly/config.toml and resolveDaemonConfig defaults dataDir to ~/.tokenfly', () => {
+test('initTokenFlyConfigFile creates ~/.tokenfly/config.toml and resolveTokenFlyConfig defaults dataDir to ~/.tokenfly', () => {
   const fakeHome = mkdtempSync(join(tmpdir(), 'tokenfly-home-'));
   try {
-    const configPath = initDaemonConfigFile({
+    const configPath = initTokenFlyConfigFile({
       workspace: '/tmp/my-repo',
       platform: linuxPlatform,
       homeDir: fakeHome,
     });
     assert.equal(configPath, join(fakeHome, '.tokenfly', 'config.toml'));
     const raw = readFileSync(configPath, 'utf8');
-    const parsedFile = parseDaemonConfigToml(raw);
+    const parsedFile = parseTokenFlyConfigToml(raw);
     assert.equal(parsedFile.workspace, '/tmp/my-repo');
 
-    const resolved = resolveDaemonConfig({
+    const resolved = resolveTokenFlyConfig({
       argv: ['node', 'cli.ts'],
       env: {},
       platform: linuxPlatform,
@@ -75,7 +77,7 @@ test('initDaemonConfigFile creates ~/.tokenfly/config.toml and resolveDaemonConf
   }
 });
 
-test('CLI flags and env vars override config.toml values', () => {
+test('CLI flags and env vars override config.toml, support port=0 / json-ready, and redact secrets', () => {
   const fakeHome = mkdtempSync(join(tmpdir(), 'tokenfly-override-'));
   try {
     const customConfig = join(fakeHome, 'custom.toml');
@@ -87,18 +89,27 @@ test('CLI flags and env vars override config.toml values', () => {
       'url = "http://127.0.0.1:8789"',
       'id = "0123456789abcdef0123456789abcdef"',
       'admin_token = "from-toml-token"',
+      '[webrtc]',
+      'turn_urls = ["turn:turn.example.com:3478"]',
+      'turn_secret = "super-secret"',
     ].join('\n'));
 
-    const resolved = resolveDaemonConfig({
-      argv: ['node', 'cli.ts', '--config', customConfig, '--workspace', '/from-cli', '--port', '9200'],
+    const resolved = resolveTokenFlyConfig({
+      argv: ['node', 'cli.ts', 'start', '--config', customConfig, '--workspace', '/from-cli', '--port', '0', '--json-ready', '--no-interactive'],
       env: { TOKENFLY_RELAY_ADMIN_TOKEN: 'from-env-token' },
       platform: linuxPlatform,
       homeDir: fakeHome,
     });
     assert.equal(resolved.primaryWorkspace, '/from-cli');
-    assert.equal(resolved.port, 9200);
+    assert.equal(resolved.port, 0);
     assert.equal(resolved.maxSessions, 4);
     assert.equal(resolved.relayAdminToken, 'from-env-token');
+    assert.equal(resolved.jsonReady, true);
+    assert.equal(resolved.noInteractive, true);
+
+    const safe = redactResolvedConfig(resolved);
+    assert.equal((safe.relay as Record<string, unknown>).adminToken, '[redacted]');
+    assert.equal((safe.webrtc as Record<string, unknown>).turnSecret, '[redacted]');
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }
@@ -116,5 +127,28 @@ test('loadOrCreateStorageKey generates and persists storage.key under dataDir', 
     assert.deepEqual(second.key, first.key);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('runDoctor reports platform, storage, and workspace checks', async () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'tokenfly-doctor-'));
+  try {
+    initTokenFlyConfigFile({
+      workspace: fakeHome,
+      platform: linuxPlatform,
+      homeDir: fakeHome,
+    });
+    const report = await runDoctor({
+      argv: ['node', 'cli.ts', 'doctor'],
+      env: {},
+      platform: linuxPlatform,
+      homeDir: fakeHome,
+    });
+    assert.equal(report.platform, 'linux');
+    assert.equal(report.checks.find((c) => c.name === 'config')?.status, 'ok');
+    assert.equal(report.checks.find((c) => c.name === 'workspace')?.status, 'ok');
+    assert.equal(report.checks.find((c) => c.name === 'storage')?.status, 'ok');
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
   }
 });

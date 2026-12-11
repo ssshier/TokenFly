@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
-import { createDevServer } from '../../apps/daemon/src/server.ts';
+import { createDevServer } from '../../apps/tokenfly/src/server.ts';
 
 test('loopback API requires its token and preserves one operation across retries', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'tokenfly-api-'));

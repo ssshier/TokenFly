@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { EncryptedTransport } from './framing.ts';
 import {
   NoiseXXHandshake,
@@ -259,6 +259,7 @@ function validatePairingQrPayload(qr: PairingQrPayload): void {
  */
 export class PairingStore {
   private readonly db: DatabaseSync;
+  private readonly clientAuthorizationCheck: StatementSync;
   private readonly now: () => number;
 
   constructor(options: PairingStoreOptions = {}) {
@@ -298,11 +299,18 @@ export class PairingStore {
       );
     `);
     this.db.prepare('INSERT OR IGNORE INTO metadata(key, value) VALUES (?, ?)').run('revocation_epoch', '0');
+    this.clientAuthorizationCheck = this.db.prepare('SELECT revoked_at FROM paired_clients WHERE client_id = ?');
   }
 
   getRevocationEpoch(): number {
     const row = this.db.prepare('SELECT value FROM metadata WHERE key = ?').get('revocation_epoch') as { value: string };
     return Number(row.value);
+  }
+
+  isClientAuthorized(clientId: string): boolean {
+    if (!HEX_16.test(clientId)) return false;
+    const row = this.clientAuthorizationCheck.get(clientId) as { revoked_at: number | null } | undefined;
+    return row !== undefined && row.revoked_at === null;
   }
 
   createInvite(options: {
@@ -628,6 +636,7 @@ export class DaemonE2eeSession {
     pendingPairing?: PendingPairing;
   } {
     if (this.phase === 'closed') throw new Error('E2EE session is closed');
+    if (this.phase === 'authorized') this.assertClientStillAuthorized();
 
     if (this.phase === 'handshake') {
       const hs = this.handshake!;
@@ -727,7 +736,15 @@ export class DaemonE2eeSession {
     if (this.phase !== 'authorized' || !this.transport) {
       throw new Error('Cannot send business message before peer authorization');
     }
+    this.assertClientStillAuthorized();
     return this.transport.sealMessage(plaintext);
+  }
+
+  private assertClientStillAuthorized(): void {
+    if (!this.authorizedClient || !this.store.isClientAuthorized(this.authorizedClient.clientId)) {
+      this.close();
+      throw new Error('Client authorization has been revoked');
+    }
   }
 
   confirmPendingPairing(): { record: PairedClientRecord; outgoing: Buffer[] } {

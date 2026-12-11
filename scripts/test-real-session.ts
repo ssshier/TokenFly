@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import WebSocket from 'ws';
-import { DaemonRelayBridge, type HostPendingPairing } from '../apps/daemon/src/relay-bridge.ts';
+import { DaemonRelayBridge, type HostPendingPairing } from '../apps/tokenfly/src/relay-bridge.ts';
 import { createAuthenticatedDevelopmentRelay } from '../apps/relay/src/authenticated.ts';
 import { SessionManager, type AgentKind, type SessionView } from '../packages/core/src/sessions.ts';
 import {

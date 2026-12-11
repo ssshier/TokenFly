@@ -4,7 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
-import { createDevServer } from '../../apps/daemon/src/server.ts';
+import { createDevServer } from '../../apps/tokenfly/src/server.ts';
 
 // Test-only server: fixed public token and fake agent, never use with real data.
 const fixture = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));

@@ -22,12 +22,13 @@ TokenFly 是一个 Android 优先的远程 Coding Agent 控制台。用户在本
 ```text
 TokenFly/
 ├── apps/
-│   ├── daemon/       # 本机守护进程 CLI、HTTP 调试入口与中继/WebRTC 桥接
+│   ├── tokenfly/     # TokenFly 执行核心 CLI、config.toml 配置与本地/中继桥接
 │   └── relay/        # 轻量控制面、Web 控制台、WSS 密文中继与多账号管理
 ├── packages/
 │   ├── acp-client/   # 官方 ACP SDK 封装与子进程生命周期管理
 │   ├── core/         # 会话状态机、并发槽位、配置协商与同步投影
 │   ├── crypto/       # Noise XX 握手、帧分片重组与本机密钥管理
+│   ├── platform/     # 独立跨平台适配接口（macOS / Windows / Linux）
 │   ├── protocol/     # Agent 定义、远程 RPC 运行时校验与中继签名格式
 │   ├── relay-client/ # P-256 路由身份与认证中继客户端
 │   ├── storage/      # AES-256-GCM 加密 SQLite 会话与工作区存储
@@ -64,23 +65,33 @@ npm run relay:authenticated -- \
 
 自托管 Docker 部署请使用 [deploy/compose.yaml](deploy/compose.yaml) 与 [deploy/.env.example](deploy/.env.example)，详细协议、公网反代与账号体系见 [认证中继与部署说明](docs/relay-development.md)。
 
-### 2. 启动本机 Daemon 并生成配对二维码
+### 2. 初始化配置并启动 TokenFly 执行核心
+
+默认配置与持久化数据统一保存在 `~/.tokenfly/`（含 `config.toml`、`storage.key`、`tokenfly.sqlite` 等）：
 
 ```sh
-export TOKENFLY_STORAGE_KEY='<32 字节 Base64 主密钥>'
-npm run daemon -- \
+# 首次初始化 ~/.tokenfly/config.toml（默认填入当前目录）
+npm run tokenfly -- init
+
+# 诊断本机环境与 ACP Agent 可用性
+npm run tokenfly -- doctor
+
+# 按 ~/.tokenfly/config.toml 启动，或用参数临时覆盖并弹出配对二维码
+npm run tokenfly -- \
   --workspace /path/to/default/workspace \
-  --data-dir /path/to/tokenfly-data \
   --relay https://relay.example.com \
   --relay-id <32-hex-relay-id> \
   --relay-admin-token <64-hex-enrollment-or-admin-token> \
   --pair
 ```
 
-常用参数说明：
+常用子命令与参数：
+- `tokenfly [start]` / `init` / `config [show|path|validate]` / `doctor` / `clients [list|revoke]` / `workspaces [list|add|remove]`。
+- `--port 0 --json-ready --no-interactive`：供桌面端宿主（如 Tauri v2）拉起执行核心并读取一行 JSON 握手信息。
 - `--workspaces /p1,/p2`：启动时预置多个默认工作目录（后续也可直接在手机端自由浏览并添加 PC 目录）。
 - `--max-sessions <n>`：最大同时活跃 ACP 进程数，默认 `8`（超出时自动挂起最久未使用的空闲会话，不影响已保留历史）。
-- Daemon 启动后可在终端输入 `pair`、`confirm <id前缀>`、`reject <id前缀>`、`clients`、`revoke <clientId>`、`workspaces`、`add-workspace <dir>` 进行交互管理。
+- 运行期间可在交互终端输入 `help`、`status`、`sessions`、`pair`、`confirm <id前缀>`、`reject <id前缀>`、`clients`、`revoke <clientId>`、`workspaces`、`add-workspace <dir>`、`quit`。
+- 单独执行 `tokenfly clients revoke <clientId>` 会标记设备已撤销；已有连接在下一次收发时关闭。如需主动断开，可在运行中的 TokenFly 交互终端使用 `revoke <clientId>`。
 - 环境变量过滤默认仅传递常见工具与 Agent 变量，可通过 `TOKENFLY_FORWARD_ENV=VAR1,VAR2` 显式追加（`TOKENFLY_*` 前缀变量绝不会透传给 Agent 子进程）。
 
 可选 WebRTC TURN（跨 NAT 直连场景）环境变量：
