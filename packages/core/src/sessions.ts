@@ -4,6 +4,7 @@ import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpClient, type PermissionRequest } from '../../acp-client/src/client.ts';
 import { RequestError } from '@agentclientprotocol/sdk';
+import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
 import { AGENT_IDS, isAgentKind, type AgentKind } from '../../protocol/src/agents.ts';
 import type { SessionTombstone, StoredSession } from '../../storage/src/encrypted-store.ts';
 import { expandWorkspaceInputPath } from '../../workspace/src/browser.ts';
@@ -189,11 +190,14 @@ function resolveDefaultPiCommand(env: NodeJS.ProcessEnv): { command: string; arg
   }
 }
 
-function agentEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter = currentPlatform): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENCODE_.+|PI_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
+  const platformKeys = new Set(platform.getExtraAgentEnvKeys().map((key) => key.toUpperCase()));
   for (const [key, value] of Object.entries(source)) {
-    if (value !== undefined && allowed.test(key) && !key.startsWith('TOKENFLY_')) result[key] = value;
+    if (value !== undefined && !key.startsWith('TOKENFLY_') && (allowed.test(key) || platformKeys.has(key.toUpperCase()))) {
+      result[key] = value;
+    }
   }
   // Additional provider variables are opt-in and are never sent to the Android client.
   for (const key of (source.TOKENFLY_FORWARD_ENV ?? '').split(',').map((value) => value.trim())) {
@@ -1039,7 +1043,7 @@ export class SessionManager {
       for (const att of normalizedAttachments) {
         const destName = `${runId.slice(0, 8)}-${att.name}`;
         const destPath = resolve(resolvedUploadsDir, destName);
-        if (!destPath.startsWith(`${resolvedUploadsDir}/`)) {
+        if (!currentPlatform.isPathInside(resolvedUploadsDir, destPath)) {
           throw new Error('Invalid attachment destination');
         }
         writeFileSync(destPath, att.bytes);

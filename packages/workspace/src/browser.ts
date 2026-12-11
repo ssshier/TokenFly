@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { promisify } from 'node:util';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
+import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
 
 const exec = promisify(execFile);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -40,13 +41,16 @@ async function resolveRealDirectory(candidate: string): Promise<string | null> {
   }
 }
 
+
 /** Lists readable subdirectories on the host PC for interactive workspace picking. */
 export async function browseHostDirectories(options: {
   path?: string;
   includeHidden?: boolean;
   defaultWorkspace: string;
   registeredWorkspaces: string[];
+  platform?: PlatformAdapter;
 }): Promise<HostDirectoryListing> {
+  const platform = options.platform ?? currentPlatform;
   const rawInput = options.path?.trim() ?? '';
   if (rawInput.length > 4096 || rawInput.includes('\0')) throw new Error('Invalid directory path');
   const candidate = rawInput ? expandWorkspaceInputPath(rawInput) : (homedir() || options.defaultWorkspace);
@@ -69,6 +73,9 @@ export async function browseHostDirectories(options: {
     addRoot(basename(ws) || ws, ws);
   }
   addRoot(`根目录 (${parse(currentPath).root})`, parse(currentPath).root);
+  for (const extraRoot of await platform.listExtraDirectoryRoots(resolveRealDirectory)) {
+    addRoot(extraRoot.label, extraRoot.path);
+  }
 
   const collected: HostDirectoryItem[] = [];
   let hitScanLimit = false;
@@ -168,7 +175,7 @@ export class WorkspaceBrowser {
         const { stdout } = await exec('git', args, {
           timeout: 10_000,
           maxBuffer: 512 * 1024,
-          env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' },
+          env: currentPlatform.buildGitEnv(),
         });
         return stdout;
       } catch {

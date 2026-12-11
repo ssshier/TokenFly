@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
+import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
 
 type RpcId = number | string;
 type PermissionResult = acp.RequestPermissionResponse;
@@ -24,11 +25,13 @@ export interface AcpClientOptions {
   cwd: string;
   env?: NodeJS.ProcessEnv;
   maxLineBytes?: number;
+  platform?: PlatformAdapter;
 }
 
 /** Owns one ACP v1 process and its official SDK connection. */
 export class AcpClient extends EventEmitter {
   readonly child: ChildProcessWithoutNullStreams;
+  private readonly platform: PlatformAdapter;
   private readonly connection: acp.ClientConnection;
   private readonly permissions = new Map<RpcId, PendingPermission>();
   private lastStderrHint = '';
@@ -36,11 +39,12 @@ export class AcpClient extends EventEmitter {
 
   constructor(options: AcpClientOptions) {
     super();
-    this.child = spawn(options.command, options.args, {
+    this.platform = options.platform ?? currentPlatform;
+    this.child = this.platform.spawnAgentProcess({
+      command: options.command,
+      args: options.args,
       cwd: options.cwd,
       env: options.env ?? process.env,
-      shell: false,
-      stdio: ['pipe', 'pipe', 'pipe'],
     });
     // Drain stderr without printing secrets; retain only a short redacted hint if the process exits unexpectedly.
     this.child.stderr.on('data', (chunk: Buffer | string) => {
@@ -131,16 +135,7 @@ export class AcpClient extends EventEmitter {
     this.connection.close(error);
     for (const permission of this.permissions.values()) permission.reject(error);
     this.permissions.clear();
-    if (this.child.exitCode === null && this.child.signalCode === null) {
-      this.child.kill('SIGTERM');
-      // A wedged Agent may ignore SIGTERM. This only covers the direct child;
-      // independently detached commands still require inspection by the user.
-      const timer = setTimeout(() => {
-        if (this.child.exitCode === null && this.child.signalCode === null) this.child.kill('SIGKILL');
-      }, 1_500);
-      timer.unref();
-      this.child.once('exit', () => clearTimeout(timer));
-    }
+    this.platform.terminateChildProcess(this.child);
     this.emit('closed', error);
   }
 }

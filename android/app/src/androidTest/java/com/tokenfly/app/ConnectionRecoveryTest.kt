@@ -66,7 +66,8 @@ class ConnectionRecoveryTest {
             val qr = PairingQrParser.parse(raw)
             assertNotNull(qr.enrollmentToken)
             if (preRegister) {
-                val relay = RelayClient(qr.relayUrl, qr.relayId!!, keys.loadOrCreateRoutingEndpointId(), relayIdentity)
+                // A retry uses the same per-invite endpoint as the first registration.
+                val relay = RelayClient(qr.relayUrl, qr.relayId!!, keys.routingEndpointIdForInvite(qr.inviteId), relayIdentity)
                 try { relay.register(qr.enrollmentToken!!) } finally { relay.close() }
             }
             instrumentation.runOnMainSync { model.onForeground(); model.pairAndConnect(raw, null) }
@@ -74,6 +75,7 @@ class ConnectionRecoveryTest {
                 while (model.state.value.connection != ConnectionStatus.Online) {
                     assertNull(model.state.value.pendingVerificationCode)
                     assertFalse(model.state.value.pairingRegistrationRequired)
+                    assertNull("Pairing failed", model.state.value.error)
                     delay(50)
                 }
             }
