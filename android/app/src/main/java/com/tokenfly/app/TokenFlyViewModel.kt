@@ -84,6 +84,7 @@ internal data class AppState(
     val error: String? = null,
     val sendUncertain: Boolean = false,
     val settingsOpen: Boolean = false,
+    val shouldRequestNotificationPermission: Boolean = false,
     val workspaceView: WorkspaceState = WorkspaceState(),
 )
 
@@ -127,6 +128,9 @@ internal class TokenFlyViewModel(
     private var optionsGeneration = 0L
     private var nativeGeneration = 0L
     private var loadedSessionId: String? = null
+    private val notifiedApprovalIds = HashSet<String>()
+    private var notificationsInitialized = false
+    private var notificationPermissionPrompted = false
 
     fun connect(endpoint: DevEndpoint, port: Int, token: String) {
         if (!BuildConfig.DEBUG) return
@@ -341,8 +345,12 @@ internal class TokenFlyViewModel(
 
     fun onForeground() {
         foreground = true
+        syncKeepAliveService()
+        state.value.selectedId?.let { SessionNotifier.cancelSession(getApplication(), it) }
         registerNetworkCallback()
         if (api != null) {
+            polling?.cancel()
+            polling = null
             startPolling()
         } else if (state.value.connection == ConnectionStatus.Reconnecting && activePinnedDevice != null && !state.value.addingNewDevice) {
             scheduleRemoteReconnect(immediate = true)
@@ -362,6 +370,17 @@ internal class TokenFlyViewModel(
         polling = null
         reconnectJob?.cancel()
         reconnectJob = null
+        syncKeepAliveService()
+    }
+
+    fun consumeNotificationPermissionRequest() {
+        mutableState.update { it.copy(shouldRequestNotificationPermission = false) }
+    }
+
+    fun openSessionFromNotification(sessionId: String?) {
+        val id = sessionId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        SessionNotifier.cancelSession(getApplication(), id)
+        select(id)
     }
 
     fun disconnect() {
@@ -435,6 +454,7 @@ internal class TokenFlyViewModel(
     fun select(id: String?) {
         generation++
         loadedSessionId = null
+        if (id != null) SessionNotifier.cancelSession(getApplication(), id)
         mutableState.update { it.copy(selectedId = id, error = null, sendUncertain = false) }
         viewModelScope.launch { refresh() }
     }
@@ -517,6 +537,7 @@ internal class TokenFlyViewModel(
         }
         val operationId = retryCreate?.takeIf { it.first == signature }?.second ?: UUID.randomUUID().toString()
         retryCreate = signature to operationId
+        if (!initialPrompt.isNullOrBlank()) maybePromptNotificationPermission()
         perform(onError = { error -> if (error is ApiException) retryCreate = null }) {
             val client = requireNotNull(api)
             val created = client.create(agent, operationId, workspace, config, permissionMode)
@@ -561,6 +582,7 @@ internal class TokenFlyViewModel(
         }
         val operation = retryOperation?.takeIf { it.first == sessionId && it.second == signature }?.third ?: UUID.randomUUID().toString()
         retryOperation = Triple(sessionId, signature, operation)
+        maybePromptNotificationPermission()
         perform(onError = { error -> mutableState.update { it.copy(sendUncertain = error !is ApiException || error.status >= 500) } }) {
             requireNotNull(api).prompt(sessionId, operation, text, staged)
             retryOperation = null
@@ -841,6 +863,7 @@ internal class TokenFlyViewModel(
     }
 
     override fun onCleared() {
+        ActiveSessionService.sync(getApplication(), active = false, activeCount = 0, approvalCount = 0)
         unregisterNetworkCallback()
         cancelConnectionAttempts()
         closeActiveClient()
@@ -1032,6 +1055,9 @@ internal class TokenFlyViewModel(
         reconnectJob = null
         closeActiveClient()
         loadedSessionId = null
+        notificationsInitialized = false
+        notifiedApprovalIds.clear()
+        ActiveSessionService.sync(getApplication(), active = false, activeCount = 0, approvalCount = 0)
         mutableState.update {
             it.copy(
                 connection = ConnectionStatus.Unpaired,
@@ -1130,27 +1156,27 @@ internal class TokenFlyViewModel(
             if (before == generation && client === api) {
                 lastTombstoneCursor = nextTombCursor
                 loadedSessionId = syncedSelected?.id
-                mutableState.update { current ->
-                    val updatedList = syncList.sessions
-                        .filter { it.id !in tombIds && SessionCacheStore.keepWithinRetention(it, cutoff) }
-                        .map { item ->
-                            if (item.id == selectedId && syncedSelected != null) {
-                                syncedSelected
+                val updatedList = syncList.sessions
+                    .filter { it.id !in tombIds && SessionCacheStore.keepWithinRetention(it, cutoff) }
+                    .map { item ->
+                        if (item.id == selectedId && syncedSelected != null) {
+                            syncedSelected
+                        } else {
+                            val prev = existingById[item.id]
+                            if (prev != null && prev.projectionEpoch == item.projectionEpoch) {
+                                item.copy(
+                                    timeline = prev.timeline,
+                                    approvals = if (prev.revision == item.revision) prev.approvals else item.approvals,
+                                    configOptions = if (item.configOptions.isNotEmpty()) item.configOptions else prev.configOptions,
+                                    hasMoreOlder = prev.hasMoreOlder,
+                                    oldestSequence = prev.oldestSequence,
+                                )
                             } else {
-                                val prev = existingById[item.id]
-                                if (prev != null && prev.projectionEpoch == item.projectionEpoch) {
-                                    item.copy(
-                                        timeline = prev.timeline,
-                                        approvals = if (prev.revision == item.revision) prev.approvals else item.approvals,
-                                        configOptions = if (item.configOptions.isNotEmpty()) item.configOptions else prev.configOptions,
-                                        hasMoreOlder = prev.hasMoreOlder,
-                                        oldestSequence = prev.oldestSequence,
-                                    )
-                                } else {
-                                    item
-                                }
+                                item
                             }
                         }
+                    }
+                mutableState.update { current ->
                     current.copy(
                         sessions = updatedList,
                         retentionDays = syncList.retentionDays,
@@ -1159,6 +1185,8 @@ internal class TokenFlyViewModel(
                         error = if (current.connection == ConnectionStatus.Reconnecting) null else current.error,
                     )
                 }
+                handleSessionNotifications(existingById, updatedList)
+                syncKeepAliveService(updatedList)
                 persistCurrentCache()
             }
         } catch (error: Exception) {
@@ -1177,5 +1205,83 @@ internal class TokenFlyViewModel(
                 }
             }
         }
+    }
+
+    private fun maybePromptNotificationPermission() {
+        if (notificationPermissionPrompted) return
+        notificationPermissionPrompted = true
+        if (Build.VERSION.SDK_INT >= 33) {
+            mutableState.update { it.copy(shouldRequestNotificationPermission = true) }
+        }
+    }
+
+    private fun handleSessionNotifications(existingById: Map<String, Session>, updatedList: List<Session>) {
+        if (!notificationsInitialized) {
+            notificationsInitialized = true
+            updatedList.forEach { session ->
+                session.approvals.forEach { notifiedApprovalIds.add(it.id) }
+            }
+            return
+        }
+        val appContext = getApplication<Application>()
+        val activeSelectedId = state.value.selectedId
+        for (session in updatedList) {
+            val prev = existingById[session.id]
+            val viewingSession = foreground && activeSelectedId == session.id
+
+            val hasNewApproval = session.approvals.any { it.id !in notifiedApprovalIds }
+            val enteredWaitingApproval = session.status == "waiting_approval" && prev?.status != "waiting_approval"
+            if (hasNewApproval || enteredWaitingApproval) {
+                session.approvals.forEach { notifiedApprovalIds.add(it.id) }
+                if (!viewingSession) {
+                    SessionNotifier.notifyApproval(appContext, session)
+                }
+            }
+
+            val wasActive = prev != null && prev.status in ACTIVE_SESSION_STATUSES
+            if (wasActive && !viewingSession) {
+                when (session.status) {
+                    "idle" -> SessionNotifier.notifyCompleted(appContext, session)
+                    "failed" -> {
+                        val historyOnly = session.canAttemptResume && session.error.isNullOrBlank()
+                        if (!historyOnly) {
+                            SessionNotifier.notifyFailed(appContext, session)
+                        }
+                    }
+                }
+            }
+        }
+        val liveApprovalIds = updatedList.flatMapTo(HashSet()) { s -> s.approvals.map { it.id } }
+        notifiedApprovalIds.retainAll(liveApprovalIds)
+    }
+
+    private fun syncKeepAliveService(sessions: List<Session> = state.value.sessions) {
+        val hasClient = api != null
+        val activeCount = sessions.count { it.status in ACTIVE_SESSION_STATUSES || it.approvals.isNotEmpty() }
+        val approvalCount = sessions.sumOf { it.approvals.size }
+        val shouldKeepAlive = !foreground && hasClient && activeCount > 0
+        ActiveSessionService.sync(
+            context = getApplication(),
+            active = shouldKeepAlive,
+            activeCount = activeCount,
+            approvalCount = approvalCount,
+        )
+        if (shouldKeepAlive) {
+            if (polling?.isActive != true) {
+                polling = viewModelScope.launch {
+                    while (isActive && !foreground && api != null) {
+                        delay(8_000L)
+                        refresh()
+                    }
+                }
+            }
+        } else if (!foreground) {
+            polling?.cancel()
+            polling = null
+        }
+    }
+
+    private companion object {
+        val ACTIVE_SESSION_STATUSES = setOf("starting", "dispatching", "running", "waiting_approval", "cancelling")
     }
 }

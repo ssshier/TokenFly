@@ -33,7 +33,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -62,17 +62,20 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -226,11 +229,13 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                         }
                     }
                 }
-                items(timelineEntries, key = { it.key }) { entry ->
+                itemsIndexed(timelineEntries, key = { _, entry -> entry.key }) { index, entry ->
+                    val isLiveTail = isActiveTurn && index == timelineEntries.lastIndex
                     when (entry) {
                         is TimelineEntry.Single -> TimelineRow(
                             item = entry.item,
                             expanded = entry.item.id in expandedSet,
+                            isLiveActive = isLiveTail,
                             onToggleExpand = { model.toggleExpandedItem(session.id, entry.item.id) },
                             onOpenCodePreview = { lang, code -> previewCode = lang to code },
                         )
@@ -238,6 +243,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             group = entry,
                             groupExpanded = entry.key in expandedSet,
                             expandedItemIds = expandedSet,
+                            isLiveActive = isLiveTail,
                             onToggleGroup = { model.toggleExpandedItem(session.id, entry.key) },
                             onToggleItem = { itemId -> model.toggleExpandedItem(session.id, itemId) },
                         )
@@ -614,6 +620,7 @@ private fun IntermediateGroupRow(
     group: TimelineEntry.IntermediateGroup,
     groupExpanded: Boolean,
     expandedItemIds: Set<String>,
+    isLiveActive: Boolean = false,
     onToggleGroup: () -> Unit,
     onToggleItem: (String) -> Unit,
 ) {
@@ -653,6 +660,13 @@ private fun IntermediateGroupRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (isLiveActive) {
+                    RunningStatusGlyph(
+                        color = colors.statusRunning,
+                        contentDescription = tr(R.string.ui_running_1f0eb9),
+                        size = 14.dp,
+                    )
+                }
                 Text(headerLabel, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 if (!groupExpanded && latestSummary.isNotEmpty()) {
                     Text(
@@ -677,10 +691,11 @@ private fun IntermediateGroupRow(
                 modifier = Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                group.items.forEach { item ->
+                group.items.forEachIndexed { idx, item ->
                     IntermediateStepCard(
                         item = item,
                         expanded = item.id in expandedItemIds,
+                        isLiveActive = isLiveActive && idx == group.items.lastIndex,
                         onToggleExpand = { onToggleItem(item.id) },
                         horizontalPadding = 6.dp,
                     )
@@ -694,6 +709,7 @@ private fun IntermediateGroupRow(
 private fun IntermediateStepCard(
     item: TimelineItem,
     expanded: Boolean,
+    isLiveActive: Boolean = false,
     onToggleExpand: () -> Unit,
     horizontalPadding: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
@@ -719,6 +735,13 @@ private fun IntermediateStepCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isLiveActive) {
+                    RunningStatusGlyph(
+                        color = colors.statusRunning,
+                        contentDescription = tr(R.string.ui_running_1f0eb9),
+                        size = 14.dp,
+                    )
+                }
                 Text(label, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 if (!expanded) {
                     Text(
@@ -757,6 +780,7 @@ private fun IntermediateStepCard(
 private fun TimelineRow(
     item: TimelineItem,
     expanded: Boolean,
+    isLiveActive: Boolean = false,
     onToggleExpand: () -> Unit,
     onOpenCodePreview: (String, String) -> Unit,
 ) {
@@ -786,6 +810,7 @@ private fun TimelineRow(
             IntermediateStepCard(
                 item = item,
                 expanded = expanded,
+                isLiveActive = isLiveActive,
                 onToggleExpand = onToggleExpand,
             )
         }
@@ -803,11 +828,48 @@ private fun TimelineRow(
             }
         }
         else -> {
-            SafeMarkdownText(
-                rawText = item.text,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                onOpenCodePreview = onOpenCodePreview,
-            )
+            val clipboard = LocalClipboardManager.current
+            var copied by remember(item.id) { mutableStateOf(false) }
+            LaunchedEffect(copied) {
+                if (copied) {
+                    delay(1_500L)
+                    copied = false
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                SafeMarkdownText(
+                    rawText = item.text,
+                    modifier = Modifier.fillMaxWidth(),
+                    onOpenCodePreview = onOpenCodePreview,
+                )
+                if (!isLiveActive && item.text.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                clipboard.setText(AnnotatedString(sanitizeRenderText(item.text)))
+                                copied = true
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .semantics { contentDescription = tr(R.string.ui_copy_reply) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (copied) AppIcons.Check else AppIcons.Copy,
+                            contentDescription = null,
+                            tint = if (copied) colors.statusRunning else colors.muted,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = if (copied) tr(R.string.ui_copied) else tr(R.string.ui_copy_63d90d),
+                            color = if (copied) colors.statusRunning else colors.muted,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
         }
     }
 }

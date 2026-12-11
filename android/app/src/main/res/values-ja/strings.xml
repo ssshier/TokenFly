@@ -451,4 +451,18 @@
     <string name="connection_online">接続済み</string>
     <string name="pairing_registration_token_hint">16 進数 64 桁</string>
     <string name="device_name_hint">例：MacBook Pro</string>
+    <string name="notif_channel_approval">承認リクエスト</string>
+    <string name="notif_channel_status">タスク完了通知</string>
+    <string name="notif_channel_active">バックグラウンド実行中</string>
+    <string name="notif_approval_title">承認が必要です · %1$s</string>
+    <string name="notif_approval_body">%1$s が承認を待っています</string>
+    <string name="notif_completed_title">タスク完了 · %1$s</string>
+    <string name="notif_completed_body">%1$s の応答が完了しました</string>
+    <string name="notif_failed_title">タスク失敗 · %1$s</string>
+    <string name="notif_failed_body">%1$s でエラーが発生しました</string>
+    <string name="notif_active_title">TokenFly · %1$d 件のタスク実行中</string>
+    <string name="notif_active_body_running">タスク完了まで接続を維持します</string>
+    <string name="notif_active_body_approval">%1$d 件の承認待ちがあります</string>
+    <string name="ui_copied" formatted="false">コピー済み</string>
+    <string name="ui_copy_reply" formatted="false">返信をコピー</string>
 </resources>

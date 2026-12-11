@@ -451,4 +451,18 @@
     <string name="connection_online">연결됨</string>
     <string name="pairing_registration_token_hint">16진수 64자</string>
     <string name="device_name_hint">예: MacBook Pro</string>
+    <string name="notif_channel_approval">권한 승인 알림</string>
+    <string name="notif_channel_status">작업 상태 알림</string>
+    <string name="notif_channel_active">백그라운드 실행 중</string>
+    <string name="notif_approval_title">승인 필요 · %1$s</string>
+    <string name="notif_approval_body">%1$s 작업이 승인을 기다리고 있습니다</string>
+    <string name="notif_completed_title">작업 완료 · %1$s</string>
+    <string name="notif_completed_body">%1$s 응답이 완료되었습니다</string>
+    <string name="notif_failed_title">작업 실패 · %1$s</string>
+    <string name="notif_failed_body">%1$s 실행 중 오류가 발생했습니다</string>
+    <string name="notif_active_title">TokenFly · %1$d개 작업 실행 중</string>
+    <string name="notif_active_body_running">작업이 끝날 때까지 연결을 유지합니다</string>
+    <string name="notif_active_body_approval">%1$d건의 승인이 대기 중입니다</string>
+    <string name="ui_copied" formatted="false">복사됨</string>
+    <string name="ui_copy_reply" formatted="false">응답 복사</string>
 </resources>

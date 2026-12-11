@@ -25,10 +25,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +41,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -48,6 +54,8 @@ import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.rememberMarkdownState
+import kotlinx.coroutines.delay
 
 internal sealed interface MarkdownBlock {
     data class Paragraph(val text: String) : MarkdownBlock
@@ -175,6 +183,173 @@ private fun extractIndentedCodeBlock(content: String, startOffset: Int, endOffse
         .trimEnd('\n')
 }
 
+private data class CodeHighlightPalette(
+    val keyword: Color,
+    val string: Color,
+    val comment: Color,
+    val number: Color,
+    val annotation: Color,
+    val type: Color,
+    val diffAdd: Color,
+    val diffRemove: Color,
+    val diffHunk: Color,
+)
+
+private val DarkCodePalette = CodeHighlightPalette(
+    keyword = Color(0xFFC792EA),
+    string = Color(0xFF98C379),
+    comment = Color(0xFF7F848E),
+    number = Color(0xFFD19A66),
+    annotation = Color(0xFFE5C07B),
+    type = Color(0xFF61AFEF),
+    diffAdd = Color(0xFF9AD6B3),
+    diffRemove = Color(0xFFFFA7A1),
+    diffHunk = Color(0xFF68C9F2),
+)
+
+private val LightCodePalette = CodeHighlightPalette(
+    keyword = Color(0xFF8B2FC9),
+    string = Color(0xFF1E7E34),
+    comment = Color(0xFF6B7280),
+    number = Color(0xFFB45309),
+    annotation = Color(0xFF9A6700),
+    type = Color(0xFF0550AE),
+    diffAdd = Color(0xFF166534),
+    diffRemove = Color(0xFF991B1B),
+    diffHunk = Color(0xFF087DB2),
+)
+
+private val COMMON_KEYWORDS = hashSetOf(
+    "abstract", "as", "async", "await", "break", "case", "catch", "class", "companion",
+    "const", "continue", "data", "def", "default", "defer", "do", "elif", "else", "enum",
+    "export", "extends", "extern", "false", "final", "finally", "fn", "for", "from", "fun",
+    "func", "function", "go", "if", "impl", "implements", "import", "in", "init", "inline",
+    "interface", "internal", "is", "lambda", "lateinit", "let", "loop", "match", "mod",
+    "mut", "new", "nil", "none", "null", "object", "open", "operator", "override", "package",
+    "pass", "private", "protected", "pub", "public", "raise", "readonly", "return", "sealed",
+    "select", "self", "static", "struct", "super", "suspend", "switch", "this", "throw",
+    "throws", "trait", "true", "try", "type", "typealias", "typeof", "unsafe", "use", "val",
+    "var", "void", "when", "where", "while", "with", "yield",
+    // SQL & shell
+    "SELECT", "FROM", "WHERE", "INSERT", "INTO", "UPDATE", "DELETE", "CREATE", "TABLE",
+    "JOIN", "LEFT", "RIGHT", "INNER", "ORDER", "GROUP", "BY", "LIMIT", "AND", "OR", "NOT",
+    "fi", "then", "done", "esac", "local", "echo",
+)
+
+private val HASH_COMMENT_LANGS = hashSetOf(
+    "py", "python", "sh", "bash", "zsh", "shell", "yaml", "yml", "toml", "rb", "ruby",
+    "perl", "r", "dockerfile", "makefile", "ini", "conf", "properties",
+)
+
+/**
+ * Fast O(n) single-pass syntax highlighter with zero external dependencies.
+ * Highlights keywords, strings, comments, numbers, annotations, PascalCase types, and diffs.
+ */
+internal fun highlightCode(code: String, language: String, isDark: Boolean): AnnotatedString {
+    if (code.isEmpty()) return AnnotatedString("")
+    val palette = if (isDark) DarkCodePalette else LightCodePalette
+    val lang = language.lowercase().trim()
+    val isDiff = lang == "diff" || lang == "patch"
+    val supportsHashComment = lang.isEmpty() || lang in HASH_COMMENT_LANGS
+
+    return buildAnnotatedString {
+        append(code)
+        if (isDiff) {
+            var pos = 0
+            while (pos < code.length) {
+                val end = code.indexOf('\n', pos).let { if (it < 0) code.length else it }
+                if (pos < end) {
+                    when {
+                        code.startsWith("@@", pos) -> addStyle(SpanStyle(color = palette.diffHunk, fontWeight = FontWeight.Medium), pos, end)
+                        code[pos] == '+' && !code.startsWith("+++", pos) -> addStyle(SpanStyle(color = palette.diffAdd), pos, end)
+                        code[pos] == '-' && !code.startsWith("---", pos) -> addStyle(SpanStyle(color = palette.diffRemove), pos, end)
+                    }
+                }
+                pos = end + 1
+            }
+            return@buildAnnotatedString
+        }
+
+        val n = code.length
+        var i = 0
+        while (i < n) {
+            val c = code[i]
+            // Line comment: //
+            if (c == '/' && i + 1 < n && code[i + 1] == '/') {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                i = end
+                continue
+            }
+            // Block comment: /* ... */
+            if (c == '/' && i + 1 < n && code[i + 1] == '*') {
+                val close = code.indexOf("*/", i + 2)
+                val end = if (close < 0) n else close + 2
+                addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                i = end
+                continue
+            }
+            // Hash comment: # ...
+            if (c == '#' && supportsHashComment && (i == 0 || code[i - 1] == '\n' || code[i - 1] == ' ' || code[i - 1] == '\t')) {
+                val end = code.indexOf('\n', i).let { if (it < 0) n else it }
+                addStyle(SpanStyle(color = palette.comment, fontStyle = FontStyle.Italic), i, end)
+                i = end
+                continue
+            }
+            // Strings: "...", '...', `...`
+            if (c == '"' || c == '\'' || c == '`') {
+                val quote = c
+                var j = i + 1
+                while (j < n) {
+                    val ch = code[j]
+                    if (ch == '\\' && j + 1 < n) {
+                        j += 2
+                        continue
+                    }
+                    if (ch == quote) {
+                        j++
+                        break
+                    }
+                    if (ch == '\n' && quote != '`') break
+                    j++
+                }
+                addStyle(SpanStyle(color = palette.string), i, j)
+                i = j
+                continue
+            }
+            // Annotation / decorator: @Identifier
+            if (c == '@' && i + 1 < n && (code[i + 1].isLetter() || code[i + 1] == '_')) {
+                var j = i + 2
+                while (j < n && (code[j].isLetterOrDigit() || code[j] == '_')) j++
+                addStyle(SpanStyle(color = palette.annotation), i, j)
+                i = j
+                continue
+            }
+            // Numbers
+            if (c.isDigit() && (i == 0 || !(code[i - 1].isLetterOrDigit() || code[i - 1] == '_'))) {
+                var j = i + 1
+                while (j < n && (code[j].isLetterOrDigit() || code[j] == '.' || code[j] == '_')) j++
+                addStyle(SpanStyle(color = palette.number), i, j)
+                i = j
+                continue
+            }
+            // Identifiers / keywords / PascalCase types
+            if (c.isLetter() || c == '_') {
+                var j = i + 1
+                while (j < n && (code[j].isLetterOrDigit() || code[j] == '_')) j++
+                val token = code.substring(i, j)
+                when {
+                    token in COMMON_KEYWORDS -> addStyle(SpanStyle(color = palette.keyword, fontWeight = FontWeight.Medium), i, j)
+                    c.isUpperCase() && token.length > 1 && token.any { it.isLowerCase() } -> addStyle(SpanStyle(color = palette.type), i, j)
+                }
+                i = j
+                continue
+            }
+            i++
+        }
+    }
+}
+
 @Composable
 internal fun SafeMarkdownText(
     rawText: String,
@@ -191,6 +366,9 @@ internal fun SafeMarkdownText(
             sanitized
         }
     }
+    // Retain previously parsed markdown state while re-parsing incremental streaming updates
+    // so tokens render smoothly without flashing blank between chunks.
+    val markdownState = rememberMarkdownState(safeContent, retainState = true)
 
     val mdColors = markdownColor(
         text = colors.inkSoft,
@@ -246,7 +424,7 @@ internal fun SafeMarkdownText(
 
     SelectionContainer {
         Markdown(
-            content = safeContent,
+            markdownState = markdownState,
             colors = mdColors,
             typography = mdTypography,
             components = mdComponents,
@@ -264,10 +442,20 @@ private fun CodeBlockCard(
 ) {
     val colors = LocalTokenFlyColors.current
     val clipboard = LocalClipboardManager.current
+    var copied by remember(code) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_500L)
+            copied = false
+        }
+    }
     val truncated = lineCount > MAX_INLINE_CODE_LINES || code.length > MAX_INLINE_CODE_CHARS
     val previewText = remember(code, truncated) {
         if (!truncated) code
         else code.lineSequence().take(MAX_INLINE_CODE_LINES).joinToString("\n").take(MAX_INLINE_CODE_CHARS)
+    }
+    val highlighted = remember(previewText, language, colors.isDark) {
+        highlightCode(previewText.ifEmpty { " " }, language, colors.isDark)
     }
 
     Column(
@@ -294,10 +482,13 @@ private fun CodeBlockCard(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = tr(R.string.ui_copy_63d90d),
-                        color = colors.statusAccentText,
+                        text = if (copied) tr(R.string.ui_copied) else tr(R.string.ui_copy_63d90d),
+                        color = if (copied) colors.statusRunning else colors.statusAccentText,
                         fontSize = 11.sp,
-                        modifier = Modifier.clickable { clipboard.setText(AnnotatedString(code)) },
+                        modifier = Modifier.clickable {
+                            clipboard.setText(AnnotatedString(code))
+                            copied = true
+                        },
                     )
                     if (truncated && onOpenFull != null) {
                         Text(
@@ -319,7 +510,7 @@ private fun CodeBlockCard(
         ) {
             SelectionContainer {
                 Text(
-                    text = previewText.ifEmpty { " " },
+                    text = highlighted,
                     color = colors.inkSoft,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
@@ -381,6 +572,10 @@ internal fun CodePreviewDialog(
                     modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     itemsIndexed(lines) { index, line ->
+                        val boundedLine = if (line.length > 4096) line.take(4096) + " …" else line.ifEmpty { " " }
+                        val highlightedLine = remember(boundedLine, language, colors.isDark) {
+                            highlightCode(boundedLine, language, colors.isDark)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -394,7 +589,7 @@ internal fun CodePreviewDialog(
                             )
                             SelectionContainer {
                                 Text(
-                                    text = if (line.length > 4096) line.take(4096) + " …" else line.ifEmpty { " " },
+                                    text = highlightedLine,
                                     color = colors.inkSoft,
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,

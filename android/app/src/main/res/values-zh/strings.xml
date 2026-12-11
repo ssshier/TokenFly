@@ -451,4 +451,18 @@
     <string name="connection_online">已连接</string>
     <string name="pairing_registration_token_hint">64 个十六进制字符</string>
     <string name="device_name_hint">例如 MacBook Pro</string>
+    <string name="notif_channel_approval">权限审批提醒</string>
+    <string name="notif_channel_status">任务状态提醒</string>
+    <string name="notif_channel_active">后台运行中任务</string>
+    <string name="notif_approval_title">需要授权确认 · %1$s</string>
+    <string name="notif_approval_body">%1$s 正在等待你确认操作</string>
+    <string name="notif_completed_title">任务已完成 · %1$s</string>
+    <string name="notif_completed_body">%1$s 已完成本轮回复</string>
+    <string name="notif_failed_title">任务执行失败 · %1$s</string>
+    <string name="notif_failed_body">%1$s 执行出错，点击查看</string>
+    <string name="notif_active_title">TokenFly · %1$d 个任务运行中</string>
+    <string name="notif_active_body_running">保持连接直到任务完成，完成后自动结束</string>
+    <string name="notif_active_body_approval">%1$d 项授权等待确认，点击处理</string>
+    <string name="ui_copied" formatted="false">已复制</string>
+    <string name="ui_copy_reply" formatted="false">复制回复</string>
 </resources>

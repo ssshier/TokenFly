@@ -451,4 +451,18 @@
     <string name="connection_online">Connected</string>
     <string name="pairing_registration_token_hint">64 hexadecimal characters</string>
     <string name="device_name_hint">e.g. MacBook Pro</string>
+    <string name="notif_channel_approval">Permission approvals</string>
+    <string name="notif_channel_status">Task status</string>
+    <string name="notif_channel_active">Active background tasks</string>
+    <string name="notif_approval_title">Approval needed · %1$s</string>
+    <string name="notif_approval_body">%1$s is waiting for your permission</string>
+    <string name="notif_completed_title">Task completed · %1$s</string>
+    <string name="notif_completed_body">%1$s finished responding</string>
+    <string name="notif_failed_title">Task failed · %1$s</string>
+    <string name="notif_failed_body">%1$s encountered an error</string>
+    <string name="notif_active_title">TokenFly · %1$d task(s) running</string>
+    <string name="notif_active_body_running">Keeping connection active until tasks finish</string>
+    <string name="notif_active_body_approval">%1$d approval(s) waiting for confirmation</string>
+    <string name="ui_copied" formatted="false">Copied</string>
+    <string name="ui_copy_reply" formatted="false">Copy reply</string>
 </resources>
