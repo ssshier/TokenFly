@@ -667,19 +667,19 @@ class UiRenderingTest {
         }
 
         composeRule.onNodeWithText("设置").assertIsDisplayed()
-        composeRule.onNodeWithText("当前工作设备").assertIsDisplayed()
+        composeRule.onNodeWithText("当前设备").assertIsDisplayed()
         composeRule.onNodeWithText("主力 Mac").assertIsDisplayed()
-        composeRule.onNodeWithText("配对新电脑").assertIsDisplayed()
-        composeRule.onNodeWithText("同步近 30 天会话").assertIsDisplayed()
-        composeRule.onNodeWithText("外观主题").assertIsDisplayed()
+        composeRule.onNodeWithText("配对新设备").assertIsDisplayed()
+        composeRule.onNodeWithText("同步历史会话").assertIsDisplayed()
+        composeRule.onNodeWithText("外观").assertIsDisplayed()
         composeRule.onNodeWithText("搜索设置").assertIsDisplayed()
 
         // Filter settings rows via bottom floating search capsule
         composeRule.onNodeWithTag("settings_search_input").performTextReplacement("主题")
         composeRule.onNodeWithTag("settings_search_input").performImeAction()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("外观主题").assertIsDisplayed()
-        composeRule.onNodeWithText("配对新电脑").assertDoesNotExist()
+        composeRule.onNodeWithText("外观").assertIsDisplayed()
+        composeRule.onNodeWithText("配对新设备").assertDoesNotExist()
     }
 
     @Test fun floatingComposerPermissionPickerSelectsModeAndReadOnlyBlocksSend() {

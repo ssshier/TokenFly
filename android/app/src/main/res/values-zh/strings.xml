@@ -152,7 +152,7 @@
     <string name="ui_currently_online_93fc63" formatted="false">当前在线</string>
     <string name="ui_rename_device_bcc7f3" formatted="false">重命名设备</string>
     <string name="ui_switch_connection_4349e1" formatted="false">切换连接</string>
-    <string name="ui_switch_work_pc_31169e" formatted="false">切换工作 PC</string>
+    <string name="ui_switch_work_pc_31169e" formatted="false">切换设备</string>
     <string name="ui_pair_a_new_pc_020d10" formatted="false">+ 配对新电脑</string>
     <string name="ui_cancel_2cd0f3" formatted="false">取消</string>
     <string name="ui_currently_only_a_debug_connection_is_u_9067ac" formatted="false">当前仅使用调试连接，可点击下方添加已配对 PC。</string>
@@ -289,33 +289,33 @@
     <string name="ui_pin_to_top_173f88" formatted="false">置顶</string>
     <string name="ui_sessions_directories_c03f22">%1$s 个会话 · %2$s 个目录</string>
     <string name="ui_native_debugging_956e76" formatted="false">本机调试</string>
-    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC 在线</string>
+    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC 直连</string>
     <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC 协商中</string>
     <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE 中继</string>
-    <string name="ui_current_working_equipment_58e519" formatted="false">当前工作设备</string>
+    <string name="ui_current_working_equipment_58e519" formatted="false">当前设备</string>
     <string name="ui_current_working_device_pc_device_name_83efd6">当前 工作设备 pc 设备 名称 重命名 %1$s</string>
     <string name="ui_station_has_been_paired_745c26">%1$s 台已配对</string>
     <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">切换 工作 pc 多端 电脑 已配对 列表</string>
-    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">配对新电脑</string>
+    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">配对新设备</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">配对 添加 扫码 新设备 pc 二维码</string>
-    <string name="ui_synchronize_external_sessions_in_the_l_f28772">同步近 %1$s 天会话</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">同步历史会话</string>
     <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · 工作区</string>
     <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同步 历史 外部 会话 opencode codex pi 导入 30天</string>
-    <string name="ui_appearance_theme_d32fff" formatted="false">外观主题</string>
+    <string name="ui_appearance_theme_d32fff" formatted="false">外观</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">外观 主题 深色 浅色 跟随系统 夜间</string>
     <string name="ui_current_topic_f2d1bb">当前主题：%1$s</string>
-    <string name="ui_transmission_channel_260d31" formatted="false">传输方式</string>
+    <string name="ui_transmission_channel_260d31" formatted="false">连接方式</string>
     <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">传输 通道 webrtc p2p turn coturn 中继 直连 网络</string>
     <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">中继地址</string>
     <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">配置自托管 wss:// 中继服务器</string>
     <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">中继 域名 relay wss 服务器 地址 端口 配置</string>
-    <string name="ui_authorized_working_directory_91e81d" formatted="false">已授权工作目录</string>
+    <string name="ui_authorized_working_directory_91e81d" formatted="false">工作目录</string>
     <string name="ui_directories_bdb564">%1$s 个目录</string>
     <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">工作目录 工作区 路径 文件 git</string>
-    <string name="ui_session_retention_window_3e0f0c" formatted="false">会话保留时间</string>
-    <string name="ui_active_in_the_last_days_62adfb">近 %1$s 天活跃</string>
+    <string name="ui_session_retention_window_3e0f0c" formatted="false">会话保留</string>
+    <string name="ui_active_in_the_last_days_62adfb">近 %1$s 天</string>
     <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">保留 窗口 缓存 历史 30天 清理</string>
-    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">隐私与端到端加密</string>
+    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">隐私与加密</string>
     <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">隐私 安全 端到端 e2ee noise keystore 密钥 沙箱</string>
     <string name="ui_disconnect_current_connection_a766e7" formatted="false">断开连接</string>
     <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">断开 连接 退出 注销</string>

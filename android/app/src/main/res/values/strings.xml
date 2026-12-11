@@ -104,7 +104,7 @@
     <string name="ui_current_device_c68978" formatted="false">current device</string>
     <string name="ui_switch_device_28465d" formatted="false">Switch device</string>
     <string name="ui_workspace_379798" formatted="false">workspace</string>
-    <string name="ui_settings_df3d58" formatted="false">settings</string>
+    <string name="ui_settings_df3d58" formatted="false">Settings</string>
     <string name="ui_recent_conversations_807883" formatted="false">recent conversations</string>
     <string name="ui_run_ec2da7">Run (%1$s)</string>
     <string name="ui_search_session_title_table_of_contents_8bdcd1" formatted="false">Search sessions, folders or agents…</string>
@@ -152,7 +152,7 @@
     <string name="ui_currently_online_93fc63" formatted="false">Currently online</string>
     <string name="ui_rename_device_bcc7f3" formatted="false">Rename device</string>
     <string name="ui_switch_connection_4349e1" formatted="false">Switch connection</string>
-    <string name="ui_switch_work_pc_31169e" formatted="false">Switch computer</string>
+    <string name="ui_switch_work_pc_31169e" formatted="false">Switch device</string>
     <string name="ui_pair_a_new_pc_020d10" formatted="false">+ Pair a PC</string>
     <string name="ui_cancel_2cd0f3" formatted="false">Cancel</string>
     <string name="ui_currently_only_a_debug_connection_is_u_9067ac" formatted="false">Currently only a debug connection is used, click below to add a paired PC.</string>
@@ -289,16 +289,16 @@
     <string name="ui_pin_to_top_173f88" formatted="false">pin to top</string>
     <string name="ui_sessions_directories_c03f22">%1$s sessions · %2$s directories</string>
     <string name="ui_native_debugging_956e76" formatted="false">Native debugging</string>
-    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC Online</string>
-    <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC Negotiating</string>
-    <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE relay</string>
+    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC</string>
+    <string name="ui_webrtc_negotiating_e66e03" formatted="false">Connecting</string>
+    <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE Relay</string>
     <string name="ui_current_working_equipment_58e519" formatted="false">Current device</string>
     <string name="ui_current_working_device_pc_device_name_83efd6">Current working device pc device name rename %1$s</string>
-    <string name="ui_station_has_been_paired_745c26">%1$s station has been paired</string>
+    <string name="ui_station_has_been_paired_745c26">%1$s paired</string>
     <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">Switch work pc multi-terminal computer paired list</string>
-    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">Pair a computer</string>
+    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">Pair device</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">Pair Add Scan QR code New device PC QR code</string>
-    <string name="ui_synchronize_external_sessions_in_the_l_f28772">Sync sessions from the last %1$s days</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">Sync history</string>
     <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · Workspace</string>
     <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">sync history external session opencode codex pi import 30 days</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">Appearance</string>
@@ -306,16 +306,16 @@
     <string name="ui_current_topic_f2d1bb">Current theme: %1$s</string>
     <string name="ui_transmission_channel_260d31" formatted="false">Connection</string>
     <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">transmission channel webrtc p2p turn coturn relay direct connection network</string>
-    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">Relay address</string>
+    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">Relay</string>
     <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">Configure a self-hosted wss:// relay server</string>
     <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">Relay domain name relay wss server address port configuration</string>
-    <string name="ui_authorized_working_directory_91e81d" formatted="false">Allowed folders</string>
-    <string name="ui_directories_bdb564">%1$s directories</string>
+    <string name="ui_authorized_working_directory_91e81d" formatted="false">Workspaces</string>
+    <string name="ui_directories_bdb564">%1$s folders</string>
     <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">working directory workspace path file git</string>
     <string name="ui_session_retention_window_3e0f0c" formatted="false">Session history</string>
-    <string name="ui_active_in_the_last_days_62adfb">Active in the last %1$s days</string>
+    <string name="ui_active_in_the_last_days_62adfb">%1$s days</string>
     <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">Keep window cache history for 30 days Clean up</string>
-    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">Privacy and encryption</string>
+    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">Security</string>
     <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">privacy security end-to-end e2ee noise keystore key sandbox</string>
     <string name="ui_disconnect_current_connection_a766e7" formatted="false">Disconnect</string>
     <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">Disconnect Exit Logout</string>

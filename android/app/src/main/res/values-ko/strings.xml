@@ -289,16 +289,16 @@
     <string name="ui_pin_to_top_173f88" formatted="false">상단에 고정</string>
     <string name="ui_sessions_directories_c03f22">%1$s 세션 · %2$s 디렉토리</string>
     <string name="ui_native_debugging_956e76" formatted="false">네이티브 디버깅</string>
-    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC 온라인</string>
-    <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC 협상</string>
+    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC</string>
+    <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC 연결 중</string>
     <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE 릴레이</string>
     <string name="ui_current_working_equipment_58e519" formatted="false">현재 기기</string>
     <string name="ui_current_working_device_pc_device_name_83efd6">현재 작동 중인 장치 PC 장치 이름 이름 변경 %1$s</string>
-    <string name="ui_station_has_been_paired_745c26">%1$s 스테이션이 페어링되었습니다</string>
+    <string name="ui_station_has_been_paired_745c26">%1$s대 연결됨</string>
     <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">업무용 PC 다중 단말기 컴퓨터 페어링 목록 전환</string>
     <string name="ui_pair_a_new_work_pc_28514a" formatted="false">PC 페어링</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">페어링 추가 QR 코드 스캔 새 장치 PC QR 코드</string>
-    <string name="ui_synchronize_external_sessions_in_the_l_f28772">최근 %1$s일의 세션 동기화</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">기록 동기화</string>
     <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · 작업 공간</string>
     <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">동기화 기록 외부 세션 opencode codex pi 가져오기 30일</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">테마</string>
@@ -306,16 +306,16 @@
     <string name="ui_current_topic_f2d1bb">현재 주제: %1$s</string>
     <string name="ui_transmission_channel_260d31" formatted="false">연결 방식</string>
     <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">전송 채널 webrtc p2p 회전 coturn 릴레이 직접 연결 네트워크</string>
-    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">릴레이 주소</string>
+    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">릴레이</string>
     <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">자체 호스팅 wss:// 릴레이 서버 구성</string>
     <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">릴레이 도메인 이름 릴레이 wss 서버 주소 포트 구성</string>
-    <string name="ui_authorized_working_directory_91e81d" formatted="false">허용된 폴더</string>
-    <string name="ui_directories_bdb564">%1$s 디렉토리</string>
+    <string name="ui_authorized_working_directory_91e81d" formatted="false">작업 폴더</string>
+    <string name="ui_directories_bdb564">%1$s개</string>
     <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">작업 디렉토리 작업 공간 경로 파일 git</string>
-    <string name="ui_session_retention_window_3e0f0c" formatted="false">세션 보관 기간</string>
-    <string name="ui_active_in_the_last_days_62adfb">지난 %1$s일 동안 활성</string>
+    <string name="ui_session_retention_window_3e0f0c" formatted="false">보관 기간</string>
+    <string name="ui_active_in_the_last_days_62adfb">최근 %1$s일</string>
     <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">30일 동안 창 캐시 기록을 유지합니다.</string>
-    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">개인정보 및 암호화</string>
+    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">보안</string>
     <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">개인 정보 보호 엔드 투 엔드 e2ee 노이즈 키 저장소 키 샌드박스</string>
     <string name="ui_disconnect_current_connection_a766e7" formatted="false">연결 끊기</string>
     <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">연결 끊기 로그아웃 종료</string>

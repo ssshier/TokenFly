@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,8 +167,8 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     val syncGroup = listOf(
         SettingsRowModel(
             id = "sync_external",
-            title = tr(R.string.ui_synchronize_external_sessions_in_the_l_f28772, state.retentionDays),
-            subtitle = tr(R.string.ui_opencode_codex_pi_workspace_ccd882),
+            title = tr(R.string.ui_synchronize_external_sessions_in_the_l_f28772),
+            value = tr(R.string.ui_active_in_the_last_days_62adfb, state.retentionDays),
             searchTerms = tr(R.string.ui_sync_history_external_session_opencode_d2cfe2),
             leading = { SettingsInboxGlyph(colors.ink) },
             onClick = {
@@ -195,6 +196,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         SettingsRowModel(
             id = "theme",
             title = tr(R.string.ui_appearance_theme_d32fff),
+            value = state.themeMode.label,
             searchTerms = tr(R.string.ui_appearance_theme_dark_light_follow_sys_294fd1),
             leading = { ThemeModeGlyph(state.themeMode, colors.ink, Modifier.semantics { contentDescription = tr(R.string.ui_current_topic_f2d1bb, state.themeMode.label) }) },
             onClick = { activeModal = SettingsModal.Theme },
@@ -210,7 +212,6 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         SettingsRowModel(
             id = "relay_domain",
             title = tr(R.string.ui_relay_domain_name_relay_b02a6e),
-            subtitle = tr(R.string.ui_configure_a_self_hosted_wss_relay_serv_decae2),
             value = relaySummary,
             searchTerms = tr(R.string.ui_relay_domain_name_relay_wss_server_add_fa8d2a),
             leading = { SettingsRelayGlyph(colors.ink) },
@@ -311,9 +312,9 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                 BackIconButton(tr(R.string.ui_return_572cf4), onClick = { model.closeSettings() })
                 Box(
                     modifier = Modifier
-                        .height(40.dp)
+                        .height(48.dp)
                         .floatingSurface(CircleShape)
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 20.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(tr(R.string.ui_settings_df3d58), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -706,43 +707,34 @@ private fun SettingsCardGroup(rows: List<SettingsRowModel>) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .testTag("settings_row_${row.id}")
                     .clickable(onClick = row.onClick)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                     row.leading()
                 }
                 Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = row.title,
-                        color = row.titleColor ?: colors.ink,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Normal,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    row.subtitle?.let { sub ->
-                        Text(
-                            text = sub,
-                            color = colors.muted,
-                            fontSize = 13.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp),
-                        )
-                    }
-                }
+                Text(
+                    text = row.title,
+                    color = row.titleColor ?: colors.ink,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
                 row.value?.let { value ->
                     Text(
                         text = value,
                         color = colors.muted,
                         fontSize = 14.sp,
-                        maxLines = 2,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 128.dp).padding(start = 8.dp, end = 4.dp),
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(max = 152.dp).padding(start = 12.dp, end = 4.dp),
                     )
                 }
                 if (row.showChevron) {

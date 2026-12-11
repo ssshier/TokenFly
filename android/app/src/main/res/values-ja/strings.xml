@@ -289,16 +289,16 @@
     <string name="ui_pin_to_top_173f88" formatted="false">上にピン留めする</string>
     <string name="ui_sessions_directories_c03f22">%1$s セッション · %2$s ディレクトリ</string>
     <string name="ui_native_debugging_956e76" formatted="false">ネイティブデバッグ</string>
-    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC オンライン</string>
-    <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC ネゴシエーション</string>
+    <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC</string>
+    <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC 接続中</string>
     <string name="ui_e2ee_relay_f4718b" formatted="false">E2EEリレー</string>
     <string name="ui_current_working_equipment_58e519" formatted="false">現在のデバイス</string>
     <string name="ui_current_working_device_pc_device_name_83efd6">現在動作しているデバイス PC デバイス名を %1$s に名前変更します</string>
-    <string name="ui_station_has_been_paired_745c26">%1$s ステーションはペアリングされました</string>
+    <string name="ui_station_has_been_paired_745c26">%1$s 台接続済み</string>
     <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">スイッチワークPC マルチ端末コンピュータペアリスト</string>
     <string name="ui_pair_a_new_work_pc_28514a" formatted="false">PC を接続</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">ペア追加 QR コードをスキャン 新しいデバイス PC QR コード</string>
-    <string name="ui_synchronize_external_sessions_in_the_l_f28772">過去 %1$s 日のセッションを同期</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">履歴を同期</string>
     <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · コーデックス · Pi · ワークスペース</string>
     <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同期履歴 外部セッション opencode codex pi import 30 日間</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">外観</string>
@@ -306,16 +306,16 @@
     <string name="ui_current_topic_f2d1bb">現在のトピック: %1$s</string>
     <string name="ui_transmission_channel_260d31" formatted="false">接続方式</string>
     <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">伝送チャネル webrtc p2p ターンコターンリレー 直接接続ネットワーク</string>
-    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">リレーアドレス</string>
+    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">リレー</string>
     <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">セルフホスト型の wss:// リレー サーバーを構成する</string>
     <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">リレー ドメイン名 リレー WSS サーバー アドレス ポート設定</string>
-    <string name="ui_authorized_working_directory_91e81d" formatted="false">許可済みフォルダー</string>
-    <string name="ui_directories_bdb564">%1$s ディレクトリ</string>
+    <string name="ui_authorized_working_directory_91e81d" formatted="false">ワークスペース</string>
+    <string name="ui_directories_bdb564">%1$s 件</string>
     <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">作業ディレクトリ ワークスペース パス ファイル git</string>
-    <string name="ui_session_retention_window_3e0f0c" formatted="false">セッションの保持期間</string>
-    <string name="ui_active_in_the_last_days_62adfb">過去 %1$s 日間にアクティブでした</string>
+    <string name="ui_session_retention_window_3e0f0c" formatted="false">履歴の保持</string>
+    <string name="ui_active_in_the_last_days_62adfb">過去 %1$s 日</string>
     <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">ウィンドウのキャッシュ履歴を 30 日間保持します。 クリーンアップします。</string>
-    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">プライバシーと暗号化</string>
+    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">セキュリティ</string>
     <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">プライバシー セキュリティ エンドツーエンド e2ee ノイズ キーストア キー サンドボックス</string>
     <string name="ui_disconnect_current_connection_a766e7" formatted="false">接続を切断</string>
     <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">切断 終了 ログアウト</string>

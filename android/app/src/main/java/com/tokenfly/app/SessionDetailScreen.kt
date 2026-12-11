@@ -124,12 +124,16 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         session.timeline.lastOrNull()?.text?.length,
         followTail,
         userDragging,
-        listState.canScrollForward,
         bottomDockHeightPx,
     ) {
         if (followTail && !userDragging && timelineEntries.isNotEmpty()) {
+            val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(timelineEntries.size + 1)
             if (listState.canScrollForward) {
-                val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(timelineEntries.size + 1)
+                listState.scrollToItem(targetIndex)
+            }
+            val beforeFrameIndex = listState.firstVisibleItemIndex
+            androidx.compose.runtime.withFrameNanos { }
+            if (followTail && !userDragging && listState.firstVisibleItemIndex >= beforeFrameIndex && listState.canScrollForward) {
                 listState.scrollToItem(targetIndex)
             }
             seenCount = session.timeline.size
