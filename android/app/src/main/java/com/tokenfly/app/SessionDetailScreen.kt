@@ -54,6 +54,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +110,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     }
     val userDragging by listState.interactionSource.collectIsDraggedAsState()
     val timelineEntries = remember(session.timeline) { groupTimelineItems(session.timeline) }
+    var bottomDockHeightPx by remember(session.id) { mutableIntStateOf(0) }
     var seenCount by remember(session.id) { mutableIntStateOf(session.timeline.size) }
     var initialAligned by remember(session.id) { mutableStateOf(savedAnchor != null) }
     var followTail by remember(session.id) { mutableStateOf(savedAnchor == null) }
@@ -120,9 +122,13 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
             seenCount = session.timeline.size
         }
     }
-    LaunchedEffect(session.timeline.size, timelineEntries.size, session.timeline.lastOrNull()?.text?.length, followTail) {
+    LaunchedEffect(session.timeline.size, timelineEntries.size, session.timeline.lastOrNull()?.text?.length, followTail, bottomDockHeightPx) {
         if (followTail && timelineEntries.isNotEmpty()) {
             listState.scrollToItem(timelineEntries.size + 1)
+            withFrameNanos { }
+            if (followTail && !userDragging && listState.canScrollForward) {
+                listState.scrollToItem(timelineEntries.size + 1)
+            }
             seenCount = session.timeline.size
         }
     }
@@ -181,7 +187,6 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val keyboard = LocalSoftwareKeyboardController.current
     val approvalScroll = rememberScrollState()
-    var bottomDockHeightPx by remember(session.id) { mutableIntStateOf(0) }
     val bottomPadDp = with(density) { bottomDockHeightPx.toDp() }.coerceAtLeast(84.dp) + 8.dp
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         // Older Android versions can resize the window without exposing IME insets.
@@ -275,7 +280,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                     .fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(colors.canvas.copy(alpha = 0.0f), colors.canvas.copy(alpha = 0.90f)))),
             ) {
-                if (!isAtBottom && session.timeline.isNotEmpty()) {
+                if (!followTail && !isAtBottom && session.timeline.isNotEmpty()) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)

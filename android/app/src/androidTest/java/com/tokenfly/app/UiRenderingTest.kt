@@ -388,8 +388,9 @@ class UiRenderingTest {
         composeRule.onNodeWithTag("timeline_list").performScrollToKey("m4")
         composeRule.onNodeWithText("查看全部").performScrollTo().assertIsDisplayed()
 
-        // Thought card is collapsed by default; scroll to it and tap to expand its full content.
-        composeRule.onNodeWithTag("timeline_list").performScrollToKey("m2")
+        // Consecutive thought/tool items are collapsed into an IntermediateGroup; expand the group and then the thought card.
+        composeRule.onNodeWithTag("timeline_list").performScrollToKey("intermediate:m2")
+        composeRule.onNodeWithText("推理过程 1 · 工具调用 1").performClick()
         composeRule.onNodeWithText("推理过程").performClick()
         composeRule.onNodeWithText("第一行思考摘要\n隐藏的详细思考内容_XYZ").assertIsDisplayed()
         assertTrue(true)

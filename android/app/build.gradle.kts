@@ -1,12 +1,13 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.tokenfly.app"
-    compileSdk = 35
+    compileSdk = 37
     defaultConfig {
         applicationId = "com.tokenfly.app"
         minSdk = 26
@@ -43,21 +44,26 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+    }
 }
 
 dependencies {
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
-    implementation("androidx.activity:activity-compose:1.10.0")
-    implementation("androidx.appcompat:appcompat:1.6.1")
+    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    // Apache-2.0 Compose Multiplatform Markdown renderer (0.28.0 targets Kotlin 2.0.x).
-    implementation("com.mikepenz:multiplatform-markdown-renderer:0.28.0")
-    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.28.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    // Apache-2.0 Compose Multiplatform Markdown renderer.
+    implementation("com.mikepenz:multiplatform-markdown-renderer:0.46.0")
+    implementation("com.mikepenz:multiplatform-markdown-renderer-m3:0.46.0")
     // MIT-licensed Noise Protocol Framework implementation (Noise_XX_25519_ChaChaPoly_SHA256).
     implementation("org.signal.forks:noise-java:0.1.1")
     // Apache-2.0 HTTP + RFC 6455 WebSocket client for authenticated relay connections.
@@ -65,7 +71,7 @@ dependencies {
     // Native WebRTC DataChannel; signaling and application payloads remain end-to-end encrypted.
     implementation("io.github.webrtc-sdk:android:150.7871.10")
     // Apache-2.0 CameraX + ZXing pure-Java QR decoder (no Google Play Services required).
-    val cameraXVersion = "1.4.2"
+    val cameraXVersion = "1.6.2"
     implementation("androidx.camera:camera-core:$cameraXVersion")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
@@ -74,11 +80,11 @@ dependencies {
     // Bundled offline ML Kit barcode scanner (no Google Play Services dependency).
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // Align coroutines & concurrent-futures with AndroidX Test / Compose test classpaths.
-    implementation(platform("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.8.1"))
+    implementation(platform("org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.11.0"))
     implementation("androidx.concurrent:concurrent-futures-ktx:1.2.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
-    androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    androidTestImplementation(platform("androidx.compose:compose-bom:2026.09.00"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.test:runner:1.6.2")

@@ -33,6 +33,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -211,7 +213,7 @@ internal fun SafeMarkdownText(
         ordered = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
         bullet = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
         list = TextStyle(color = colors.inkSoft, fontSize = 15.sp, lineHeight = 24.sp),
-        link = TextStyle(color = colors.statusAccentText, fontSize = 15.sp, lineHeight = 24.sp, textDecoration = TextDecoration.Underline),
+        textLink = TextLinkStyles(style = SpanStyle(color = colors.statusAccentText, fontSize = 15.sp, textDecoration = TextDecoration.Underline)),
     )
     val mdComponents = remember(onOpenCodePreview) {
         markdownComponents(
