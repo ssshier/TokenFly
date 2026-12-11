@@ -115,6 +115,7 @@ internal class TokenFlyViewModel(
     private var reconnectJob: Job? = null
     private var connectionJob: Job? = null
     private val refreshMutex = Mutex()
+    private var refreshPending = false
     private val networkRestored = Channel<Unit>(Channel.CONFLATED)
     private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -128,6 +129,7 @@ internal class TokenFlyViewModel(
     private var optionsGeneration = 0L
     private var nativeGeneration = 0L
     private var loadedSessionId: String? = null
+    private var pendingNotificationSessionId: String? = null
     private val notifiedApprovalIds = HashSet<String>()
     private var notificationsInitialized = false
     private var notificationPermissionPrompted = false
@@ -270,7 +272,7 @@ internal class TokenFlyViewModel(
                     activeDeviceId = device.deviceId,
                     addingNewDevice = false,
                     pendingVerificationCode = null,
-                    selectedId = null,
+                    selectedId = pendingNotificationSessionId,
                     sessions = cached.sessions,
                     pinnedSessionIds = pinStore.load(scopeKey),
                     error = null,
@@ -380,7 +382,15 @@ internal class TokenFlyViewModel(
     fun openSessionFromNotification(sessionId: String?) {
         val id = sessionId?.trim()?.takeIf { it.isNotEmpty() } ?: return
         SessionNotifier.cancelSession(getApplication(), id)
-        select(id)
+        if (api != null) {
+            pendingNotificationSessionId = null
+            select(id)
+        } else {
+            pendingNotificationSessionId = id
+            generation++
+            loadedSessionId = null
+            mutableState.update { it.copy(selectedId = id, error = null, sendUncertain = false) }
+        }
     }
 
     fun disconnect() {
@@ -547,8 +557,11 @@ internal class TokenFlyViewModel(
             val promptText = initialPrompt?.trim().orEmpty()
             if (promptText.isNotEmpty() && permissionMode != "read_only") {
                 val opId = UUID.randomUUID().toString()
+                val pendingId = "$PENDING_USER_PREFIX$opId"
+                appendPendingUserMessage(created.id, pendingId, promptText)
                 runCatching { client.prompt(created.id, opId, promptText) }
                     .onFailure { err ->
+                        removePendingUserMessage(created.id, pendingId)
                         mutableState.update { it.copy(drafts = it.drafts + (created.id to promptText), error = err.message ?: tr(R.string.ui_the_first_message_failed_to_be_sent_an_57216c)) }
                     }
             }
@@ -574,7 +587,7 @@ internal class TokenFlyViewModel(
     fun send(sessionId: String) {
         val text = state.value.drafts[sessionId].orEmpty()
         val staged = state.value.attachments[sessionId].orEmpty()
-        if ((text.isBlank() && staged.isEmpty()) || state.value.busy) return
+        if ((text.isBlank() && staged.isEmpty()) || state.value.busy || api == null) return
         val signature = buildString {
             append(text)
             append('|')
@@ -583,18 +596,36 @@ internal class TokenFlyViewModel(
         val operation = retryOperation?.takeIf { it.first == sessionId && it.second == signature }?.third ?: UUID.randomUUID().toString()
         retryOperation = Triple(sessionId, signature, operation)
         maybePromptNotificationPermission()
-        perform(onError = { error -> mutableState.update { it.copy(sendUncertain = error !is ApiException || error.status >= 500) } }) {
-            requireNotNull(api).prompt(sessionId, operation, text, staged)
-            retryOperation = null
+        val pendingId = "$PENDING_USER_PREFIX$operation"
+        val visibleText = formatVisibleUserText(text, staged)
+        appendPendingUserMessage(sessionId, pendingId, visibleText)
+        mutableState.update { current ->
+            val draft = if (current.drafts[sessionId] == text) current.drafts + (sessionId to "") else current.drafts
+            val nextAttachments = if (current.attachments[sessionId].orEmpty().map { it.id } == staged.map { it.id }) {
+                current.attachments - sessionId
+            } else {
+                current.attachments
+            }
+            current.copy(drafts = draft, attachments = nextAttachments, sendUncertain = false)
+        }
+        perform(onError = { error ->
+            removePendingUserMessage(sessionId, pendingId)
             mutableState.update { current ->
-                val draft = if (current.drafts[sessionId] == text) current.drafts + (sessionId to "") else current.drafts
-                val nextAttachments = if (current.attachments[sessionId].orEmpty().map { it.id } == staged.map { it.id }) {
-                    current.attachments - sessionId
+                val restoredDraft = if (current.drafts[sessionId].isNullOrEmpty()) current.drafts + (sessionId to text) else current.drafts
+                val restoredAttachments = if (staged.isNotEmpty() && current.attachments[sessionId].isNullOrEmpty()) {
+                    current.attachments + (sessionId to staged)
                 } else {
                     current.attachments
                 }
-                current.copy(drafts = draft, attachments = nextAttachments, sendUncertain = false)
+                current.copy(
+                    drafts = restoredDraft,
+                    attachments = restoredAttachments,
+                    sendUncertain = error !is ApiException || error.status >= 500,
+                )
             }
+        }) {
+            requireNotNull(api).prompt(sessionId, operation, text, staged)
+            retryOperation = null
         }
     }
 
@@ -886,6 +917,7 @@ internal class TokenFlyViewModel(
 
     private fun attachClient(client: TokenFlyClient, deviceInfo: DeviceInfo, remote: Boolean, deviceId: String?) {
         api = client
+        loadedSessionId = null
         reconnectJob?.cancel()
         reconnectJob = null
         if (remote && deviceId != null) pinStore.saveLastConnectedDeviceId(deviceId)
@@ -896,6 +928,8 @@ internal class TokenFlyViewModel(
             pinStore.saveDeviceAlias(deviceId, deviceInfo.deviceName)
         }
         val aliases = pinStore.loadDeviceAliases()
+        val pendingTarget = pendingNotificationSessionId
+        pendingNotificationSessionId = null
         mutableState.update {
             it.copy(
                 connection = ConnectionStatus.Online,
@@ -907,6 +941,7 @@ internal class TokenFlyViewModel(
                 deviceAliases = aliases,
                 pinnedSessionIds = pinStore.load(scopeKey),
                 sessions = cachedScope.sessions,
+                selectedId = pendingTarget ?: it.selectedId,
                 workspace = deviceInfo.workspace,
                 workspaces = deviceInfo.workspaces,
                 availableAgents = deviceInfo.agents,
@@ -1092,20 +1127,71 @@ internal class TokenFlyViewModel(
         lastTombstoneCursor = 0L
     }
 
+    private fun formatVisibleUserText(text: String, attachments: List<PendingAttachment>): String {
+        val trimmed = text.trim()
+        if (attachments.isEmpty()) return trimmed
+        val names = attachments.joinToString(", ") { it.name }
+        val tag = "[附件: $names]"
+        return if (trimmed.isEmpty()) tag else "$trimmed\n\n$tag"
+    }
+
+    private fun appendPendingUserMessage(sessionId: String, pendingId: String, visibleText: String) {
+        mutableState.update { current ->
+            current.copy(
+                sessions = current.sessions.map { session ->
+                    if (session.id != sessionId) session
+                    else if (session.timeline.any { it.id == pendingId }) session
+                    else session.copy(
+                        timeline = session.timeline + TimelineItem(id = pendingId, kind = "user", text = visibleText, sequence = 0L),
+                        status = if (session.status == "idle") "dispatching" else session.status,
+                    )
+                },
+            )
+        }
+    }
+
+    private fun removePendingUserMessage(sessionId: String, pendingId: String) {
+        mutableState.update { current ->
+            current.copy(
+                sessions = current.sessions.map { session ->
+                    if (session.id != sessionId) session
+                    else if (session.timeline.none { it.id == pendingId }) session
+                    else {
+                        val nextTimeline = session.timeline.filterNot { it.id == pendingId }
+                        session.copy(
+                            timeline = nextTimeline,
+                            status = if (session.status == "dispatching") "idle" else session.status,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
     private suspend fun persistCurrentCache() {
         val current = state.value
         if (current.connection == ConnectionStatus.Unpaired) return
         val scopeKey = SessionPinStore.scope(current.isRemote, current.activeDeviceId)
-        val snapshot = CachedSessionScope(lastTombstoneCursor = lastTombstoneCursor, sessions = current.sessions)
+        val persistedSessions = current.sessions.map { session ->
+            if (session.timeline.none { it.id.startsWith(PENDING_USER_PREFIX) }) session
+            else session.copy(timeline = session.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) })
+        }
+        val snapshot = CachedSessionScope(lastTombstoneCursor = lastTombstoneCursor, sessions = persistedSessions)
         withContext(Dispatchers.IO) {
             runCatching { sessionCache.save(scopeKey, snapshot) }
         }
     }
 
     private suspend fun refresh() {
-        if (!refreshMutex.tryLock()) return
+        if (!refreshMutex.tryLock()) {
+            refreshPending = true
+            return
+        }
         try {
-            refreshLocked()
+            do {
+                refreshPending = false
+                refreshLocked()
+            } while (refreshPending && api != null)
         } finally {
             refreshMutex.unlock()
         }
@@ -1130,14 +1216,30 @@ internal class TokenFlyViewModel(
                 if (loadedSessionId == selectedId && cached?.revision == summary.revision) {
                     syncedSelected = cached
                 } else {
+                    val maxTimelineSeq = cached?.timeline
+                        ?.asSequence()
+                        ?.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
+                        ?.maxOfOrNull { it.sequence }
+                        ?: 0L
+                    val afterRevision = if (cached != null && maxTimelineSeq > 0L) {
+                        minOf(cached.revision, maxTimelineSeq)
+                    } else {
+                        null
+                    }
                     val resp = client.syncSession(
                         id = selectedId,
                         knownEpoch = cached?.projectionEpoch,
-                        afterRevision = cached?.revision,
+                        afterRevision = afterRevision,
                         pageSize = 50,
                     )
                     syncedSelected = if (resp.mode == "delta" && cached != null && cached.projectionEpoch == resp.projectionEpoch) {
-                        val mergedTimeline = SessionCacheStore.mergeDeltaTimeline(cached.timeline, resp.items)
+                        val shouldDropPending = resp.session.revision > cached.revision || resp.items.any { it.kind == "user" }
+                        val baseTimeline = if (shouldDropPending) {
+                            cached.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
+                        } else {
+                            cached.timeline
+                        }
+                        val mergedTimeline = SessionCacheStore.mergeDeltaTimeline(baseTimeline, resp.items)
                         resp.session.copy(
                             timeline = mergedTimeline,
                             hasMoreOlder = cached.hasMoreOlder,
@@ -1164,8 +1266,13 @@ internal class TokenFlyViewModel(
                         } else {
                             val prev = existingById[item.id]
                             if (prev != null && prev.projectionEpoch == item.projectionEpoch) {
+                                val prevTimeline = if (item.revision > prev.revision) {
+                                    prev.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
+                                } else {
+                                    prev.timeline
+                                }
                                 item.copy(
-                                    timeline = prev.timeline,
+                                    timeline = prevTimeline,
                                     approvals = if (prev.revision == item.revision) prev.approvals else item.approvals,
                                     configOptions = if (item.configOptions.isNotEmpty()) item.configOptions else prev.configOptions,
                                     hasMoreOlder = prev.hasMoreOlder,
@@ -1282,6 +1389,7 @@ internal class TokenFlyViewModel(
     }
 
     private companion object {
+        const val PENDING_USER_PREFIX = "pending-user:"
         val ACTIVE_SESSION_STATUSES = setOf("starting", "dispatching", "running", "waiting_approval", "cancelling")
     }
 }
