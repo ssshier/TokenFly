@@ -3,8 +3,8 @@
     <string name="language_system">跟随系统</string>
     <string name="language_search_terms">语言 中文 英语 日语 韩语</string>
     <string name="language_current">当前语言：%1$s</string>
-    <string name="ui_android_emulator_218e2e" formatted="false">Android 模拟器</string>
-    <string name="ui_usb_debugging_connection_ac4e49" formatted="false">USB 调试连接</string>
+    <string name="ui_android_emulator_218e2e" formatted="false">模拟器</string>
+    <string name="ui_usb_debugging_connection_ac4e49" formatted="false">USB 调试</string>
     <string name="ui_development_connections_can_only_be_us_c5bd13" formatted="false">开发连接只能用于调试版本</string>
     <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">连接令牌格式不正确</string>
     <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">会话数据过大，请稍后重试</string>
@@ -36,26 +36,26 @@
     <string name="ui_flashlight_c389ea" formatted="false">手电筒</string>
     <string name="ui_enter_pair_in_the_computer_daemon_term_46e1d4" formatted="false">在电脑 Daemon 终端输入 pair 生成二维码，对准下方取景框即可自动开始配对。</string>
     <string name="ui_the_qr_code_has_been_recognized_and_th_5387a9" formatted="false">已识别二维码，正在建立加密连接…</string>
-    <string name="ui_click_the_button_below_to_enable_camer_09a2d6" formatted="false">点击下方按钮开启相机扫码</string>
+    <string name="ui_click_the_button_below_to_enable_camer_09a2d6" formatted="false">开启相机后扫码</string>
     <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">仅在配对扫描时调用相机，不会保存或上传视频画面</string>
-    <string name="ui_retry_camera_scan_170e2c" formatted="false">重试相机扫码</string>
-    <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">开启相机扫码</string>
-    <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">前往系统设置授予相机权限</string>
-    <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">从相册选择二维码图片</string>
+    <string name="ui_retry_camera_scan_170e2c" formatted="false">重试相机</string>
+    <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">开启相机</string>
+    <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">前往设置允许相机</string>
+    <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">从相册选择</string>
     <string name="ui_read_device_d23060">已读取设备 %1$s…</string>
-    <string name="ui_reconnect_and_pair_05612b" formatted="false">重连配对</string>
+    <string name="ui_reconnect_and_pair_05612b" formatted="false">重试配对</string>
     <string name="ui_follow_the_qr_code_824080" formatted="false">跟随二维码</string>
     <string name="ui_collapse_custom_relay_domain_name_63be6c" formatted="false">收起自定义中继域名</string>
     <string name="ui_customized_relay_domain_name_f3c102">自定义 Relay 域名（%1$s）</string>
     <string name="ui_collapse_relay_registration_token_013d68" formatted="false">收起中继注册令牌</string>
     <string name="ui_self_hosted_relay_registration_token_o_1335d8" formatted="false">自托管中继注册令牌（首次登记可选）</string>
-    <string name="ui_relay_registration_token_64_bit_hex_op_638358" formatted="false">中继注册令牌（64 位十六进制，可选）</string>
+    <string name="ui_relay_registration_token_64_bit_hex_op_638358" formatted="false">注册令牌</string>
     <string name="ui_pairing_link_tokenfly_pair_e361ea" formatted="false">配对链接 (tokenfly://pair?...)</string>
     <string name="ui_relay_registration_token_optional_for_b707fc" formatted="false">中继注册令牌（首次登记可选）</string>
     <string name="ui_start_encrypted_pairing_b799d0" formatted="false">开始加密配对</string>
     <string name="ui_security_verification_code_please_conf_bbd65d" formatted="false">安全核对码（请在工作设备确认）</string>
     <string name="ui_after_confirming_that_the_mobile_phone_77982b" formatted="false">确认手机与工作设备终端显示同一核对码后，在工作设备输入 confirm 完成授权。</string>
-    <string name="ui_native_development_connection_1b120b" formatted="false">本机开发连接</string>
+    <string name="ui_native_development_connection_1b120b" formatted="false">开发连接</string>
     <string name="ui_select_the_emulator_or_usb_debugging_c_b4bdc5" formatted="false">选择模拟器或 USB 调试连接，输入 Daemon 本次启动显示的连接令牌。</string>
     <string name="ui_port_e71ac3" formatted="false">端口</string>
     <string name="ui_connection_token_de228f" formatted="false">连接令牌</string>
@@ -98,7 +98,7 @@
     <string name="ui_all_5c55a6" formatted="false">全部</string>
     <string name="ui_running_1f0eb9" formatted="false">运行中</string>
     <string name="ui_abnormal_428fb8" formatted="false">异常</string>
-    <string name="ui_work_equipment_5ee40d">工作设备 (%1$s)</string>
+    <string name="ui_work_equipment_5ee40d">设备（%1$s）</string>
     <string name="ui_add_42bb5c" formatted="false">+ 添加</string>
     <string name="ui_current_device_c68978" formatted="false">当前设备</string>
     <string name="ui_switch_device_28465d" formatted="false">切换设备</string>
@@ -106,7 +106,7 @@
     <string name="ui_settings_df3d58" formatted="false">设置</string>
     <string name="ui_recent_conversations_807883" formatted="false">最近会话</string>
     <string name="ui_run_ec2da7">运行 (%1$s)</string>
-    <string name="ui_search_session_title_table_of_contents_8bdcd1" formatted="false">搜索会话标题、目录或 Agent…</string>
+    <string name="ui_search_session_title_table_of_contents_8bdcd1" formatted="false">搜索会话、目录或 Agent…</string>
     <string name="ui_close_search_ab008e" formatted="false">关闭搜索</string>
     <string name="ui_project_79f326" formatted="false">项目</string>
     <string name="ui_synchronize_sessions_in_the_past_days_07175c">同步近%1$s天会话</string>
@@ -123,7 +123,7 @@
     <string name="ui_search_session_feb955" formatted="false">搜索会话</string>
     <string name="ui_processing_request_a19730" formatted="false">正在处理请求…</string>
     <string name="ui_new_session_58e21b" formatted="false">新建会话</string>
-    <string name="ui_ask_a_question_create_a_new_task_e6e526">向 %1$s 提问 / 新建任务…</string>
+    <string name="ui_ask_a_question_create_a_new_task_e6e526">向 %1$s 提问或新建任务…</string>
     <string name="ui_local_machine_8a94c4" formatted="false">本机</string>
     <string name="ui_switch_working_device_825461">%1$s，切换工作设备</string>
     <string name="ui_unpin_644542">取消置顶 %1$s</string>
@@ -145,25 +145,25 @@
     <string name="ui_configurable_stun_across_network_conne_3f615b" formatted="false">跨网络连接可配置 STUN；TURN 需自托管 coturn。WebRTC 断开时，后续请求使用仍在线的加密中继。</string>
     <string name="ui_rename_current_device_f6f8a7" formatted="false">重命名当前设备</string>
     <string name="ui_disconnect_a33f38" formatted="false">断开连接</string>
-    <string name="ui_paired_pc_list_9eb1ca">已配对 PC 列表 (%1$s)</string>
+    <string name="ui_paired_pc_list_9eb1ca">已配对电脑（%1$s）</string>
     <string name="ui_pair_a_new_pc_c057e2" formatted="false">配对新 PC</string>
     <string name="ui_the_remote_pc_has_not_been_paired_yet_19a75d" formatted="false">尚未配对远程 PC；点击添加按钮通过扫码配对。</string>
     <string name="ui_currently_online_93fc63" formatted="false">当前在线</string>
     <string name="ui_rename_device_bcc7f3" formatted="false">重命名设备</string>
     <string name="ui_switch_connection_4349e1" formatted="false">切换连接</string>
     <string name="ui_switch_work_pc_31169e" formatted="false">切换工作 PC</string>
-    <string name="ui_pair_a_new_pc_020d10" formatted="false">+ 配对新 PC</string>
+    <string name="ui_pair_a_new_pc_020d10" formatted="false">+ 配对新电脑</string>
     <string name="ui_cancel_2cd0f3" formatted="false">取消</string>
     <string name="ui_currently_only_a_debug_connection_is_u_9067ac" formatted="false">当前仅使用调试连接，可点击下方添加已配对 PC。</string>
     <string name="ui_connect_devices_7b4be6" formatted="false">连接设备</string>
-    <string name="ui_rename_work_device_aa5503" formatted="false">重命名工作设备</string>
+    <string name="ui_rename_work_device_aa5503" formatted="false">重命名设备</string>
     <string name="ui_save_a3030b" formatted="false">保存</string>
-    <string name="ui_device_name_e_g_macbook_pro_company_pc_c18012" formatted="false">设备名称（例如 MacBook Pro / 公司 PC）</string>
+    <string name="ui_device_name_e_g_macbook_pro_company_pc_c18012" formatted="false">设备名称</string>
     <string name="ui_create_session_dc14e5" formatted="false">创建会话</string>
     <string name="ui_working_directory_3db7b0" formatted="false">工作目录</string>
     <string name="ui_default_workspace_9775da" formatted="false">默认工作区</string>
     <string name="ui_select_working_directory_18240a" formatted="false">选择工作目录</string>
-    <string name="ui_model_and_thinking_configuration_acp_r_a98f9e" formatted="false">模型与思考配置（ACP 实时读取）</string>
+    <string name="ui_model_and_thinking_configuration_acp_r_a98f9e" formatted="false">模型与思考</string>
     <string name="ui_refresh_the_model_and_think_about_the_3958fa" formatted="false">刷新模型与思考配置</string>
     <string name="ui_reading_available_models_and_thinking_5a75c3" formatted="false">正在读取可用模型与思考级别…</string>
     <string name="ui_the_agent_returns_no_configurable_item_8fede0" formatted="false">该 Agent 未返回可配置项，将使用工作设备默认配置。</string>
@@ -171,15 +171,15 @@
     <string name="ui_first_task_optional_392d70" formatted="false">首条任务（可选）</string>
     <string name="ui_pi_uses_the_work_device_s_permissions_7a814c" formatted="false">Pi 使用工作设备权限；工具操作是否需要审批取决于 Pi 的配置和扩展。此模式不等同于 OS 沙箱。</string>
     <string name="ui_the_agent_uses_the_work_device_s_permi_ac46e7" formatted="false">Agent 使用工作设备权限；审批覆盖范围取决于 Agent 的配置和能力。此模式不等同于 OS 沙箱。</string>
-    <string name="ui_select_pc_working_directory_84c3c4" formatted="false">选择 PC 工作目录</string>
+    <string name="ui_select_pc_working_directory_84c3c4" formatted="false">选择工作目录</string>
     <string name="ui_set_as_working_directory_07d100" formatted="false">设为工作目录</string>
     <string name="ui_permission_mode_eb8939">权限模式：%1$s</string>
-    <string name="ui_synchronize_local_external_sessions_f56db2" formatted="false">同步本机外部会话</string>
+    <string name="ui_synchronize_local_external_sessions_f56db2" formatted="false">同步本机会话</string>
     <string name="ui_only_external_sessions_active_in_the_r_2d1b2d">仅展示近 %1$s 天内在已注册工作区活跃的外部会话，可一键同步或单条导入。</string>
     <string name="ui_refresh_local_session_68a74d" formatted="false">刷新本机会话</string>
     <string name="ui_close_3fd47e" formatted="false">关闭</string>
-    <string name="ui_one_click_synchronization_in_progress_17698b" formatted="false">正在一键同步…</string>
-    <string name="ui_one_click_synchronous_import_items_e0141b">一键同步导入 (%1$s 条)</string>
+    <string name="ui_one_click_synchronization_in_progress_17698b" formatted="false">正在同步…</string>
+    <string name="ui_one_click_synchronous_import_items_e0141b">导入 %1$s 条会话</string>
     <string name="ui_detecting_recent_sessions_in_registere_9091b4" formatted="false">正在探测已注册工作区中的近期会话…</string>
     <string name="ui_there_are_no_external_sessions_importe_183743">近 %1$s 天内暂无可导入的外部会话。</string>
     <string name="ui_open_c77124" formatted="false">打开</string>
@@ -249,9 +249,9 @@
     <string name="ui_loading_older_messages_0206ef" formatted="false">正在加载更早消息…</string>
     <string name="ui_load_older_messages_5bf3f2" formatted="false">加载更早消息</string>
     <string name="ui_older_messages_have_been_removed_from_6c887b" formatted="false">较早消息已从缓存边界移除，避免内存占用过高</string>
-    <string name="ui_describe_your_mission_to_7c89d9">向 %1$s 描述你的任务</string>
+    <string name="ui_describe_your_mission_to_7c89d9">向 %1$s 描述任务</string>
     <string name="ui_back_to_bottom_2fdb6c" formatted="false">回到底部</string>
-    <string name="ui_there_are_new_messages_e78ad7">有 %1$s 条新消息</string>
+    <string name="ui_there_are_new_messages_e78ad7">%1$s 条新消息</string>
     <string name="ui_authorization_pending_confirmation_hid_8c6482">%1$s 项授权待确认 · 收起键盘查看</string>
     <string name="ui_swipe_to_view_the_complete_authorized_30e1f4" formatted="false">滑动查看完整授权内容和操作</string>
     <string name="ui_attempt_to_resume_session_by_acp_capab_29b8d4" formatted="false">尝试按 ACP 能力恢复会话</string>
@@ -295,28 +295,28 @@
     <string name="ui_current_working_device_pc_device_name_83efd6">当前 工作设备 pc 设备 名称 重命名 %1$s</string>
     <string name="ui_station_has_been_paired_745c26">%1$s 台已配对</string>
     <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">切换 工作 pc 多端 电脑 已配对 列表</string>
-    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">配对新的工作 PC</string>
+    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">配对新电脑</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">配对 添加 扫码 新设备 pc 二维码</string>
-    <string name="ui_synchronize_external_sessions_in_the_l_f28772">同步近 %1$s 天外部会话</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772">同步近 %1$s 天会话</string>
     <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · 工作区</string>
     <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同步 历史 外部 会话 opencode codex pi 导入 30天</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">外观主题</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">外观 主题 深色 浅色 跟随系统 夜间</string>
     <string name="ui_current_topic_f2d1bb">当前主题：%1$s</string>
-    <string name="ui_transmission_channel_260d31" formatted="false">传输通道</string>
+    <string name="ui_transmission_channel_260d31" formatted="false">传输方式</string>
     <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">传输 通道 webrtc p2p turn coturn 中继 直连 网络</string>
-    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">中继域名 (Relay)</string>
+    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">中继地址</string>
     <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">配置自托管 wss:// 中继服务器</string>
     <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">中继 域名 relay wss 服务器 地址 端口 配置</string>
     <string name="ui_authorized_working_directory_91e81d" formatted="false">已授权工作目录</string>
     <string name="ui_directories_bdb564">%1$s 个目录</string>
     <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">工作目录 工作区 路径 文件 git</string>
-    <string name="ui_session_retention_window_3e0f0c" formatted="false">会话保留窗口</string>
+    <string name="ui_session_retention_window_3e0f0c" formatted="false">会话保留时间</string>
     <string name="ui_active_in_the_last_days_62adfb">近 %1$s 天活跃</string>
     <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">保留 窗口 缓存 历史 30天 清理</string>
     <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">隐私与端到端加密</string>
     <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">隐私 安全 端到端 e2ee noise keystore 密钥 沙箱</string>
-    <string name="ui_disconnect_current_connection_a766e7" formatted="false">断开当前连接</string>
+    <string name="ui_disconnect_current_connection_a766e7" formatted="false">断开连接</string>
     <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">断开 连接 退出 注销</string>
     <string name="ui_no_setting_item_matching_found_62c9ee">未找到匹配「%1$s」的设置项</string>
     <string name="ui_privacy_and_security_statement_224791" formatted="false">隐私与安全说明</string>
@@ -329,18 +329,18 @@
     <string name="ui_currently_transmitted_via_webrtc_datac_11a415" formatted="false">当前通过 WebRTC DataChannel（LAN / P2P / TURN）传输，并使用 Noise_XX 端到端加密。</string>
     <string name="ui_the_end_to_end_ciphertext_is_currently_2f3b3f" formatted="false">当前通过认证中继转发端到端密文，并在后台协商 WebRTC。跨网络连接可配置 STUN；TURN 需要自托管 coturn。</string>
     <string name="ui_current_device_address_d08d17">当前设备地址：%1$s</string>
-    <string name="ui_relay_domain_name_or_address_8e6423" formatted="false">中继域名或地址</string>
+    <string name="ui_relay_domain_name_or_address_8e6423" formatted="false">中继地址</string>
     <string name="ui_entering_a_domain_name_will_automatica_ba97d4" formatted="false">输入域名会自动按加密 wss:// 连接（不降级明文）；留空可清除默认覆盖。</string>
     <string name="ui_also_update_the_connection_address_of_17015c" formatted="false">同时更新已配对工作设备的连接地址</string>
-    <string name="ui_pc_working_directory_5a61fa" formatted="false">PC 工作目录</string>
+    <string name="ui_pc_working_directory_5a61fa" formatted="false">电脑工作目录</string>
     <string name="ui_you_can_add_any_folder_from_your_compu_8861d3" formatted="false">可随时从电脑添加任意文件夹作为会话工作区，默认目录不可移除。</string>
-    <string name="ui_select_pc_directory_b4dc8d" formatted="false">+ 选择 PC 目录</string>
+    <string name="ui_select_pc_directory_b4dc8d" formatted="false">+ 选择目录</string>
     <string name="ui_the_working_directory_has_not_been_obt_87893c" formatted="false">暂未获取工作目录。</string>
     <string name="ui_browse_catalog_5a4540" formatted="false">浏览目录</string>
     <string name="ui_removal_failed_4757fc" formatted="false">移除失败</string>
-    <string name="ui_add_pc_working_directory_d7836e" formatted="false">添加 PC 工作目录</string>
+    <string name="ui_add_pc_working_directory_d7836e" formatted="false">添加工作目录</string>
     <string name="ui_add_and_use_785eee" formatted="false">添加并使用</string>
-    <string name="ui_session_synchronization_and_retention_d4470c" formatted="false">会话同步与保留策略</string>
+    <string name="ui_session_synchronization_and_retention_d4470c" formatted="false">会话同步与保留</string>
     <string name="ui_got_it_de32e2" formatted="false">知道了</string>
     <string name="ui_tokenfly_only_retains_active_sessions_7aea2e">TokenFly 仅在本机缓存与外部会话发现中保留近 %1$s 天活跃的会话，避免大历史全量拉取导致卡顿或 OOM；历史消息正文按需分页加载。</string>
     <string name="ui_the_control_channel_uses_noise_xx_2551_5cd424" formatted="false">控制通道使用 Noise_XX_25519_ChaChaPoly_SHA256 端到端加密；配对私钥与本机缓存由 AndroidKeyStore AES-GCM 密钥包裹保存在非云备份目录。\n\n中继不持有解密密钥，模型凭据与文件权限保留在工作设备本机。</string>
@@ -436,10 +436,10 @@
     <string name="ui_files_a75bce">%1$s 个文件</string>
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">仅显示前 5000 行</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020… [该行已截断]</string>
-    <string name="pairing_scan_hint">扫描工作设备终端中的配对二维码。</string>
+    <string name="pairing_scan_hint">扫描电脑上的配对二维码。</string>
     <string name="pairing_one_scan_expired">配对码已过期或已使用，请重新生成二维码并扫码。</string>
     <string name="pairing_relay_address">中继地址（可选）</string>
-    <string name="pairing_relay_hint">留空时使用二维码中的地址。</string>
+    <string name="pairing_relay_hint">留空则使用二维码中的地址。</string>
     <string name="pairing_details">配对详情</string>
     <string name="connection_check">检测连接</string>
     <string name="connection_checking">检测中…</string>
@@ -448,4 +448,6 @@
     <string name="sessions_empty_hint">在下方发起任务，或在设备详情中同步近期会话。</string>
     <string name="device_offline">未连接</string>
     <string name="connection_online">已连接</string>
+    <string name="pairing_registration_token_hint">64 个十六进制字符</string>
+    <string name="device_name_hint">例如 MacBook Pro</string>
 </resources>

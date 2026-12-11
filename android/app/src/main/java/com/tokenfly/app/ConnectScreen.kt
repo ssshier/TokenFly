@@ -13,11 +13,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -181,7 +184,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(tr(R.string.ui_scan_code_to_pair_3e7119), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text(tr(R.string.ui_scan_code_to_pair_3e7119), color = colors.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         if (hasCameraPermission && cameraError == null) {
                             TextButton(onClick = { torchEnabled = !torchEnabled }) {
                                 Text(if (torchEnabled) tr(R.string.ui_turn_off_flashlight_3c7bda) else tr(R.string.ui_flashlight_c389ea), fontSize = 12.sp)
@@ -219,10 +222,10 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         Button(
                             onClick = { if (hasCameraPermission) cameraError = null else cameraPermissionLauncher.launch(Manifest.permission.CAMERA) },
                             enabled = state.connection != ConnectionStatus.Connecting,
-                            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("open_camera_scan_button"),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("open_camera_scan_button"),
                             shape = CircleShape,
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
-                        ) { Text(if (hasCameraPermission) tr(R.string.ui_retry_camera_scan_170e2c) else tr(R.string.ui_turn_on_camera_to_scan_qr_code_020dd8)) }
+                        ) { Text(if (hasCameraPermission) tr(R.string.ui_retry_camera_scan_170e2c) else tr(R.string.ui_turn_on_camera_to_scan_qr_code_020dd8), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                         if (!hasCameraPermission && cameraError != null) {
                             TextButton(onClick = {
                                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
@@ -232,9 +235,9 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                     OutlinedButton(
                         onClick = { pickImageLauncher.launch("image/*") },
                         enabled = state.connection != ConnectionStatus.Connecting,
-                        modifier = Modifier.fillMaxWidth().height(46.dp).testTag("pick_qr_image_button"),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_qr_image_button"),
                         shape = CircleShape,
-                    ) { Text(tr(R.string.ui_select_a_qr_code_picture_from_the_albu_934e87), color = colors.ink, fontSize = 13.sp) }
+                    ) { Text(tr(R.string.ui_select_a_qr_code_picture_from_the_albu_934e87), color = colors.ink, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                     scanFeedback?.let { Text(it, color = colors.errorText, fontSize = 12.sp) }
                 }
 
@@ -256,6 +259,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         value = registrationToken,
                         onValueChange = { registrationToken = it.trim().lowercase().take(64) },
                         label = { Text(tr(R.string.ui_relay_registration_token_64_bit_hex_op_638358)) },
+                        supportingText = { Text(tr(R.string.pairing_registration_token_hint)) },
                         visualTransformation = PasswordVisualTransformation(), singleLine = true,
                         modifier = Modifier.fillMaxWidth().testTag("pairing_registration_token"),
                     )
@@ -285,6 +289,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DevelopmentConnectScreen(state: AppState, model: TokenFlyViewModel, onBack: () -> Unit) {
     val colors = LocalTokenFlyColors.current
@@ -301,7 +306,7 @@ private fun DevelopmentConnectScreen(state: AppState, model: TokenFlyViewModel, 
             Text(tr(R.string.ui_native_development_connection_1b120b), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
         Text(tr(R.string.ui_select_the_emulator_or_usb_debugging_c_b4bdc5), color = colors.muted, fontSize = 13.sp)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             DevEndpoint.entries.forEach { choice -> TokenFlyOptionPill(choice.label, endpoint == choice, onClick = { endpoint = choice }) }
         }
         OutlinedTextField(value = port, onValueChange = { port = it.filter(Char::isDigit).take(5) }, label = { Text(tr(R.string.ui_port_e71ac3)) },
@@ -312,7 +317,7 @@ private fun DevelopmentConnectScreen(state: AppState, model: TokenFlyViewModel, 
         Button(
             onClick = { model.connect(endpoint, port.toIntOrNull() ?: 0, token) },
             enabled = state.connection != ConnectionStatus.Connecting && token.length == 64,
-            modifier = Modifier.fillMaxWidth().height(50.dp), shape = CircleShape,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
         ) {
             if (state.connection == ConnectionStatus.Connecting) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = colors.onPrimaryAction)

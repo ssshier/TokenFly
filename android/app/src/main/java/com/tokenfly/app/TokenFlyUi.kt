@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -113,7 +115,7 @@ internal fun ConnectionBadge(
         ) {
             Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
         }
-        Text(label, color = colors.inkSoft, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(label, color = colors.inkSoft, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -377,6 +379,7 @@ internal fun TokenFlySecondaryButton(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TokenFlySheetDialog(
     onDismissRequest: () -> Unit,
@@ -424,16 +427,15 @@ internal fun TokenFlySheetDialog(
                 }
                 content()
                 if (primaryLabel != null || secondaryLabel != null) {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (secondaryLabel != null && onSecondaryClick != null) {
                             TokenFlySecondaryButton(text = secondaryLabel, onClick = onSecondaryClick)
                         }
                         if (primaryLabel != null && onPrimaryClick != null) {
-                            Spacer(Modifier.width(8.dp))
                             TokenFlyPrimaryButton(
                                 text = primaryLabel,
                                 onClick = onPrimaryClick,

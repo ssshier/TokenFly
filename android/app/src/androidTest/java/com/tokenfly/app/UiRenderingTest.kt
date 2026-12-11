@@ -296,7 +296,7 @@ class UiRenderingTest {
         composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeDown(); swipeDown() }
         composeRule.runOnIdle { timeline = timeline + TimelineItem("new-2", "assistant", "第二条新回复") }
         composeRule.onNodeWithText("第二条新回复").assertIsNotDisplayed()
-        composeRule.onNodeWithText("有 1 条新消息").assertIsDisplayed()
+        composeRule.onNodeWithText("1 条新消息").assertIsDisplayed()
     }
 
     @Test fun sanitizesControlSequencesAndParsesLongCodeBlocksSafely() {
@@ -668,8 +668,8 @@ class UiRenderingTest {
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("当前工作设备").assertIsDisplayed()
         composeRule.onNodeWithText("主力 Mac").assertIsDisplayed()
-        composeRule.onNodeWithText("配对新的工作 PC").assertIsDisplayed()
-        composeRule.onNodeWithText("同步近 30 天外部会话").assertIsDisplayed()
+        composeRule.onNodeWithText("配对新电脑").assertIsDisplayed()
+        composeRule.onNodeWithText("同步近 30 天会话").assertIsDisplayed()
         composeRule.onNodeWithText("外观主题").assertIsDisplayed()
         composeRule.onNodeWithText("搜索设置").assertIsDisplayed()
 
@@ -678,7 +678,7 @@ class UiRenderingTest {
         composeRule.onNodeWithTag("settings_search_input").performImeAction()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("外观主题").assertIsDisplayed()
-        composeRule.onNodeWithText("配对新的工作 PC").assertDoesNotExist()
+        composeRule.onNodeWithText("配对新电脑").assertDoesNotExist()
     }
 
     @Test fun floatingComposerPermissionPickerSelectsModeAndReadOnlyBlocksSend() {
@@ -757,7 +757,7 @@ class UiRenderingTest {
             }
         }
 
-        composeRule.onNodeWithText("中继域名 (Relay)").assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("中继地址").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("relay_domain_input").performTextReplacement("ws://cleartext.example.com")
         composeRule.onNodeWithText("保存").performClick()
         composeRule.onNodeWithText("公网中继必须使用加密的 wss://（或 https://）域名，禁止明文连接").assertIsDisplayed()

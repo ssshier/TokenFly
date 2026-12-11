@@ -337,18 +337,18 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(bottom = 8.dp)
-                                    .height(42.dp)
+                                    .heightIn(min = 42.dp)
                                     .clip(CircleShape)
                                     .background(colors.raisedSurface)
                                     .border(1.dp, colors.border, CircleShape)
-                                    .padding(horizontal = 14.dp),
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Icon(AppIcons.Search, contentDescription = null, tint = colors.muted, modifier = Modifier.size(18.dp))
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                     if (searchQuery.isEmpty()) {
-                                        Text(tr(R.string.ui_search_session_title_table_of_contents_8bdcd1), color = colors.muted, fontSize = 14.sp)
+                                        Text(tr(R.string.ui_search_session_title_table_of_contents_8bdcd1), color = colors.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                     BasicTextField(
                                         value = searchQuery,
@@ -531,19 +531,20 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                 ) {
                     FloatingIconButton(AppIcons.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
 
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(modifier = Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                         val currentAgentFilter = selectedAgentFilter
                         val agentDisplay = if (currentAgentFilter == null) tr(R.string.ui_all_agents_faac9c) else agentLabel(currentAgentFilter)
                         Row(
                             modifier = Modifier
-                                .height(44.dp)
+                                .heightIn(min = 44.dp)
                                 .floatingSurface(CircleShape)
                                 .clickable { showAgentMenu = true }
-                                .padding(horizontal = 16.dp),
+                                .testTag("agent_filter_button")
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
                         }
                         TokenFlyPopupMenu(
@@ -1239,6 +1240,7 @@ internal fun RenameDeviceDialog(
             value = text,
             onValueChange = { text = it.take(48) },
             label = { Text(tr(R.string.ui_device_name_e_g_macbook_pro_company_pc_c18012)) },
+            placeholder = { Text(tr(R.string.device_name_hint)) },
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             modifier = Modifier.fillMaxWidth(),
@@ -1542,7 +1544,7 @@ internal fun NativeHistorySyncDialog(
                 Button(
                     onClick = onBatchImport,
                     enabled = !busySync,
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
                 ) {

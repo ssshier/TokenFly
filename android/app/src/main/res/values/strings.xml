@@ -3,8 +3,8 @@
     <string name="language_system">Follow system</string>
     <string name="language_search_terms">language locale english chinese japanese korean</string>
     <string name="language_current">Current language: %1$s</string>
-    <string name="ui_android_emulator_218e2e" formatted="false">Android emulator</string>
-    <string name="ui_usb_debugging_connection_ac4e49" formatted="false">USB debugging connection</string>
+    <string name="ui_android_emulator_218e2e" formatted="false">Emulator</string>
+    <string name="ui_usb_debugging_connection_ac4e49" formatted="false">USB debugging</string>
     <string name="ui_development_connections_can_only_be_us_c5bd13" formatted="false">Development connections can only be used for debug builds</string>
     <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">Connection token format is incorrect</string>
     <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">Session data is too large, please try again later</string>
@@ -27,41 +27,41 @@
     <string name="ui_e2ee_fixed_0a9321" formatted="false">E2EE fixed</string>
     <string name="ui_remove_6135d4" formatted="false">Remove</string>
     <string name="ui_connect_a55741" formatted="false">connect</string>
-    <string name="ui_pair_a_new_device_4301c2" formatted="false">Pair a new device</string>
+    <string name="ui_pair_a_new_device_4301c2" formatted="false">Pair a device</string>
     <string name="ui_all_code_runtime_environment_and_model_c1861c" formatted="false">All code, runtime environment, and model credentials remain on your work device; the phone connects through an end-to-end encrypted channel, and the relay does not hold the decryption key.</string>
-    <string name="ui_scan_code_to_pair_3e7119" formatted="false">Scan code to pair</string>
+    <string name="ui_scan_code_to_pair_3e7119" formatted="false">Scan to pair</string>
     <string name="ui_manually_enter_link_3f798f" formatted="false">Manually enter link</string>
     <string name="ui_scan_the_qr_code_of_the_work_equipment_8ceb0e" formatted="false">Scan the QR code of the work equipment terminal</string>
-    <string name="ui_turn_off_flashlight_3c7bda" formatted="false">Turn off flashlight</string>
-    <string name="ui_flashlight_c389ea" formatted="false">flashlight</string>
+    <string name="ui_turn_off_flashlight_3c7bda" formatted="false">Turn off</string>
+    <string name="ui_flashlight_c389ea" formatted="false">Flashlight</string>
     <string name="ui_enter_pair_in_the_computer_daemon_term_46e1d4" formatted="false">Enter pair in the computer Daemon terminal to generate a QR code, then align it with the viewfinder below to start pairing automatically.</string>
     <string name="ui_the_qr_code_has_been_recognized_and_th_5387a9" formatted="false">The QR code has been recognized and the encrypted connection is being established...</string>
-    <string name="ui_click_the_button_below_to_enable_camer_09a2d6" formatted="false">Click the button below to enable camera scanning</string>
+    <string name="ui_click_the_button_below_to_enable_camer_09a2d6" formatted="false">Turn on the camera to scan.</string>
     <string name="ui_the_camera_is_only_called_during_pairi_85af12" formatted="false">The camera is only called during pairing scan, and video footage will not be saved or uploaded.</string>
-    <string name="ui_retry_camera_scan_170e2c" formatted="false">Retry camera scan</string>
-    <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">Turn on camera to scan QR code</string>
-    <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">Go to system settings to grant camera permissions</string>
-    <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">Select a QR code picture from the album</string>
+    <string name="ui_retry_camera_scan_170e2c" formatted="false">Retry camera</string>
+    <string name="ui_turn_on_camera_to_scan_qr_code_020dd8" formatted="false">Open camera</string>
+    <string name="ui_go_to_system_settings_to_grant_camera_fb357a" formatted="false">Allow camera in Settings</string>
+    <string name="ui_select_a_qr_code_picture_from_the_albu_934e87" formatted="false">Choose from photos</string>
     <string name="ui_read_device_d23060">Read device %1$s…</string>
-    <string name="ui_reconnect_and_pair_05612b" formatted="false">Reconnect and pair</string>
+    <string name="ui_reconnect_and_pair_05612b" formatted="false">Retry pairing</string>
     <string name="ui_follow_the_qr_code_824080" formatted="false">Follow the QR code</string>
     <string name="ui_collapse_custom_relay_domain_name_63be6c" formatted="false">Collapse custom relay domain name</string>
     <string name="ui_customized_relay_domain_name_f3c102">Customized Relay domain name (%1$s)</string>
     <string name="ui_collapse_relay_registration_token_013d68" formatted="false">Collapse relay registration token</string>
     <string name="ui_self_hosted_relay_registration_token_o_1335d8" formatted="false">Self-hosted relay registration token (optional for first time registration)</string>
-    <string name="ui_relay_registration_token_64_bit_hex_op_638358" formatted="false">Relay registration token (64-bit hex, optional)</string>
+    <string name="ui_relay_registration_token_64_bit_hex_op_638358" formatted="false">Registration token</string>
     <string name="ui_pairing_link_tokenfly_pair_e361ea" formatted="false">Pairing link (tokenfly://pair?...)</string>
     <string name="ui_relay_registration_token_optional_for_b707fc" formatted="false">Relay registration token (optional for first time registration)</string>
     <string name="ui_start_encrypted_pairing_b799d0" formatted="false">Start encrypted pairing</string>
     <string name="ui_security_verification_code_please_conf_bbd65d" formatted="false">Security verification code (please confirm on work equipment)</string>
     <string name="ui_after_confirming_that_the_mobile_phone_77982b" formatted="false">After confirming that the mobile phone and work device terminal display the same verification code, enter confirm on the work device to complete the authorization.</string>
-    <string name="ui_native_development_connection_1b120b" formatted="false">Native development connection</string>
+    <string name="ui_native_development_connection_1b120b" formatted="false">Development connection</string>
     <string name="ui_select_the_emulator_or_usb_debugging_c_b4bdc5" formatted="false">Select the emulator or USB debugging connection and enter the connection token displayed by Daemon this time.</string>
     <string name="ui_port_e71ac3" formatted="false">port</string>
     <string name="ui_connection_token_de228f" formatted="false">connection token</string>
     <string name="ui_this_debug_connection_is_for_emulator_7ff09e" formatted="false">This debug connection is for emulator or adb reverse only.</string>
     <string name="ui_relay_relay_domain_name_optional_e98079" formatted="false">Relay relay domain name (optional)</string>
-    <string name="ui_for_example_relay_example_com_32729b" formatted="false">For example relay.example.com</string>
+    <string name="ui_for_example_relay_example_com_32729b" formatted="false">e.g. relay.example.com</string>
     <string name="ui_prioritize_using_this_domain_name_to_o_f320b3" formatted="false">Prioritize using this domain name to overwrite the relay address in the QR code (default wss://)</string>
     <string name="ui_relay_address_format_is_invalid_62eaa7" formatted="false">Relay address format is invalid</string>
     <string name="ui_the_relay_domain_name_format_is_invali_96c434" formatted="false">The relay domain name format is invalid. Please fill in the domain name or wss:// address.</string>
@@ -81,7 +81,7 @@
     <string name="ui_upload_photos_55c5a7" formatted="false">Upload photos</string>
     <string name="ui_upload_files_bb5caa" formatted="false">Upload files</string>
     <string name="ui_limit_of_5_attachments_reached_24a97f" formatted="false">Limit of 5 attachments reached</string>
-    <string name="ui_browse_workspace_a360c9" formatted="false">Browse workspace</string>
+    <string name="ui_browse_workspace_a360c9" formatted="false">Browse files</string>
     <string name="ui_file_tree_and_git_diff_4f7254">%1$s · File tree and Git Diff</string>
     <string name="ui_working_mode_e4b76e" formatted="false">working mode</string>
     <string name="ui_models_and_configurations_3d1683" formatted="false">Models and configurations</string>
@@ -98,7 +98,7 @@
     <string name="ui_all_5c55a6" formatted="false">All</string>
     <string name="ui_running_1f0eb9" formatted="false">Running</string>
     <string name="ui_abnormal_428fb8" formatted="false">Abnormal</string>
-    <string name="ui_work_equipment_5ee40d">Work devices (%1$s)</string>
+    <string name="ui_work_equipment_5ee40d">Devices (%1$s)</string>
     <string name="ui_add_42bb5c" formatted="false">+ add</string>
     <string name="ui_current_device_c68978" formatted="false">current device</string>
     <string name="ui_switch_device_28465d" formatted="false">Switch device</string>
@@ -106,24 +106,24 @@
     <string name="ui_settings_df3d58" formatted="false">settings</string>
     <string name="ui_recent_conversations_807883" formatted="false">recent conversations</string>
     <string name="ui_run_ec2da7">Run (%1$s)</string>
-    <string name="ui_search_session_title_table_of_contents_8bdcd1" formatted="false">Search session title, directory or agent…</string>
+    <string name="ui_search_session_title_table_of_contents_8bdcd1" formatted="false">Search sessions, folders or agents…</string>
     <string name="ui_close_search_ab008e" formatted="false">Close search</string>
     <string name="ui_project_79f326" formatted="false">Project</string>
     <string name="ui_synchronize_sessions_in_the_past_days_07175c">Synchronize sessions in the past %1$s days</string>
     <string name="ui_sessions_waiting_for_confirmation_51ddad">%1$s sessions waiting for confirmation</string>
     <string name="ui_no_matching_session_found_e445aa" formatted="false">No matching session found</string>
     <string name="ui_no_archived_conversations_764615" formatted="false">No archived conversations</string>
-    <string name="ui_ready_start_anytime_22a30e" formatted="false">Ready, start anytime</string>
+    <string name="ui_ready_start_anytime_22a30e" formatted="false">Ready when you are</string>
     <string name="ui_try_changing_keywords_or_clearing_agen_0885dc" formatted="false">Try changing keywords or clearing Agent filters</string>
     <string name="ui_archived_conversations_will_be_saved_h_639204" formatted="false">Archived conversations will be saved here</string>
     <string name="ui_use_the_input_box_below_to_initiate_a_e9275f">Start a task below, or tap the sync icon to import sessions from the past %1$s days.</string>
     <string name="ui_open_navigation_38e4f2" formatted="false">Open navigation</string>
-    <string name="ui_all_agents_faac9c" formatted="false">All Agents</string>
+    <string name="ui_all_agents_faac9c" formatted="false">All agents</string>
     <string name="ui_filter_agent_9e557e" formatted="false">Filter Agent</string>
     <string name="ui_search_session_feb955" formatted="false">Search session</string>
     <string name="ui_processing_request_a19730" formatted="false">Processing request…</string>
     <string name="ui_new_session_58e21b" formatted="false">New session</string>
-    <string name="ui_ask_a_question_create_a_new_task_e6e526">Ask %1$s a question / Create a new task…</string>
+    <string name="ui_ask_a_question_create_a_new_task_e6e526">Ask %1$s or start a task…</string>
     <string name="ui_local_machine_8a94c4" formatted="false">local machine</string>
     <string name="ui_switch_working_device_825461">%1$s, switch working device</string>
     <string name="ui_unpin_644542">Unpin %1$s</string>
@@ -145,41 +145,41 @@
     <string name="ui_configurable_stun_across_network_conne_3f615b" formatted="false">Configurable STUN across network connections; TURN requires self-hosted coturn. When WebRTC is disconnected, subsequent requests use the encrypted relay that is still online.</string>
     <string name="ui_rename_current_device_f6f8a7" formatted="false">Rename current device</string>
     <string name="ui_disconnect_a33f38" formatted="false">Disconnect</string>
-    <string name="ui_paired_pc_list_9eb1ca">Paired PC list (%1$s)</string>
+    <string name="ui_paired_pc_list_9eb1ca">Paired PCs (%1$s)</string>
     <string name="ui_pair_a_new_pc_c057e2" formatted="false">Pair a new PC</string>
     <string name="ui_the_remote_pc_has_not_been_paired_yet_19a75d" formatted="false">The remote PC has not been paired yet; click the Add button to pair by scanning the QR code.</string>
     <string name="ui_currently_online_93fc63" formatted="false">Currently online</string>
     <string name="ui_rename_device_bcc7f3" formatted="false">Rename device</string>
     <string name="ui_switch_connection_4349e1" formatted="false">Switch connection</string>
-    <string name="ui_switch_work_pc_31169e" formatted="false">Switch work PC</string>
-    <string name="ui_pair_a_new_pc_020d10" formatted="false">+ Pair a new PC</string>
+    <string name="ui_switch_work_pc_31169e" formatted="false">Switch computer</string>
+    <string name="ui_pair_a_new_pc_020d10" formatted="false">+ Pair a PC</string>
     <string name="ui_cancel_2cd0f3" formatted="false">Cancel</string>
     <string name="ui_currently_only_a_debug_connection_is_u_9067ac" formatted="false">Currently only a debug connection is used, click below to add a paired PC.</string>
     <string name="ui_connect_devices_7b4be6" formatted="false">Connect devices</string>
-    <string name="ui_rename_work_device_aa5503" formatted="false">Rename work device</string>
+    <string name="ui_rename_work_device_aa5503" formatted="false">Rename device</string>
     <string name="ui_save_a3030b" formatted="false">save</string>
-    <string name="ui_device_name_e_g_macbook_pro_company_pc_c18012" formatted="false">Device name (e.g. MacBook Pro / Company PC)</string>
+    <string name="ui_device_name_e_g_macbook_pro_company_pc_c18012" formatted="false">Device name</string>
     <string name="ui_create_session_dc14e5" formatted="false">Create session</string>
-    <string name="ui_working_directory_3db7b0" formatted="false">working directory</string>
+    <string name="ui_working_directory_3db7b0" formatted="false">Working directory</string>
     <string name="ui_default_workspace_9775da" formatted="false">Default workspace</string>
     <string name="ui_select_working_directory_18240a" formatted="false">Select working directory</string>
-    <string name="ui_model_and_thinking_configuration_acp_r_a98f9e" formatted="false">Model and thinking configuration (ACP real-time reading)</string>
+    <string name="ui_model_and_thinking_configuration_acp_r_a98f9e" formatted="false">Model and reasoning</string>
     <string name="ui_refresh_the_model_and_think_about_the_3958fa" formatted="false">Refresh the model and think about the configuration</string>
     <string name="ui_reading_available_models_and_thinking_5a75c3" formatted="false">Reading available models and thinking levels...</string>
     <string name="ui_the_agent_returns_no_configurable_item_8fede0" formatted="false">The Agent returns no configurable items and will use the working device default configuration.</string>
-    <string name="ui_permission_mode_f4ad2b" formatted="false">permission mode</string>
+    <string name="ui_permission_mode_f4ad2b" formatted="false">Permissions</string>
     <string name="ui_first_task_optional_392d70" formatted="false">First task (optional)</string>
     <string name="ui_pi_uses_the_work_device_s_permissions_7a814c" formatted="false">Pi uses the work device’s permissions. Whether tool actions require approval depends on Pi’s configuration and extensions. This mode is not an OS sandbox.</string>
     <string name="ui_the_agent_uses_the_work_device_s_permi_ac46e7" formatted="false">The agent uses the work device’s permissions. The scope of approval depends on the agent’s configuration and capabilities. This mode is not an OS sandbox.</string>
-    <string name="ui_select_pc_working_directory_84c3c4" formatted="false">Select PC working directory</string>
+    <string name="ui_select_pc_working_directory_84c3c4" formatted="false">Select a folder</string>
     <string name="ui_set_as_working_directory_07d100" formatted="false">Set as working directory</string>
     <string name="ui_permission_mode_eb8939">Permission mode: %1$s</string>
-    <string name="ui_synchronize_local_external_sessions_f56db2" formatted="false">Synchronize local external sessions</string>
+    <string name="ui_synchronize_local_external_sessions_f56db2" formatted="false">Import local sessions</string>
     <string name="ui_only_external_sessions_active_in_the_r_2d1b2d">Only external sessions active in the registered workspace in the past %1$s days will be displayed, which can be synchronized with one click or imported individually.</string>
     <string name="ui_refresh_local_session_68a74d" formatted="false">Refresh local session</string>
     <string name="ui_close_3fd47e" formatted="false">close</string>
-    <string name="ui_one_click_synchronization_in_progress_17698b" formatted="false">One-click synchronization in progress...</string>
-    <string name="ui_one_click_synchronous_import_items_e0141b">One-click synchronous import (%1$s items)</string>
+    <string name="ui_one_click_synchronization_in_progress_17698b" formatted="false">Syncing…</string>
+    <string name="ui_one_click_synchronous_import_items_e0141b">Import %1$s sessions</string>
     <string name="ui_detecting_recent_sessions_in_registere_9091b4" formatted="false">Detecting recent sessions in registered workspaces...</string>
     <string name="ui_there_are_no_external_sessions_importe_183743">There are no external sessions imported in the past %1$s days.</string>
     <string name="ui_open_c77124" formatted="false">Open</string>
@@ -249,9 +249,9 @@
     <string name="ui_loading_older_messages_0206ef" formatted="false">Loading older messages…</string>
     <string name="ui_load_older_messages_5bf3f2" formatted="false">Load older messages</string>
     <string name="ui_older_messages_have_been_removed_from_6c887b" formatted="false">Older messages have been removed from cache boundaries to avoid high memory usage</string>
-    <string name="ui_describe_your_mission_to_7c89d9">Describe your mission to %1$s</string>
+    <string name="ui_describe_your_mission_to_7c89d9">Describe a task for %1$s</string>
     <string name="ui_back_to_bottom_2fdb6c" formatted="false">back to bottom</string>
-    <string name="ui_there_are_new_messages_e78ad7">There are %1$s new messages</string>
+    <string name="ui_there_are_new_messages_e78ad7">%1$s new messages</string>
     <string name="ui_authorization_pending_confirmation_hid_8c6482">%1$s authorization pending confirmation · Hide the keyboard to view</string>
     <string name="ui_swipe_to_view_the_complete_authorized_30e1f4" formatted="false">Swipe to view the complete authorized content and operations</string>
     <string name="ui_attempt_to_resume_session_by_acp_capab_29b8d4" formatted="false">Attempt to resume session by ACP capability</string>
@@ -260,26 +260,26 @@
     <string name="ui_read_only_permissions_view_only_disabl_3dd950" formatted="false">Read-only permissions · View only (disable sending execution and approval operations, click the icon in the lower left corner to switch)</string>
     <string name="ui_the_agent_is_running_and_the_current_i_4cdddc" formatted="false">The Agent is running and the current input will be retained as a draft</string>
     <string name="ui_currently_offline_you_can_continue_edi_2a6574" formatted="false">Currently offline, you can continue editing drafts; send again after the connection is restored.</string>
-    <string name="ui_end_agent_process_915730" formatted="false">End Agent process?</string>
-    <string name="ui_end_agent_bb8ca6" formatted="false">End Agent</string>
+    <string name="ui_end_agent_process_915730" formatted="false">End agent process?</string>
+    <string name="ui_end_agent_bb8ca6" formatted="false">End agent</string>
     <string name="ui_keep_waiting_68d85f" formatted="false">Keep waiting</string>
     <string name="ui_task_results_may_not_be_confirmed_and_f2c25a" formatted="false">Task results may not be confirmed, and started commands or subprocesses may continue to run. Please go back to work equipment to check.</string>
     <string name="ui_close_idle_session_889141" formatted="false">Close idle session?</string>
     <string name="ui_close_session_965df3" formatted="false">Close session</string>
     <string name="ui_the_agent_process_will_be_ended_and_th_2283c6" formatted="false">The Agent process will be ended and the current messages will be retained. If the Agent does not support recovery, you can only view the history; the file will not be automatically rolled back.</string>
-    <string name="ui_remove_from_conversation_list_3f6ca3" formatted="false">Remove from conversation list?</string>
+    <string name="ui_remove_from_conversation_list_3f6ca3" formatted="false">Remove from sessions?</string>
     <string name="ui_the_session_records_on_the_current_wor_1ded99" formatted="false">The session records on the current work device will be removed and cleaned up simultaneously on multiple ends. Your workspace code will not be deleted.</string>
     <string name="ui_return_572cf4" formatted="false">Return</string>
     <string name="ui_file_39932f" formatted="false">File</string>
     <string name="ui_session_options_e25c1b" formatted="false">Session options</string>
-    <string name="ui_remove_from_list_e29e4f" formatted="false">Remove from list</string>
+    <string name="ui_remove_from_list_e29e4f" formatted="false">Remove</string>
     <string name="ui_reasoning_process_649f36" formatted="false">reasoning process</string>
     <string name="ui_tool_call_a8ca3c" formatted="false">Tool call</string>
     <string name="ui_requires_your_authorization_confirmati_61c675" formatted="false">Requires your authorization confirmation</string>
     <string name="ui_offline_disabled_171bb5" formatted="false">Offline disabled</string>
     <string name="ui_scope_is_managed_by_agent_5b57ce" formatted="false">(Scope is managed by Agent)</string>
     <string name="ui_are_you_sure_you_want_to_allow_this_op_debe3d" formatted="false">Are you sure you want to allow this operation?</string>
-    <string name="ui_confirm_permission_318a4e" formatted="false">Confirm permission</string>
+    <string name="ui_confirm_permission_318a4e" formatted="false">Allow</string>
     <string name="ui_the_effective_range_of_always_allow_is_2ecc7a" formatted="false">The effective range of \"Always Allow\" is managed by the Agent itself, and TokenFly will not check it by default. Please check the table of contents and operation details above first.</string>
     <string name="ui_allow_this_request_once_review_the_dir_8d86f4" formatted="false">Allow this request once. Review the directory and operation details above first.</string>
     <string name="ui_agent_catalog_6aeedc" formatted="false">Agent → Directory</string>
@@ -291,32 +291,32 @@
     <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC Online</string>
     <string name="ui_webrtc_negotiating_e66e03" formatted="false">WebRTC Negotiating</string>
     <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE relay</string>
-    <string name="ui_current_working_equipment_58e519" formatted="false">Current working equipment</string>
+    <string name="ui_current_working_equipment_58e519" formatted="false">Current device</string>
     <string name="ui_current_working_device_pc_device_name_83efd6">Current working device pc device name rename %1$s</string>
     <string name="ui_station_has_been_paired_745c26">%1$s station has been paired</string>
     <string name="ui_switch_work_pc_multi_terminal_computer_fd32d8" formatted="false">Switch work pc multi-terminal computer paired list</string>
-    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">Pair a new work PC</string>
+    <string name="ui_pair_a_new_work_pc_28514a" formatted="false">Pair a computer</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">Pair Add Scan QR code New device PC QR code</string>
-    <string name="ui_synchronize_external_sessions_in_the_l_f28772">Synchronize external sessions in the last %1$s days</string>
+    <string name="ui_synchronize_external_sessions_in_the_l_f28772">Sync sessions from the last %1$s days</string>
     <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · Workspace</string>
     <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">sync history external session opencode codex pi import 30 days</string>
-    <string name="ui_appearance_theme_d32fff" formatted="false">appearance theme</string>
+    <string name="ui_appearance_theme_d32fff" formatted="false">Appearance</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">Appearance Theme Dark Light Follow System Night</string>
     <string name="ui_current_topic_f2d1bb">Current theme: %1$s</string>
-    <string name="ui_transmission_channel_260d31" formatted="false">transmission channel</string>
+    <string name="ui_transmission_channel_260d31" formatted="false">Connection</string>
     <string name="ui_transmission_channel_webrtc_p2p_turn_c_accc3c" formatted="false">transmission channel webrtc p2p turn coturn relay direct connection network</string>
-    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">Relay domain name (Relay)</string>
+    <string name="ui_relay_domain_name_relay_b02a6e" formatted="false">Relay address</string>
     <string name="ui_configure_a_self_hosted_wss_relay_serv_decae2" formatted="false">Configure a self-hosted wss:// relay server</string>
     <string name="ui_relay_domain_name_relay_wss_server_add_fa8d2a" formatted="false">Relay domain name relay wss server address port configuration</string>
-    <string name="ui_authorized_working_directory_91e81d" formatted="false">Authorized working directory</string>
+    <string name="ui_authorized_working_directory_91e81d" formatted="false">Allowed folders</string>
     <string name="ui_directories_bdb564">%1$s directories</string>
     <string name="ui_working_directory_workspace_path_file_7672a0" formatted="false">working directory workspace path file git</string>
-    <string name="ui_session_retention_window_3e0f0c" formatted="false">Session retention window</string>
+    <string name="ui_session_retention_window_3e0f0c" formatted="false">Session history</string>
     <string name="ui_active_in_the_last_days_62adfb">Active in the last %1$s days</string>
     <string name="ui_keep_window_cache_history_for_30_days_e70a08" formatted="false">Keep window cache history for 30 days Clean up</string>
-    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">Privacy and end-to-end encryption</string>
+    <string name="ui_privacy_and_end_to_end_encryption_5db720" formatted="false">Privacy and encryption</string>
     <string name="ui_privacy_security_end_to_end_e2ee_noise_146b02" formatted="false">privacy security end-to-end e2ee noise keystore key sandbox</string>
-    <string name="ui_disconnect_current_connection_a766e7" formatted="false">Disconnect current connection</string>
+    <string name="ui_disconnect_current_connection_a766e7" formatted="false">Disconnect</string>
     <string name="ui_disconnect_exit_logout_cbb8ea" formatted="false">Disconnect Exit Logout</string>
     <string name="ui_no_setting_item_matching_found_62c9ee">No setting item matching \"%1$s\" found</string>
     <string name="ui_privacy_and_security_statement_224791" formatted="false">Privacy and Security Statement</string>
@@ -329,18 +329,18 @@
     <string name="ui_currently_transmitted_via_webrtc_datac_11a415" formatted="false">Currently transmitted via WebRTC DataChannel (LAN/P2P/TURN) and using Noise_XX end-to-end encryption.</string>
     <string name="ui_the_end_to_end_ciphertext_is_currently_2f3b3f" formatted="false">The end-to-end ciphertext is currently forwarded through the authentication relay and WebRTC is negotiated in the background. Configurable STUN across network connections; TURN requires self-hosted coturn.</string>
     <string name="ui_current_device_address_d08d17">Current device address: %1$s</string>
-    <string name="ui_relay_domain_name_or_address_8e6423" formatted="false">Relay domain name or address</string>
+    <string name="ui_relay_domain_name_or_address_8e6423" formatted="false">Relay address</string>
     <string name="ui_entering_a_domain_name_will_automatica_ba97d4" formatted="false">Entering a domain name will automatically connect via encrypted wss:// (without downgrading plaintext); leaving it blank clears the default override.</string>
     <string name="ui_also_update_the_connection_address_of_17015c" formatted="false">Also update the connection address of paired work devices</string>
-    <string name="ui_pc_working_directory_5a61fa" formatted="false">PC working directory</string>
+    <string name="ui_pc_working_directory_5a61fa" formatted="false">Computer folders</string>
     <string name="ui_you_can_add_any_folder_from_your_compu_8861d3" formatted="false">You can add any folder from your computer as a session workspace at any time, and the default directory cannot be removed.</string>
-    <string name="ui_select_pc_directory_b4dc8d" formatted="false">+ Select PC directory</string>
+    <string name="ui_select_pc_directory_b4dc8d" formatted="false">+ Select folder</string>
     <string name="ui_the_working_directory_has_not_been_obt_87893c" formatted="false">The working directory has not been obtained yet.</string>
     <string name="ui_browse_catalog_5a4540" formatted="false">Browse catalog</string>
     <string name="ui_removal_failed_4757fc" formatted="false">Removal failed</string>
-    <string name="ui_add_pc_working_directory_d7836e" formatted="false">Add PC working directory</string>
+    <string name="ui_add_pc_working_directory_d7836e" formatted="false">Add a folder</string>
     <string name="ui_add_and_use_785eee" formatted="false">add and use</string>
-    <string name="ui_session_synchronization_and_retention_d4470c" formatted="false">Session synchronization and retention policies</string>
+    <string name="ui_session_synchronization_and_retention_d4470c" formatted="false">Session history and sync</string>
     <string name="ui_got_it_de32e2" formatted="false">Got it</string>
     <string name="ui_tokenfly_only_retains_active_sessions_7aea2e">TokenFly only retains active sessions in the local cache and external session discovery for the past %1$s days to avoid lagging or OOM caused by full pull of large history; the text of historical messages is loaded in pages as needed.</string>
     <string name="ui_the_control_channel_uses_noise_xx_2551_5cd424" formatted="false">The control channel uses Noise_XX_25519_ChaChaPoly_SHA256 end-to-end encryption. Pairing private keys and the local cache are wrapped with an AndroidKeyStore AES-GCM key and stored outside cloud backup.\n\nThe relay does not hold decryption keys. Model credentials and file permissions remain on the work device.</string>
@@ -436,10 +436,10 @@
     <string name="ui_files_a75bce">%1$s files</string>
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">Show only first 5000 rows</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[This line has been truncated]</string>
-    <string name="pairing_scan_hint">Scan the QR code in the work device terminal.</string>
+    <string name="pairing_scan_hint">Scan the QR code on your computer.</string>
     <string name="pairing_one_scan_expired">This pairing code has expired or already been used. Generate a new code and scan again.</string>
     <string name="pairing_relay_address">Relay address (optional)</string>
-    <string name="pairing_relay_hint">Leave empty to use the address in the QR code.</string>
+    <string name="pairing_relay_hint">Leave blank to use the QR code address.</string>
     <string name="pairing_details">Pairing details</string>
     <string name="connection_check">Check connection</string>
     <string name="connection_checking">Checking…</string>
@@ -448,4 +448,6 @@
     <string name="sessions_empty_hint">Start a task below, or import recent sessions in device details.</string>
     <string name="device_offline">Disconnected</string>
     <string name="connection_online">Connected</string>
+    <string name="pairing_registration_token_hint">64 hexadecimal characters</string>
+    <string name="device_name_hint">e.g. MacBook Pro</string>
 </resources>
