@@ -220,7 +220,8 @@ internal class ApiClient(endpoint: DevEndpoint, port: Int, private val token: St
         val connection = (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 5_000
-            readTimeout = 60_000
+            // Keep connection health checks bounded; long-running operations retain their timeout.
+            readTimeout = if (method == "GET" && (path == "/api/info" || path.startsWith("/api/sessions"))) 10_000 else 60_000
             setRequestProperty("Authorization", "Bearer $token")
             setRequestProperty("Accept", "application/json")
             if (body != null) {

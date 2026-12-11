@@ -247,6 +247,8 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
 
             SessionFloatingHeader(
                 session = session,
+                deviceName = currentDeviceName(state),
+                connection = state.connection,
                 isOnline = isOnline,
                 busy = state.busy,
                 onBack = { model.select(null) },
@@ -470,6 +472,8 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
 @Composable
 private fun SessionFloatingHeader(
     session: Session,
+    deviceName: String,
+    connection: ConnectionStatus,
     isOnline: Boolean,
     busy: Boolean,
     onBack: () -> Unit,
@@ -495,16 +499,7 @@ private fun SessionFloatingHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BackIconButton(tr(R.string.ui_return_572cf4), onBack)
-            Column(
-                modifier = Modifier.weight(1f).height(48.dp).floatingSurface(CircleShape).padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(session.title, color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SessionStatusIcon(session, isOnline, modifier = Modifier.size(14.dp))
-                    Text("${agentLabel(session.agent)}${if (session.permissionMode != "default") " · ${permissionLabel(session.permissionMode)}" else ""}", color = if (isOnline) colors.muted else colors.statusWarning, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
+            ContextHeaderTitle(session.title, session.workspace, deviceName, connection, modifier = Modifier.weight(1f))
             Row(modifier = Modifier.floatingSurface(CircleShape), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onWorkspace, enabled = isOnline, modifier = Modifier.size(48.dp).semantics { contentDescription = tr(R.string.ui_file_39932f) }) {
                     WorkspaceGlyph(if (isOnline) colors.ink else colors.faint)

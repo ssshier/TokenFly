@@ -2,11 +2,20 @@ package com.tokenfly.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -15,7 +24,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 @Composable
 internal fun Modifier.floatingSurface(shape: Shape = CircleShape): Modifier {
@@ -47,4 +59,52 @@ internal fun BackIconButton(description: String, onClick: () -> Unit, modifier: 
     IconButton(onClick = onClick, modifier = modifier.size(48.dp).floatingSurface().semantics { contentDescription = description }) {
         BackGlyph(colors.ink)
     }
+}
+
+internal fun contextPathName(path: String): String = path.trimEnd('/', '\\')
+    .substringAfterLast('/').substringAfterLast('\\').ifBlank { path }
+
+@Composable
+internal fun ContextHeaderTitle(
+    title: String,
+    workspace: String,
+    deviceName: String,
+    connection: ConnectionStatus,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocalTokenFlyColors.current
+    val statusColor = when (connection) {
+        ConnectionStatus.Online -> colors.statusRunning
+        ConnectionStatus.Connecting, ConnectionStatus.Reconnecting -> colors.statusWarning
+        ConnectionStatus.Unpaired -> colors.faint
+    }
+    Column(
+        modifier = modifier.heightIn(min = 56.dp).floatingSurface(CircleShape)
+            .padding(horizontal = 28.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(title, color = colors.ink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, lineHeight = 17.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            Icon(AppIcons.Folder, contentDescription = null, tint = colors.muted, modifier = Modifier.size(12.dp))
+            Text(contextPathName(workspace).ifBlank { tr(R.string.ui_workspace_379798) }, color = colors.muted, fontSize = 10.sp, lineHeight = 14.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Icon(AppIcons.Laptop, contentDescription = null, tint = colors.muted, modifier = Modifier.size(12.dp))
+            Text(deviceName, color = colors.muted, fontSize = 10.sp, lineHeight = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false))
+            val statusDescription = when (connection) {
+                ConnectionStatus.Online -> tr(R.string.connection_online)
+                ConnectionStatus.Reconnecting -> tr(R.string.ui_reconnecting_e35d50)
+                ConnectionStatus.Connecting -> tr(R.string.ui_connecting_ee9ebe)
+                ConnectionStatus.Unpaired -> tr(R.string.device_offline)
+            }
+            Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor).semantics { contentDescription = statusDescription })
+        }
+    }
+}
+
+internal fun currentDeviceName(state: AppState): String = if (state.isRemote) {
+    deviceDisplayName(state.activeDeviceId, state.deviceAliases)
+} else {
+    state.connectedDeviceName.ifBlank { tr(R.string.ui_local_machine_8a94c4) }
 }

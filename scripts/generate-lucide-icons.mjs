@@ -15,7 +15,7 @@ const icons = {
   Back: 'arrow-left', Switch: 'arrow-left-right', SendUp: 'arrow-up', AtSign: 'at-sign',
   Camera: 'camera', Check: 'check', ChevronDown: 'chevron-down', ChevronRight: 'chevron-right',
   ChevronUp: 'chevron-up', Copy: 'copy', More: 'ellipsis-vertical', FileText: 'file-text', FileLink: 'file-symlink',
-  Folder: 'folder', Globe: 'globe', Hand: 'hand', Home: 'house', Image: 'image',
+  Folder: 'folder', GroupByAgent: 'bot', GroupByDirectory: 'folder-tree', Globe: 'globe', Hand: 'hand', Home: 'house', Image: 'image',
   Inbox: 'inbox', Info: 'info', Laptop: 'laptop', Lock: 'lock', Menu: 'menu',
   Monitor: 'monitor', Moon: 'moon', Network: 'network', Edit: 'pencil', Pin: 'pin', PinOff: 'pin-off',
   Play: 'play', Add: 'plus', Power: 'power', Refresh: 'refresh-cw', Search: 'search',

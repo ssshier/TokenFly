@@ -148,6 +148,17 @@ internal class SessionPinStore(private val preferences: SharedPreferences) {
         }
     }
 
+    fun lastConnectedDeviceId(): String? = preferences.getString("last_connected_device", null)
+
+    fun automaticReconnectEnabled(): Boolean = preferences.getBoolean("automatic_reconnect_enabled", true)
+
+    fun saveLastConnectedDeviceId(deviceId: String?) {
+        preferences.edit().apply {
+            if (deviceId == null) remove("last_connected_device") else putString("last_connected_device", deviceId)
+            putBoolean("automatic_reconnect_enabled", deviceId != null)
+        }.apply()
+    }
+
     fun configuredRelayUrl(): String = preferences.getString("configured_relay_url", "")?.trim().orEmpty()
 
     fun saveConfiguredRelayUrl(url: String) {

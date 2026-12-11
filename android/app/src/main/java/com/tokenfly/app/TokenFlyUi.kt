@@ -1,5 +1,10 @@
 package com.tokenfly.app
 
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,8 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -61,7 +64,8 @@ internal fun TokenFlyApp(state: AppState, model: TokenFlyViewModel) {
         val colors = LocalTokenFlyColors.current
         Surface(color = colors.canvas, modifier = Modifier.fillMaxSize()) {
             when {
-                state.connection == ConnectionStatus.Unpaired || state.connection == ConnectionStatus.Connecting || state.addingNewDevice -> ConnectScreen(state, model)
+                state.addingNewDevice || state.connection == ConnectionStatus.Unpaired ||
+                    (state.connection == ConnectionStatus.Connecting && state.activeDeviceId == null) -> ConnectScreen(state, model)
                 state.settingsOpen -> SettingsScreen(state, model)
                 state.workspaceView.open -> WorkspaceScreen(state, state.workspaceView, model)
                 state.selectedId != null -> {
@@ -77,58 +81,52 @@ internal fun TokenFlyApp(state: AppState, model: TokenFlyViewModel) {
 @Composable
 internal fun ConnectionBadge(
     status: ConnectionStatus,
-    isRemote: Boolean,
-    transportMode: TransportMode = if (isRemote) TransportMode.Relay else TransportMode.Local,
+    modifier: Modifier = Modifier,
 ) {
     val colors = LocalTokenFlyColors.current
-    val (label, dot, text) = when (status) {
-        ConnectionStatus.Online -> when {
-            !isRemote -> Triple(tr(R.string.ui_this_machine_is_online_880786), colors.statusRunning, colors.statusAccentText)
-            transportMode == TransportMode.WebRtcDirect -> Triple(tr(R.string.ui_e2ee_direct_connection_4921e7), colors.statusRunning, colors.statusAccentText)
-            transportMode == TransportMode.WebRtcConnecting -> Triple(tr(R.string.ui_e2ee_online_b4832f), colors.statusRunning, colors.statusAccentText)
-            else -> Triple(tr(R.string.ui_e2ee_relay_f4718b), colors.statusRunning, colors.statusAccentText)
-        }
-        ConnectionStatus.Reconnecting -> Triple(tr(R.string.ui_reconnecting_e35d50), colors.statusWarning, colors.statusWarning)
-        ConnectionStatus.Connecting -> Triple(tr(R.string.ui_connecting_ee9ebe), colors.statusWarning, colors.muted)
-        ConnectionStatus.Unpaired -> Triple(tr(R.string.ui_not_connected_3d5257), colors.faint, colors.muted)
+    val (label, dotColor) = when (status) {
+        ConnectionStatus.Online -> tr(R.string.connection_online) to colors.statusRunning
+        ConnectionStatus.Reconnecting -> tr(R.string.ui_reconnecting_e35d50) to colors.statusWarning
+        ConnectionStatus.Connecting -> tr(R.string.ui_connecting_ee9ebe) to colors.statusWarning
+        ConnectionStatus.Unpaired -> tr(R.string.device_offline) to colors.faint
     }
-    val icon = when (status) {
-        ConnectionStatus.Unpaired -> AppIcons.Close
-        ConnectionStatus.Connecting, ConnectionStatus.Reconnecting -> AppIcons.Refresh
-        ConnectionStatus.Online -> when {
-            !isRemote -> AppIcons.Home
-            transportMode == TransportMode.WebRtcDirect -> AppIcons.Share
-            transportMode == TransportMode.WebRtcConnecting -> AppIcons.Refresh
-            else -> AppIcons.Send
+    val transition = rememberInfiniteTransition(label = "connection status")
+    val haloAlpha by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.28f,
+        animationSpec = infiniteRepeatable(tween(1300), RepeatMode.Reverse),
+        label = "connection status breathing",
+    )
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(colors.subtle)
+            .semantics(mergeDescendants = true) {}
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(14.dp).clip(CircleShape)
+                .background(dotColor.copy(alpha = if (status == ConnectionStatus.Unpaired) 0f else haloAlpha)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
         }
+        Text(label, color = colors.inkSoft, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
-    StatusPill(label, dot, text, icon)
 }
 
-@Composable
-internal fun StatusPill(text: String, dotColor: Color, iconColor: Color, icon: ImageVector = AppIcons.Check) {
-    val colors = LocalTokenFlyColors.current
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        Row(
-            modifier = Modifier
-                .heightIn(min = 40.dp)
-                .widthIn(min = 40.dp)
-                .clip(RoundedCornerShape(999.dp))
-                .background(colors.subtle)
-                .clickable(role = Role.Button) { expanded = true }
-                .semantics { contentDescription = text }
-                .padding(horizontal = 7.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = iconColor, modifier = Modifier.size(16.dp))
-            Box(Modifier.size(6.dp).clip(CircleShape).background(dotColor))
-        }
-        TokenFlyPopupMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            TokenFlyPopupRow(title = text, onClick = { expanded = false })
-        }
+internal fun connectionStatusLabel(status: ConnectionStatus, isRemote: Boolean, mode: TransportMode): String = when (status) {
+    ConnectionStatus.Online -> when {
+        !isRemote -> tr(R.string.ui_this_machine_is_online_880786)
+        mode == TransportMode.WebRtcDirect -> tr(R.string.ui_e2ee_direct_connection_4921e7)
+        mode == TransportMode.WebRtcConnecting -> tr(R.string.ui_e2ee_online_b4832f)
+        else -> tr(R.string.ui_e2ee_relay_f4718b)
     }
+    ConnectionStatus.Reconnecting -> tr(R.string.ui_reconnecting_e35d50)
+    ConnectionStatus.Connecting -> tr(R.string.ui_connecting_ee9ebe)
+    ConnectionStatus.Unpaired -> tr(R.string.device_offline)
 }
 
 @Composable

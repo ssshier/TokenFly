@@ -58,6 +58,12 @@ internal object AppIcons {
     val Folder: ImageVector
         @Composable get() = ImageVector.vectorResource(R.drawable.lucide_folder)
 
+    val GroupByAgent: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.lucide_bot)
+
+    val GroupByDirectory: ImageVector
+        @Composable get() = ImageVector.vectorResource(R.drawable.lucide_folder_tree)
+
     val Globe: ImageVector
         @Composable get() = ImageVector.vectorResource(R.drawable.lucide_globe)
 

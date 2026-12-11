@@ -16,16 +16,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -377,8 +379,8 @@ class UiRenderingTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("设备未在线 · 状态未更新").assertIsDisplayed()
-        composeRule.onNodeWithText("Codex CLI").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("正在重连…").assertIsDisplayed()
+        composeRule.onNodeWithText("demo").assertIsDisplayed()
         composeRule.onNodeWithText("Model A").assertIsDisplayed()
         composeRule.onNodeWithText("Medium").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("离线已禁用").assertIsDisplayed()
@@ -393,7 +395,7 @@ class UiRenderingTest {
         assertTrue(true)
     }
 
-    @Test fun defaultsToQrScanPairingAsDefaultAndAllowsManualFallback() {
+    @Test fun pairingUsesScannerAlbumAndRelayWithSeparateDevelopmentPage() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val model = TokenFlyViewModel(context)
 
@@ -403,16 +405,30 @@ class UiRenderingTest {
             }
         }
 
-        composeRule.onNodeWithContentDescription("切换主题，当前跟随系统").assertIsDisplayed().performClick()
-        composeRule.runOnIdle { assertEquals(ThemeMode.Dark, model.state.value.themeMode) }
-        composeRule.onNodeWithTag("pair_method_scan").assertIsSelected()
         composeRule.onNodeWithTag("qr_scan_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("pick_qr_image_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("connect_relay_domain_input").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("manual_qr_uri_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("development_connection_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("development_connection_screen").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithTag("qr_scan_panel").assertIsDisplayed()
+    }
 
-        composeRule.onNodeWithTag("pair_method_manual").performScrollTo().performClick()
-        composeRule.onNodeWithTag("pair_method_manual").assertIsSelected()
-        composeRule.onNodeWithTag("manual_qr_uri_input").performScrollTo().assertIsDisplayed()
+    @Test fun pairingShowsVerificationAndRequestsRegistrationOnlyWhenNeeded() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val model = TokenFlyViewModel(context)
+        var screenState by mutableStateOf(AppState(connection = ConnectionStatus.Connecting, isRemote = true, pendingVerificationCode = "123 456"))
+        composeRule.setContent { TokenFlyTheme { ConnectScreen(screenState, model) } }
+        composeRule.onNodeWithText("123 456").assertIsDisplayed()
+        composeRule.onNodeWithText("取消").assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag("qr_scan_panel").assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            screenState = AppState(error = "Registration required", pairingRegistrationRequired = true)
+        }
+        composeRule.onNodeWithTag("qr_scan_panel").assertIsDisplayed()
+        composeRule.onNodeWithTag("pairing_registration_token").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun decodesStandardAndInvertedPairingQrBitmaps() {
@@ -521,20 +537,18 @@ class UiRenderingTest {
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription("E2EE 直连").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("E2EE 直连").assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("Agent → 目录").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("E2EE 直连").assertDoesNotExist()
+        composeRule.onNodeWithTag("session_group_toggle").assertIsDisplayed()
         composeRule.onNodeWithText("Codex CLI").assertIsDisplayed()
         composeRule.onNodeWithText("ws-alpha (1)").assertIsDisplayed()
         composeRule.onNodeWithTag("session_list").performScrollToKey("sub:agent:pi|ws:/tmp/ws-beta")
         composeRule.onNodeWithText("Pi Agent").assertIsDisplayed()
         composeRule.onNodeWithText("ws-beta (1)").assertIsDisplayed()
         composeRule.onNodeWithTag("session_list").performScrollToKey("section_header")
-        composeRule.onNodeWithContentDescription("同步近30天会话").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("同步近30天会话").assertDoesNotExist()
 
         // Switch hierarchy direction Workdir -> Agent via toggle
-        composeRule.onNodeWithText("Agent → 目录").performClick()
-        composeRule.onNodeWithText("目录 → Agent").assertIsDisplayed()
+        composeRule.onNodeWithTag("session_group_toggle").performClick()
         composeRule.onNodeWithTag("session_list").performScrollToKey("group:workspace:/tmp/ws-alpha")
         composeRule.onNodeWithText("ws-alpha").assertIsDisplayed()
         composeRule.onNodeWithText("Codex CLI (1)").assertIsDisplayed()
@@ -547,10 +561,28 @@ class UiRenderingTest {
         composeRule.onNodeWithText("置顶").assertIsDisplayed()
 
         // Open multi-PC switcher from top pill
-        composeRule.onNodeWithContentDescription("主力 Mac，切换工作设备").performClick()
-        composeRule.onNodeWithText("切换工作 PC").assertIsDisplayed()
-        composeRule.onNode(hasText("台式工作站") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-        composeRule.onNode(hasText("+ 配对新 PC") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        composeRule.onNodeWithTag("session_list").performScrollToKey("env_strip")
+        composeRule.onNodeWithContentDescription("主力 Mac, 配对详情").performClick()
+        composeRule.onNodeWithText("配对详情").assertIsDisplayed()
+        composeRule.onNodeWithText("E2EE 直连").assertIsDisplayed()
+        composeRule.onNodeWithTag("current_connection_status").assertTextEquals("已连接").assertHasNoClickAction()
+        composeRule.onNodeWithText("检测连接").assertIsDisplayed()
+        composeRule.onNodeWithText("浏览工作区").assertIsDisplayed()
+        composeRule.onNode(hasText("台式工作站") and hasAnyAncestor(hasTestTag("paired_device_${pc2.deviceId}"))).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun connectionStatusDisplaysTheCurrentStateWithoutPretendingToBeAButton() {
+        var status by mutableStateOf(ConnectionStatus.Online)
+        composeRule.setContent {
+            TokenFlyTheme(ThemeMode.Light) { ConnectionBadge(status, Modifier.testTag("connection_status")) }
+        }
+        composeRule.onNodeWithTag("connection_status").assertTextEquals("已连接").assertHasNoClickAction()
+        composeRule.runOnIdle { status = ConnectionStatus.Reconnecting }
+        composeRule.onNodeWithTag("connection_status").assertTextEquals("正在重连…").assertHasNoClickAction()
+        composeRule.runOnIdle { status = ConnectionStatus.Connecting }
+        composeRule.onNodeWithTag("connection_status").assertTextEquals("连接中…").assertHasNoClickAction()
+        composeRule.runOnIdle { status = ConnectionStatus.Unpaired }
+        composeRule.onNodeWithTag("connection_status").assertTextEquals("未连接").assertHasNoClickAction()
     }
 
     @Test fun sessionCacheStoreEnforces30DayRetentionMergesDeltasAndShowsHistoryLoadTrigger() {

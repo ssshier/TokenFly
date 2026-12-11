@@ -65,23 +65,14 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BackIconButton(tr(R.string.ui_return_572cf4), { model.workspaceBack() })
-            Column(Modifier.weight(1f).heightIn(min = 48.dp).floatingSurface(CircleShape).padding(horizontal = 14.dp, vertical = 7.dp), verticalArrangement = Arrangement.Center) {
-                Text(
-                    text = workspace.filePath?.substringAfterLast('/') ?: activeRoot.substringAfterLast('/').ifEmpty { tr(R.string.ui_workspace_379798) },
-                    color = colors.ink,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = workspace.filePath ?: workspace.directory.ifEmpty { activeRoot.ifEmpty { tr(R.string.ui_authorized_root_directory_b93fe3) } },
-                    color = colors.muted,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            val headerPath = workspace.filePath ?: workspace.directory.ifBlank { activeRoot }
+            ContextHeaderTitle(
+                title = contextPathName(headerPath).ifBlank { tr(R.string.ui_workspace_379798) },
+                workspace = activeRoot,
+                deviceName = currentDeviceName(state),
+                connection = state.connection,
+                modifier = Modifier.weight(1f),
+            )
             IconButton(onClick = { pickingRoot = true }, modifier = Modifier.size(48.dp).floatingSurface(CircleShape).semantics { contentDescription = tr(R.string.ui_switch_directory_468e1c) }) {
                 WorkspaceGlyph(colors.statusAccentText)
             }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +59,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +98,6 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
     var searchQuery by remember { mutableStateOf("") }
     var newSessionSeed by remember { mutableStateOf<NewSessionSeed?>(null) }
     var showNativeSync by remember { mutableStateOf(false) }
-    var showDeviceSwitcher by remember { mutableStateOf(false) }
     var renamingDeviceId by remember { mutableStateOf<String?>(null) }
     val collapsedGroups = remember { mutableStateMapOf<String, Boolean>() }
     val drawer = rememberDrawerState(DrawerValue.Closed)
@@ -283,6 +285,8 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         model = model,
                         onRename = { renamingDeviceId = it },
                         onBackToSessions = { activeTab = HomeTab.Active },
+                        onAddDevice = { model.startAddDevice() },
+                        onSync = { showNativeSync = true; model.discoverNativeSessions(refresh = false) },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -322,9 +326,8 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             )
                             DeviceEnvPill(
                                 state = state,
-                                onClick = { showDeviceSwitcher = true },
+                                onClick = { activeTab = HomeTab.Devices },
                             )
-                            ConnectionBadge(state.connection, state.isRemote, state.transportMode)
                         }
                     }
 
@@ -389,28 +392,17 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 } else {
                                     SessionGroupBy.AgentWorkspace
                                 }
-                                Text(
-                                    text = state.sessionGroupBy.label,
-                                    color = colors.statusAccentText,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { model.setSessionGroupBy(nextGroupBy) }
-                                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                                )
                                 IconButton(
-                                    enabled = state.connection == ConnectionStatus.Online,
-                                    onClick = {
-                                        showNativeSync = true
-                                        model.discoverNativeSessions(refresh = false)
+                                    onClick = { model.setSessionGroupBy(nextGroupBy) },
+                                    modifier = Modifier.size(40.dp).testTag("session_group_toggle").semantics {
+                                        contentDescription = tr(R.string.group_switch_description, state.sessionGroupBy.label)
+                                        stateDescription = state.sessionGroupBy.label
                                     },
-                                    modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(
-                                        AppIcons.Refresh,
-                                        contentDescription = tr(R.string.ui_synchronize_sessions_in_the_past_days_07175c, state.retentionDays),
-                                        tint = if (state.connection == ConnectionStatus.Online) colors.ink else colors.faint,
+                                        if (state.sessionGroupBy == SessionGroupBy.AgentWorkspace) AppIcons.GroupByAgent else AppIcons.GroupByDirectory,
+                                        contentDescription = null,
+                                        tint = colors.statusAccentText,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }
@@ -442,7 +434,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                         text = when {
                                             searchQuery.isNotBlank() -> tr(R.string.ui_try_changing_keywords_or_clearing_agen_0885dc)
                                             activeTab == HomeTab.Archived -> tr(R.string.ui_archived_conversations_will_be_saved_h_639204)
-                                            else -> tr(R.string.ui_use_the_input_box_below_to_initiate_a_e9275f, state.retentionDays)
+                                            else -> tr(R.string.sessions_empty_hint)
                                         },
                                         color = colors.muted,
                                         fontSize = 13.sp,
@@ -586,16 +578,6 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(
-                            onClick = {
-                                showNativeSync = true
-                                model.discoverNativeSessions(refresh = false)
-                            },
-                            enabled = state.connection == ConnectionStatus.Online,
-                            modifier = Modifier.size(40.dp),
-                        ) {
-                            WaveformSyncGlyph(if (state.connection == ConnectionStatus.Online) colors.ink else colors.faint)
-                        }
-                        IconButton(
                             onClick = { searchVisible = !searchVisible },
                             modifier = Modifier.size(40.dp),
                         ) {
@@ -719,25 +701,6 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
         )
     }
 
-    if (showDeviceSwitcher) {
-        DeviceSwitcherDialog(
-            state = state,
-            onSwitch = { device ->
-                showDeviceSwitcher = false
-                model.switchDevice(device)
-            },
-            onAddDevice = {
-                showDeviceSwitcher = false
-                model.startAddDevice()
-            },
-            onRename = { id ->
-                showDeviceSwitcher = false
-                renamingDeviceId = id
-            },
-            onDismiss = { showDeviceSwitcher = false },
-        )
-    }
-
     renamingDeviceId?.let { targetId ->
         RenameDeviceDialog(
             initialName = state.deviceAliases[targetId].orEmpty(),
@@ -791,7 +754,7 @@ private fun DeviceEnvPill(
             .clip(CircleShape)
             .background(colors.subtle)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = tr(R.string.ui_switch_working_device_825461, label) }
+            .semantics { contentDescription = "$label, ${tr(R.string.pairing_details)}" }
             .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -998,80 +961,131 @@ private fun SessionSubgroupHeader(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DevicesPanel(
+internal fun DevicesPanel(
     state: AppState,
     model: TokenFlyViewModel,
     onRename: (String) -> Unit,
     onBackToSessions: () -> Unit,
+    onAddDevice: () -> Unit,
+    onSync: () -> Unit,
+    embedded: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTokenFlyColors.current
     Column(modifier = modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Spacer(Modifier.height(68.dp))
+        Spacer(Modifier.height(if (embedded) 8.dp else 68.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BackIconButton(tr(R.string.ui_return_to_session_acd04a), onBackToSessions)
-            Text(tr(R.string.ui_equipment_e15064), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            BackIconButton(tr(if (embedded) R.string.ui_return_572cf4 else R.string.ui_return_to_session_acd04a), onBackToSessions)
+            Text(tr(R.string.pairing_details), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
         }
-        Text(tr(R.string.ui_current_connection_e403ba), color = colors.muted, fontSize = 12.sp)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(colors.raisedSurface)
-                .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-                .padding(16.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else tr(R.string.ui_native_daemon_ecaef0),
-                    color = colors.ink,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 16.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f).padding(end = 8.dp),
-                )
-                ConnectionBadge(state.connection, state.isRemote, state.transportMode)
-            }
-            Spacer(Modifier.height(10.dp))
-            val workspaceName = state.workspace.ifEmpty { tr(R.string.ui_not_obtained_c9c37a) }
-            Text(tr(R.string.ui_workspace_7f2fa3, workspaceName), color = colors.muted, fontSize = 12.sp)
-            Text(
-                text = when {
-                    !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
-                    state.transportMode == TransportMode.WebRtcDirect -> tr(R.string.ui_transmission_channel_webrtc_lan_p2p_tu_74d7a7)
-                    state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
-                    else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
-                },
-                color = colors.muted,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            if (state.isRemote) {
-                Text(
-                    text = tr(R.string.ui_configurable_stun_across_network_conne_3f615b),
-                    color = colors.faint,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                IconButton(onClick = { model.openWorkspace() }, enabled = state.connection == ConnectionStatus.Online, modifier = Modifier.semantics { contentDescription = tr(R.string.ui_browse_workspace_a360c9) }) {
-                    WorkspaceGlyph(if (state.connection == ConnectionStatus.Online) colors.statusAccentText else colors.faint)
+        if (state.connection != ConnectionStatus.Unpaired) {
+            Text(tr(R.string.ui_current_connection_e403ba), color = colors.muted, fontSize = 12.sp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colors.raisedSurface)
+                    .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ConnectionBadge(state.connection, Modifier.testTag("current_connection_status"))
+                    Text(
+                        text = currentDeviceName(state),
+                        color = colors.ink,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 16.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                state.activeDeviceId?.let { activeId ->
-                    IconButton(onClick = { onRename(activeId) }) {
-                        Icon(AppIcons.Edit, contentDescription = tr(R.string.ui_rename_current_device_f6f8a7), tint = colors.inkSoft, modifier = Modifier.size(20.dp))
+                if (state.isRemote && state.connection == ConnectionStatus.Online) {
+                    Text(
+                        connectionStatusLabel(state.connection, state.isRemote, state.transportMode),
+                        color = colors.muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                val workspaceName = state.workspace.ifEmpty { tr(R.string.ui_not_obtained_c9c37a) }
+                Text(tr(R.string.ui_workspace_7f2fa3, workspaceName), color = colors.muted, fontSize = 12.sp)
+                Text(
+                    text = when {
+                        !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
+                        state.transportMode == TransportMode.WebRtcDirect -> tr(R.string.ui_transmission_channel_webrtc_lan_p2p_tu_74d7a7)
+                        state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
+                        else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
+                    },
+                    color = colors.muted,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                if (state.isRemote) {
+                    Text(
+                        text = tr(R.string.ui_configurable_stun_across_network_conne_3f615b),
+                        color = colors.faint,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                val actionColors = ButtonDefaults.textButtonColors(
+                    containerColor = colors.subtle,
+                    contentColor = colors.inkSoft,
+                    disabledContainerColor = colors.subtle.copy(alpha = 0.5f),
+                    disabledContentColor = colors.faint,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { model.checkConnection() },
+                        enabled = !state.checkingConnection && state.connection != ConnectionStatus.Connecting,
+                        shape = CircleShape, colors = actionColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        if (state.checkingConnection) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.faint)
+                        else Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr(if (state.checkingConnection) R.string.connection_checking else R.string.connection_check), fontSize = 12.sp)
+                    }
+                    TextButton(
+                        onClick = { model.openWorkspace() }, enabled = state.connection == ConnectionStatus.Online,
+                        shape = CircleShape, colors = actionColors,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Icon(AppIcons.Folder, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(tr(R.string.ui_browse_workspace_a360c9), fontSize = 12.sp)
+                    }
+                    state.activeDeviceId?.let { activeId ->
+                        TextButton(
+                            onClick = { onRename(activeId) }, shape = CircleShape, colors = actionColors,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Icon(AppIcons.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(tr(R.string.ui_rename_device_bcc7f3), fontSize = 12.sp)
+                        }
+                    }
+                    TextButton(
+                        onClick = { model.disconnect() }, enabled = !state.busy, shape = CircleShape,
+                        colors = ButtonDefaults.textButtonColors(containerColor = colors.errorSurface, contentColor = colors.errorText),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(tr(R.string.ui_disconnect_a33f38), fontSize = 12.sp)
                     }
                 }
-                TextButton(onClick = { model.disconnect() }, enabled = !state.busy) {
-                    Text(tr(R.string.ui_disconnect_a33f38), color = colors.errorText)
+                if (!embedded) {
+                    TextButton(onClick = onSync, enabled = state.connection == ConnectionStatus.Online) {
+                        Text(tr(R.string.connection_import_sessions), color = if (state.connection == ConnectionStatus.Online) colors.statusAccentText else colors.faint)
+                    }
                 }
             }
         }
@@ -1082,7 +1096,7 @@ private fun DevicesPanel(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(tr(R.string.ui_paired_pc_list_9eb1ca, state.pinnedDevices.size), color = colors.muted, fontSize = 12.sp)
-            IconButton(onClick = { model.startAddDevice() }) {
+            IconButton(onClick = onAddDevice) {
                 Icon(AppIcons.Add, contentDescription = tr(R.string.ui_pair_a_new_pc_c057e2), tint = colors.statusAccentText)
             }
         }
@@ -1095,12 +1109,16 @@ private fun DevicesPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .testTag("paired_device_${device.deviceId}")
                         .clip(RoundedCornerShape(14.dp))
                         .background(colors.raisedSurface)
                         .border(1.dp, if (isCurrent) colors.statusAccent else colors.border, RoundedCornerShape(14.dp))
                         .padding(14.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (isCurrent) {
+                            ConnectionBadge(state.connection)
+                        }
                         Column(Modifier.weight(1f)) {
                             Text(
                                 text = deviceDisplayName(device.deviceId, state.deviceAliases),
@@ -1118,9 +1136,6 @@ private fun DevicesPanel(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                        if (isCurrent) {
-                            StatusPill(tr(R.string.ui_currently_online_93fc63), colors.statusRunning, colors.statusAccentText)
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {

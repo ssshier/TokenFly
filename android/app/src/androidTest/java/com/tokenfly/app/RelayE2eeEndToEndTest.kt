@@ -49,6 +49,8 @@ class RelayE2eeEndToEndTest {
         val adminToken = invite.getString("adminToken")
 
         var androidSas: String? = null
+        var createdSessionId: String? = null
+        val operationSuffix = UUID.randomUUID().toString().replace("-", "")
         val client = RemoteClient(e2eeStore, relayIdentity)
         val pinned: PinnedDevice
         try {
@@ -81,10 +83,11 @@ class RelayE2eeEndToEndTest {
             pinned = pairJob.await()
 
             assertEquals("hello from remote workspace", client.file("README.txt"))
-            val created = client.create("codex", "android_create_01")
+            val created = client.create("codex", "android_create_$operationSuffix")
+            createdSessionId = created.id
             assertEquals("idle", created.status)
 
-            client.prompt(created.id, "android_prompt_01", "approval")
+            client.prompt(created.id, "android_prompt_$operationSuffix", "approval")
             var approvalSession: Session? = null
             repeat(40) {
                 val s = client.session(created.id)
@@ -118,7 +121,7 @@ class RelayE2eeEndToEndTest {
         try {
             reconnectClient.connect(pinned)
             val sessions = reconnectClient.sessions()
-            assertEquals(1, sessions.size)
+            assertTrue(sessions.any { it.id == createdSessionId })
         } finally {
             reconnectClient.close()
         }

@@ -436,4 +436,15 @@
     <string name="ui_files_a75bce">%1$s ファイル</string>
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">最初の 5000 行のみを表示</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[この行は切り詰められています]</string>
+    <string name="pairing_scan_hint">作業端末に表示されたペアリング用 QR コードをスキャンします。</string>
+    <string name="pairing_relay_address">リレーアドレス（任意）</string>
+    <string name="pairing_relay_hint">空欄の場合は QR コード内のアドレスを使用します。</string>
+    <string name="pairing_details">ペアリングの詳細</string>
+    <string name="connection_check">接続を確認</string>
+    <string name="connection_checking">確認中…</string>
+    <string name="connection_import_sessions">最近のセッションを同期</string>
+    <string name="group_switch_description">グループ表示を切り替え、現在：%1$s</string>
+    <string name="sessions_empty_hint">下からタスクを開始するか、デバイスの詳細で最近のセッションを同期します。</string>
+    <string name="device_offline">未接続</string>
+    <string name="connection_online">接続済み</string>
 </resources>

@@ -436,4 +436,15 @@
     <string name="ui_files_a75bce">%1$s 파일</string>
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">처음 5000개 행만 표시</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020…[이 줄은 잘렸습니다.]</string>
+    <string name="pairing_scan_hint">작업 기기 터미널의 페어링 QR 코드를 스캔하세요.</string>
+    <string name="pairing_relay_address">릴레이 주소 (선택 사항)</string>
+    <string name="pairing_relay_hint">비워 두면 QR 코드의 주소를 사용합니다.</string>
+    <string name="pairing_details">페어링 상세 정보</string>
+    <string name="connection_check">연결 확인</string>
+    <string name="connection_checking">확인 중…</string>
+    <string name="connection_import_sessions">최근 세션 동기화</string>
+    <string name="group_switch_description">그룹 방식 전환, 현재: %1$s</string>
+    <string name="sessions_empty_hint">아래에서 작업을 시작하거나 기기 상세 정보에서 최근 세션을 동기화하세요.</string>
+    <string name="device_offline">연결되지 않음</string>
+    <string name="connection_online">연결됨</string>
 </resources>

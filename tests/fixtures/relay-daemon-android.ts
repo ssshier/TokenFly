@@ -40,14 +40,12 @@ relay.server.listen(8792, '127.0.0.1', async () => {
   await relayClient.register(adminToken);
 
   const pendingList: HostPendingPairing[] = [];
-  const bridge = new DaemonRelayBridge({
-    manager,
-    pairing,
-    relayClient,
-    publicRelayUrl: 'ws://10.0.2.2:8792',
-    reconnectBaseMs: 25,
+  const createBridge = () => new DaemonRelayBridge({
+    manager, pairing, relayClient, publicRelayUrl: 'ws://10.0.2.2:8792', reconnectBaseMs: 25,
     onPendingPairing: (p) => pendingList.push(p),
   });
+  let bridge = createBridge();
+  let bridgeRunning = true;
   bridge.start();
 
   const control = createServer((req, res) => {
@@ -57,6 +55,23 @@ relay.server.listen(8792, '127.0.0.1', async () => {
       res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) });
       res.end(data);
     };
+
+    if (req.method === 'POST' && url.pathname === '/bridge/stop') {
+      if (bridgeRunning) bridge.close();
+      bridgeRunning = false;
+      sendJson(200, { running: false });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/bridge/start') {
+      if (!bridgeRunning) {
+        bridge = createBridge();
+        bridge.start();
+        bridgeRunning = true;
+      }
+      sendJson(200, { running: true });
+      return;
+    }
 
     if (req.method === 'POST' && url.pathname === '/invite') {
       const { qr, uri } = bridge.createPairingInvite();

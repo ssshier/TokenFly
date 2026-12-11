@@ -113,7 +113,9 @@ export TOKENFLY_RELEASE_KEY_ALIAS='<key-alias>'
 export TOKENFLY_RELEASE_KEY_PASSWORD='<key-password>'
 ```
 
-安装完成后，在手机端通过扫码或手动粘贴终端输出的 `tokenfly://pair?...` 链接即可完成配对；如需连接自定义域名中继，可在配对页或「设置 → 中继域名 (Relay)」中配置。
+安装完成后，在手机端扫描终端二维码或从相册选择二维码图片进行配对；如需连接自定义中继，可在配对页填写中继地址。中继需要首次注册时，输入注册令牌并重试配对。已连接过的工作设备会在应用回到前台或网络恢复后自动重连；主动断开后不会自动连接。连接状态、手动检测和近期会话同步位于设备的「配对详情」中。
+
+Debug 版的本机开发连接在当前应用进程中自动恢复，连接令牌不会为重启而保存。
 
 ## 测试与验证
 
@@ -133,6 +135,8 @@ node scripts/smoke-acp.ts pi
 cd android
 ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.tokenfly.app.UiRenderingTest
 ```
+
+需要验证真实中继重连时，先在另一个终端运行 `node tests/fixtures/relay-daemon-android.ts`，再运行 `./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.tokenfly.app.ConnectionRecoveryTest`。
 
 ## 安全与隐私边界
 

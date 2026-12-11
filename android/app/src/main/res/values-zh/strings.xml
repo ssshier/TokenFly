@@ -436,4 +436,15 @@
     <string name="ui_files_a75bce">%1$s 个文件</string>
     <string name="ui_show_only_first_5000_rows_e99b67" formatted="false">仅显示前 5000 行</string>
     <string name="ui_this_line_has_been_truncated_e4f095" formatted="false">\u0020… [该行已截断]</string>
+    <string name="pairing_scan_hint">扫描工作设备终端中的配对二维码。</string>
+    <string name="pairing_relay_address">中继地址（可选）</string>
+    <string name="pairing_relay_hint">留空时使用二维码中的地址。</string>
+    <string name="pairing_details">配对详情</string>
+    <string name="connection_check">检测连接</string>
+    <string name="connection_checking">检测中…</string>
+    <string name="connection_import_sessions">同步近期会话</string>
+    <string name="group_switch_description">切换分组方式，当前：%1$s</string>
+    <string name="sessions_empty_hint">在下方发起任务，或在设备详情中同步近期会话。</string>
+    <string name="device_offline">未连接</string>
+    <string name="connection_online">已连接</string>
 </resources>

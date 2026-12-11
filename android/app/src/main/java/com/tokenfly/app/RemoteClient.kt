@@ -359,7 +359,7 @@ internal class RemoteClient(
     }
 
     override suspend fun deviceInfo(): DeviceInfo =
-        SessionJsonParser.parseDeviceInfo(call("system.hello")).also { cachedWorkspace = it.workspace }
+        SessionJsonParser.parseDeviceInfo(call("system.hello", timeoutMs = 10_000L)).also { cachedWorkspace = it.workspace }
 
     override suspend fun agentOptions(agent: String, workspace: String?, refresh: Boolean): List<SessionConfigOption> {
         val params = JSONObject().put("agent", agent).put("refresh", refresh)
@@ -372,7 +372,7 @@ internal class RemoteClient(
     override suspend fun sessionsWithTombstones(sinceDeletedAt: Long): SessionSyncListResponse {
         val params = JSONObject()
         if (sinceDeletedAt > 0L) params.put("sinceDeletedAt", sinceDeletedAt)
-        return SessionJsonParser.parseSyncList(call("sessions.list", params))
+        return SessionJsonParser.parseSyncList(call("sessions.list", params, timeoutMs = 10_000L))
     }
 
     override suspend fun session(id: String): Session =
