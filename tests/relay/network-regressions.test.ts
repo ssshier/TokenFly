@@ -244,3 +244,124 @@ for (const multiplex of [true, false]) {
     assert.notEqual(replacement.getPhase(), 'closed');
   });
 }
+
+test('same-endpoint multiplex reconnect takes over a stale half-open host socket without orphaning the room', async (t) => {
+  const { relay, root } = await startRelay(t);
+  const host = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, RelayRoutingIdentity.temporary());
+  const intruder = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, RelayRoutingIdentity.temporary());
+  const phone = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, RelayRoutingIdentity.temporary());
+  await Promise.all([host.register(adminToken), intruder.register(adminToken), phone.register(adminToken)]);
+  const room = 'e'.repeat(32);
+
+  // Stale host multiplex socket joins the room while phone is online.
+  const staleMux = host.connectMultiplex();
+  staleMux.on('error', () => {});
+  t.after(() => staleMux.terminate());
+  await once(staleMux, 'open');
+  const staleHostOnline = once(staleMux, 'message');
+  staleMux.send(JSON.stringify({ type: 'join', roomId: room }));
+
+  const phoneSocket = await phone.connect(room, 'b');
+  phoneSocket.on('error', () => {});
+  t.after(() => phoneSocket.terminate());
+  const initialPhoneOnline = once(phoneSocket, 'message');
+  await Promise.all([staleHostOnline, initialPhoneOnline]);
+
+  // A different endpoint cannot hijack the occupied multiplex room.
+  const intruderMux = intruder.connectMultiplex();
+  intruderMux.on('error', () => {});
+  t.after(() => intruderMux.terminate());
+  await once(intruderMux, 'open');
+  const intruderDenied = once(intruderMux, 'message');
+  intruderMux.send(JSON.stringify({ type: 'join', roomId: room }));
+  assert.deepEqual(JSON.parse(String((await intruderDenied)[0])), { type: 'peer-unavailable', roomId: room });
+
+  // Same host reconnects with a fresh multiplex socket before Relay reaps staleMux.
+  const phoneControlEvents: string[] = [];
+  const phoneReadyAfterTakeover = new Promise<void>((resolve) => {
+    const onMessage = (data: unknown, isBinary: boolean) => {
+      if (isBinary) return;
+      const parsed = JSON.parse(String(data)) as { type?: string };
+      if (parsed.type) phoneControlEvents.push(parsed.type);
+      if (phoneControlEvents.length >= 2) {
+        phoneSocket.off('message', onMessage);
+        resolve();
+      }
+    };
+    phoneSocket.on('message', onMessage);
+  });
+
+  const staleClosed = once(staleMux, 'close');
+  const freshMux = host.connectMultiplex();
+  freshMux.on('error', () => {});
+  t.after(() => freshMux.terminate());
+  await once(freshMux, 'open');
+  const freshHostOnline = once(freshMux, 'message');
+  freshMux.send(JSON.stringify({ type: 'join', roomId: room }));
+
+  assert.deepEqual(JSON.parse(String((await freshHostOnline)[0])), { type: 'peer-online', roomId: room });
+  await Promise.all([staleClosed, phoneReadyAfterTakeover]);
+  assert.deepEqual(phoneControlEvents, ['peer-offline', 'peer-online']);
+
+  // Verify the replacement host socket owns the room and exchanges binary frames.
+  const payload = Buffer.from([1, 2, 3, 4]);
+  const receiveAtHost = once(freshMux, 'message');
+  phoneSocket.send(payload);
+  const [hostFrame, hostBinary] = await receiveAtHost as [Buffer, boolean];
+  assert.equal(hostBinary, true);
+  assert.deepEqual(hostFrame, Buffer.concat([Buffer.from(room, 'hex'), payload]));
+});
+
+test('same-endpoint room reconnect takes over a stale half-open phone socket without 409 conflict', async (t) => {
+  const { relay, root } = await startRelay(t);
+  const host = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, RelayRoutingIdentity.temporary());
+  const phone = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, RelayRoutingIdentity.temporary());
+  await Promise.all([host.register(adminToken), phone.register(adminToken)]);
+  const room = 'f'.repeat(32);
+
+  const mux = host.connectMultiplex();
+  mux.on('error', () => {});
+  t.after(() => mux.terminate());
+  await once(mux, 'open');
+  const hostOnline = once(mux, 'message');
+  mux.send(JSON.stringify({ type: 'join', roomId: room }));
+
+  const stalePhone = await phone.connect(room, 'b');
+  stalePhone.on('error', () => {});
+  t.after(() => stalePhone.terminate());
+  const stalePhoneOnline = once(stalePhone, 'message');
+  await Promise.all([hostOnline, stalePhoneOnline]);
+
+  // Same phone reconnects before Relay reaps stalePhone; should succeed without 409 and reset host cleanly.
+  const hostControlEvents: string[] = [];
+  const hostReadyAfterTakeover = new Promise<void>((resolve) => {
+    const onMessage = (data: unknown, isBinary: boolean) => {
+      if (isBinary) return;
+      const parsed = JSON.parse(String(data)) as { type?: string };
+      if (parsed.type) hostControlEvents.push(parsed.type);
+      if (hostControlEvents.length >= 2) {
+        mux.off('message', onMessage);
+        resolve();
+      }
+    };
+    mux.on('message', onMessage);
+  });
+
+  const stalePhoneClosed = once(stalePhone, 'close');
+  const freshPhone = await phone.connect(room, 'b');
+  freshPhone.on('error', () => {});
+  t.after(() => freshPhone.terminate());
+  const freshPhoneOnline = once(freshPhone, 'message');
+
+  assert.deepEqual(JSON.parse(String((await freshPhoneOnline)[0])), { type: 'peer-online' });
+  await Promise.all([stalePhoneClosed, hostReadyAfterTakeover]);
+  assert.deepEqual(hostControlEvents, ['peer-offline', 'peer-online']);
+
+  const payload = Buffer.from([9, 8, 7, 6]);
+  const receiveAtPhone = once(freshPhone, 'message');
+  mux.send(Buffer.concat([Buffer.from(room, 'hex'), payload]));
+  const [phoneFrame, phoneBinary] = await receiveAtPhone as [Buffer, boolean];
+  assert.equal(phoneBinary, true);
+  assert.deepEqual(phoneFrame, payload);
+});
+

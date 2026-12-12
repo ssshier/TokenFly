@@ -277,6 +277,7 @@ type RoomEntry = {
   socket: WebSocket | null;
   session: DaemonE2eeSession | null;
   reconnectTimer: NodeJS.Timeout | null;
+  muxRejoinTimer: NodeJS.Timeout | null;
   heartbeatTimer: NodeJS.Timeout | null;
   pongTimer: NodeJS.Timeout | null;
   awaitingPong: boolean;
@@ -455,6 +456,11 @@ export class DaemonRelayBridge {
         this.connectMultiplexSocket();
       } else if (this.muxSocket.readyState === WebSocket.OPEN) {
         this.probeMuxHeartbeat(this.muxSocket);
+        for (const entry of this.rooms.values()) {
+          if (!entry.closed) {
+            this.sendMuxControl({ type: 'join', roomId: entry.roomId });
+          }
+        }
       } else if (this.muxSocket.readyState === WebSocket.CLOSING || this.muxSocket.readyState === WebSocket.CLOSED) {
         this.muxSocket = null;
         this.connectMultiplexSocket();
@@ -521,6 +527,7 @@ export class DaemonRelayBridge {
       socket: null,
       session: null,
       reconnectTimer: null,
+      muxRejoinTimer: null,
       heartbeatTimer: null,
       pongTimer: null,
       awaitingPong: false,
@@ -664,6 +671,10 @@ export class DaemonRelayBridge {
       this.muxSocket = null;
       this.clearMuxHeartbeat();
       for (const entry of this.rooms.values()) {
+        if (entry.muxRejoinTimer) {
+          clearTimeout(entry.muxRejoinTimer);
+          entry.muxRejoinTimer = null;
+        }
         entry.session?.close();
         entry.session = null;
       }
@@ -743,6 +754,7 @@ export class DaemonRelayBridge {
     if (!entry) return;
     entry.closed = true;
     if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
+    if (entry.muxRejoinTimer) clearTimeout(entry.muxRejoinTimer);
     if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
     this.clearHeartbeat(entry);
     this.closeDirect(entry);
@@ -846,13 +858,40 @@ export class DaemonRelayBridge {
   private handleControlText(entry: RoomEntry, raw: string): void {
     try {
       const msg = JSON.parse(raw) as { type?: string };
+      if (msg.type === 'peer-online') {
+        if (entry.muxRejoinTimer) {
+          clearTimeout(entry.muxRejoinTimer);
+          entry.muxRejoinTimer = null;
+        }
+        if (!entry.session || entry.session.getPhase() !== 'handshake') {
+          entry.session?.close();
+          entry.session = this.openRoomSession(entry);
+        }
+        return;
+      }
       if (msg.type === 'peer-offline') {
+        if (entry.muxRejoinTimer) {
+          clearTimeout(entry.muxRejoinTimer);
+          entry.muxRejoinTimer = null;
+        }
         if (entry.mode === 'pairing' && entry.session?.getPhase() === 'authorized') {
           this.closeRoom(entry.roomId);
           return;
         }
         entry.session?.close();
         entry.session = this.openRoomSession(entry);
+        return;
+      }
+      if (msg.type === 'peer-unavailable' && this.useMultiplex && !entry.closed && (!entry.session || entry.session.getPhase() === 'handshake')) {
+        if (!entry.muxRejoinTimer) {
+          entry.muxRejoinTimer = setTimeout(() => {
+            entry.muxRejoinTimer = null;
+            if (!this.closed && !entry.closed && this.muxSocket?.readyState === WebSocket.OPEN) {
+              this.sendMuxControl({ type: 'join', roomId: entry.roomId });
+            }
+          }, 2_000);
+          entry.muxRejoinTimer.unref();
+        }
       }
     } catch {
       // Ignore unrecognized relay control messages.

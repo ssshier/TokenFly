@@ -959,13 +959,14 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
             const roomId = typeof ctrl.roomId === 'string' ? ctrl.roomId : '';
             if (!HEX_16.test(roomId)) return;
             if (ctrl.type === 'join') {
-              if (joinedRooms.has(roomId)) return;
-              if (joinedRooms.size >= MAX_MULTIPLEX_ROOMS) {
+              const room = rooms.get(roomId) ?? {};
+              if (joinedRooms.has(roomId) && room.a?.socket === client) return;
+              if (!joinedRooms.has(roomId) && joinedRooms.size >= MAX_MULTIPLEX_ROOMS) {
                 notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
                 return;
               }
-              const room = rooms.get(roomId) ?? {};
-              if ((room.a && room.a.socket !== client) || room.b?.endpointId === endpointId) {
+              const superseded = room.a && room.a.socket !== client ? room.a : undefined;
+              if ((superseded && superseded.endpointId !== endpointId) || room.b?.endpointId === endpointId) {
                 notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
                 return;
               }
@@ -973,7 +974,11 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
               room.a = selfParticipant;
               rooms.set(roomId, room);
               joinedRooms.add(roomId);
+              if (superseded) {
+                superseded.socket.terminate();
+              }
               if (room.b?.socket.readyState === WebSocket.OPEN) {
+                if (superseded) notifyParticipant(room.b, roomId, 'peer-offline');
                 notifyParticipant(selfParticipant, roomId, 'peer-online');
                 notifyParticipant(room.b, roomId, 'peer-online');
               }
@@ -1000,7 +1005,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           const roomId = buf.subarray(0, 16).toString('hex');
           if (!joinedRooms.has(roomId)) return;
           const room = rooms.get(roomId);
-          const destination = room?.b;
+          if (room?.a?.socket !== client) return;
+          const destination = room.b;
           if (!destination || destination.socket.readyState !== WebSocket.OPEN) {
             if (!isDroppedRoom(roomId)) {
               notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
@@ -1060,19 +1066,30 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       }
     }
     if (!authenticated) { deny(401, 'Unauthorized'); return; }
-    if (clients.size >= maxClients) { deny(503, 'Service Unavailable'); return; }
     const room = rooms.get(roomId) ?? {};
     const otherRole: Role = role === 'a' ? 'b' : 'a';
-    if (room[role] || room[otherRole]?.endpointId === endpointId) { deny(409, 'Conflict'); return; }
+    const existing = room[role];
+    if ((existing && existing.endpointId !== endpointId) || room[otherRole]?.endpointId === endpointId) { deny(409, 'Conflict'); return; }
+    if (clients.size >= maxClients && !existing) { deny(503, 'Service Unavailable'); return; }
     sockets.handleUpgrade(request, socket, head, (client) => {
+      const currentRoom = rooms.get(roomId) ?? {};
+      const superseded = currentRoom[role];
+      if ((superseded && superseded.endpointId !== endpointId) || currentRoom[otherRole]?.endpointId === endpointId) {
+        client.close(1008, 'Conflict');
+        return;
+      }
       clients.set(client, endpointId);
       identities.touchEndpoint(endpointId);
       droppedRooms.delete(roomId);
       const selfParticipant: RoomParticipant = { socket: client, endpointId, multiplexed: false };
-      room[role] = selfParticipant;
-      rooms.set(roomId, room);
-      const peer = room[otherRole];
+      currentRoom[role] = selfParticipant;
+      rooms.set(roomId, currentRoom);
+      if (superseded && superseded.socket !== client) {
+        superseded.socket.terminate();
+      }
+      const peer = currentRoom[otherRole];
       if (peer?.socket.readyState === WebSocket.OPEN) {
+        if (superseded) notifyParticipant(peer, roomId, 'peer-offline');
         notifyParticipant(selfParticipant, roomId, 'peer-online');
         notifyParticipant(peer, roomId, 'peer-online');
       }
@@ -1093,7 +1110,9 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         const now = clock.monotonic();
         if (now < frameWindow || now - frameWindow >= 10_000) { frameWindow = now; frameCount = 0; }
         if (++frameCount > maxFramesPer10s) { client.close(1008, 'Frame rate limit'); return; }
-        const destination = room[otherRole];
+        const activeRoom = rooms.get(roomId);
+        if (activeRoom?.[role]?.socket !== client) return;
+        const destination = activeRoom[otherRole];
         if (!destination || destination.socket.readyState !== WebSocket.OPEN) {
           if (!isDroppedRoom(roomId)) {
             notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
@@ -1109,12 +1128,15 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       client.on('close', () => {
         clearInterval(timer);
         clients.delete(client);
-        if (room[role]?.socket === client) delete room[role];
-        const destination = room[otherRole];
-        if (destination) notifyParticipant(destination, roomId, 'peer-offline');
-        if (!room.a && !room.b) {
-          rooms.delete(roomId);
-          recordDroppedRoom(roomId);
+        const activeRoom = rooms.get(roomId);
+        if (activeRoom?.[role]?.socket === client) {
+          delete activeRoom[role];
+          const destination = activeRoom[otherRole];
+          if (destination) notifyParticipant(destination, roomId, 'peer-offline');
+          if (!activeRoom.a && !activeRoom.b) {
+            rooms.delete(roomId);
+            recordDroppedRoom(roomId);
+          }
         }
       });
     });

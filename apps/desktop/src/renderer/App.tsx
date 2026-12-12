@@ -1855,22 +1855,39 @@ export function App() {
       {pairingOpen && (
         <div className="modal-backdrop" onClick={() => setPairingOpen(false)}>
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ fontWeight: 600, fontSize: 15 }}>{t(locale, 'pairingTitle')}</div>
+            <div className="pairing-modal-header">
+              <div className="pairing-modal-title">{t(locale, 'pairingTitle')}</div>
               <button className="icon-btn" onClick={() => setPairingOpen(false)}><X size={16} /></button>
             </div>
 
-            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-              {relayStatus.enabled
-                ? t(locale, 'relayOnline', {
-                    connected: relayStatus.connectedClients,
-                    direct: relayStatus.directClients,
-                  })
-                : t(locale, 'relayDisabled')}
+            <div className="pairing-status-card">
+              <div className="pairing-status-row">
+                <span className={`pairing-status-dot ${relayStatus.enabled ? 'online' : ''}`} />
+                <span>
+                  {relayStatus.enabled
+                    ? t(locale, 'relayOnline', {
+                        connected: relayStatus.connectedClients,
+                        direct: relayStatus.directClients,
+                      })
+                    : t(locale, 'relayDisabled')}
+                </span>
+              </div>
+              {relayStatus.enabled && (relayStatus.username || relayStatus.relayUrl) && (
+                <div className="pairing-account-meta">
+                  <span className="pairing-account-user" title={relayStatus.username || '-'}>
+                    {t(locale, 'relayAccountLabel')}: {relayStatus.username || '-'}
+                  </span>
+                  {relayStatus.relayUrl && (
+                    <span className="pairing-account-url" title={relayStatus.relayUrl}>
+                      {relayStatus.relayUrl}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {relayError && (
-              <div style={{ fontSize: 12, color: 'var(--danger)', background: 'var(--bg-subtle)', padding: '8px 10px', borderRadius: 10 }}>
+              <div className="pairing-error-box">
                 {relayError}
               </div>
             )}
@@ -1927,116 +1944,123 @@ export function App() {
                   />
                   <span>{t(locale, 'relayRememberLabel')}</span>
                 </label>
-                <button type="submit" className="btn-primary" disabled={relayBusy}>
+                <button type="submit" className="btn-primary pairing-primary-btn" disabled={relayBusy}>
                   {relayBusy ? t(locale, 'relayConnecting') : t(locale, 'relayConnectBtn')}
                 </button>
               </form>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
-                {(relayStatus.username || relayStatus.relayUrl) && (
-                  <div style={{ width: '100%', fontSize: 12, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', gap: 8, background: 'var(--bg-subtle)', padding: '7px 10px', borderRadius: 10 }}>
-                    <span>{t(locale, 'relayAccountLabel')}: {relayStatus.username || '-'}</span>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{relayStatus.relayUrl}</span>
+              <div className="pairing-qr-section">
+                {pairingQr && (
+                  <div className="pairing-qr-frame">
+                    <img src={pairingQr.qrDataUrl} alt="Pairing QR" className="pairing-qr-img" />
                   </div>
                 )}
-                {pairingQr ? (
-                  <img src={pairingQr.qrDataUrl} alt="Pairing QR" style={{ width: 220, height: 220, borderRadius: 14, border: '1px solid var(--border-light)' }} />
-                ) : (
-                  <button className="btn-primary" onClick={() => void handleGenerateQr()}>
-                    {t(locale, 'generateQr')}
+                <div className="pairing-actions-stack">
+                  <button className="btn-primary pairing-primary-btn" onClick={() => void handleGenerateQr()}>
+                    <QrCode size={14} />
+                    <span>{t(locale, 'generateQr')}</span>
                   </button>
-                )}
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
-                  {pairingQr && (
-                    <button className="btn-secondary" onClick={() => void handleGenerateQr()}>
-                      {t(locale, 'generateQr')}
+                  <div className="pairing-secondary-actions">
+                    <button className="btn-subtle" disabled={relayBusy} onClick={() => void handleDisconnectRelay(false)}>
+                      {t(locale, 'relayDisconnectBtn')}
                     </button>
-                  )}
-                  <button className="btn-secondary" disabled={relayBusy} onClick={() => void handleDisconnectRelay(false)}>
-                    {t(locale, 'relayDisconnectBtn')}
-                  </button>
-                  {relayStatus.hasSavedCredentials && (
-                    <button className="btn-secondary" disabled={relayBusy} onClick={() => void handleDisconnectRelay(true)}>
-                      {t(locale, 'relayForgetBtn')}
-                    </button>
-                  )}
+                    {relayStatus.hasSavedCredentials && (
+                      <button className="btn-danger-ghost" disabled={relayBusy} onClick={() => void handleDisconnectRelay(true)}>
+                        {t(locale, 'relayForgetBtn')}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
 
             {pendingPairings.length > 0 && client && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{t(locale, 'pendingPairings')}</div>
-                {pendingPairings.map((p) => (
-                  <div key={p.pendingId} style={{ padding: 10, background: 'var(--bg-subtle)', borderRadius: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <div>
-                      <div style={{ fontWeight: 500 }}>{p.clientName}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        {t(locale, 'verifyCode')}: {p.verificationCode}
+              <div className="pairing-section">
+                <div className="pairing-section-title">{t(locale, 'pendingPairings')}</div>
+                <div className="pairing-device-list">
+                  {pendingPairings.map((p) => (
+                    <div key={p.pendingId} className="pairing-device-row">
+                      <div className="pairing-device-info">
+                        <span className="pairing-device-icon"><Smartphone size={14} /></span>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="pairing-device-name">{p.clientName}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                            {t(locale, 'verifyCode')}: {p.verificationCode}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                        <button
+                          className="btn-primary"
+                          onClick={() => {
+                            setRelayError(null);
+                            void client.acceptPairing(p.pendingId)
+                              .then(() => {
+                                setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
+                                return client.listClients().then((r) => setPairedClients(r.clients));
+                              })
+                              .catch((err) => {
+                                setRelayError(err instanceof Error ? err.message : 'Failed to accept pairing');
+                                void client.listPendingPairings().then((r) => setPendingPairings(r.pending)).catch(() => {});
+                              });
+                          }}
+                        >
+                          {t(locale, 'allow')}
+                        </button>
+                        <button
+                          className="btn-subtle"
+                          onClick={() => {
+                            setRelayError(null);
+                            void client.rejectPairing(p.pendingId)
+                              .then(() => {
+                                setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
+                              })
+                              .catch((err) => {
+                                setRelayError(err instanceof Error ? err.message : 'Failed to reject pairing');
+                              });
+                          }}
+                        >
+                          {t(locale, 'reject')}
+                        </button>
                       </div>
                     </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        className="btn-primary"
-                        onClick={() => {
-                          setRelayError(null);
-                          void client.acceptPairing(p.pendingId)
-                            .then(() => {
-                              setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
-                              return client.listClients().then((r) => setPairedClients(r.clients));
-                            })
-                            .catch((err) => {
-                              setRelayError(err instanceof Error ? err.message : 'Failed to accept pairing');
-                              void client.listPendingPairings().then((r) => setPendingPairings(r.pending)).catch(() => {});
-                            });
-                        }}
-                      >
-                        {t(locale, 'allow')}
-                      </button>
-                      <button
-                        className="btn-secondary"
-                        onClick={() => {
-                          setRelayError(null);
-                          void client.rejectPairing(p.pendingId)
-                            .then(() => {
-                              setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
-                            })
-                            .catch((err) => {
-                              setRelayError(err instanceof Error ? err.message : 'Failed to reject pairing');
-                            });
-                        }}
-                      >
-                        {t(locale, 'reject')}
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
 
             {pairedClients.length > 0 && client && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600 }}>{t(locale, 'pairedDevices')}</div>
-                {pairedClients.map((c) => (
-                  <div key={c.clientId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
-                    <span>{c.clientName} {c.revokedAt ? `(${t(locale, 'revoked')})` : ''}</span>
-                    {!c.revokedAt && (
-                      <button
-                        className="btn-secondary"
-                        onClick={() => {
-                          setRelayError(null);
-                          void client.revokeClient(c.clientId)
-                            .then(() => client.listClients().then((r) => setPairedClients(r.clients)))
-                            .catch((err) => {
-                              setRelayError(err instanceof Error ? err.message : 'Failed to revoke device');
-                            });
-                        }}
-                      >
-                        {t(locale, 'revoke')}
-                      </button>
-                    )}
-                  </div>
-                ))}
+              <div className="pairing-section">
+                <div className="pairing-section-title">{t(locale, 'pairedDevices')}</div>
+                <div className="pairing-device-list">
+                  {[...pairedClients]
+                    .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)))
+                    .map((c) => (
+                      <div key={c.clientId} className={`pairing-device-row ${c.revokedAt ? 'revoked' : ''}`}>
+                        <div className="pairing-device-info">
+                          <span className="pairing-device-icon"><Smartphone size={14} /></span>
+                          <span className="pairing-device-name" title={c.clientName}>{c.clientName}</span>
+                        </div>
+                        {c.revokedAt ? (
+                          <span className="pairing-revoked-badge">{t(locale, 'revoked')}</span>
+                        ) : (
+                          <button
+                            className="btn-danger-ghost"
+                            onClick={() => {
+                              setRelayError(null);
+                              void client.revokeClient(c.clientId)
+                                .then(() => client.listClients().then((r) => setPairedClients(r.clients)))
+                                .catch((err) => {
+                                  setRelayError(err instanceof Error ? err.message : 'Failed to revoke device');
+                                });
+                            }}
+                          >
+                            {t(locale, 'revoke')}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                </div>
               </div>
             )}
           </div>
