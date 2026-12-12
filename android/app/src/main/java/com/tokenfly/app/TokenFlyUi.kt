@@ -122,7 +122,9 @@ internal fun ConnectionBadge(
 internal fun connectionStatusLabel(status: ConnectionStatus, isRemote: Boolean, mode: TransportMode): String = when (status) {
     ConnectionStatus.Online -> when {
         !isRemote -> tr(R.string.ui_this_machine_is_online_880786)
-        mode == TransportMode.WebRtcDirect -> tr(R.string.ui_e2ee_direct_connection_4921e7)
+        mode == TransportMode.WebRtcLan -> "${tr(R.string.ui_e2ee_direct_connection_4921e7)} (LAN)"
+        mode == TransportMode.WebRtcP2p -> "${tr(R.string.ui_e2ee_direct_connection_4921e7)} (P2P)"
+        mode == TransportMode.WebRtcTurn -> "${tr(R.string.ui_e2ee_direct_connection_4921e7)} (TURN)"
         mode == TransportMode.WebRtcConnecting -> tr(R.string.ui_e2ee_online_b4832f)
         else -> tr(R.string.ui_e2ee_relay_f4718b)
     }

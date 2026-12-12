@@ -188,7 +188,11 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   assert.equal(disableAlice.status, 200);
   await wsClosed;
 
-  await assert.rejects(() => phoneClient.connect(room, 'b'), /401/);
+  const disabledWs = await phoneClient.connect(room, 'b');
+  disabledWs.on('error', () => {});
+  const [, disabledRes] = await once(disabledWs, 'unexpected-response') as [unknown, { statusCode: number }];
+  disabledWs.terminate();
+  assert.equal(disabledRes.statusCode, 401);
 
   // Admin can delete Alice permanently.
   const delAlice = await fetch(`${root}/api/v1/admin/accounts/${aliceId}`, {

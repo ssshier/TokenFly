@@ -8,6 +8,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  powerMonitor,
   powerSaveBlocker,
   shell,
   Tray,
@@ -182,6 +183,18 @@ app.whenReady().then(async () => {
   }
 
   createMainWindow();
+
+  const triggerRelayWakeReconnect = () => {
+    const conn = coreManager.getConnection();
+    if (!conn) return;
+    void fetch(`http://127.0.0.1:${conn.port}/api/relay/reconnect`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${conn.token}`, 'content-type': 'application/json' },
+      body: '{}',
+    }).catch(() => {});
+  };
+  powerMonitor.on('resume', triggerRelayWakeReconnect);
+  powerMonitor.on('unlock-screen', triggerRelayWakeReconnect);
 
   app.on('activate', () => {
     if (!mainWindow) createMainWindow();

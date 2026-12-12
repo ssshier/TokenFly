@@ -342,6 +342,23 @@ try {
   })()`);
   await waitFor(`!document.querySelector('#console-view').classList.contains('hidden') && Number(document.querySelector('#kpi-accounts').textContent) >= 2`, 'relay console login and statistics');
   assert.equal(await evaluate(`document.querySelector('#relay-id-text').textContent`), relay.relayId);
+  await evaluate(`document.querySelector('[data-tab="ice-config"]').click()`);
+  await evaluate(`(() => {
+    document.querySelector('#ice-stun-urls').value = ${JSON.stringify('stun:one.example.test:3478\nstun:two.example.test:3478')};
+    document.querySelector('#ice-default-stun').checked = false;
+    const mode = document.querySelector('#ice-turn-mode');
+    mode.value = 'coturn_hmac'; mode.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector('#ice-turn-urls').value = 'turn:turn.example.test:3478?transport=udp';
+    document.querySelector('#ice-turn-secret').value = 'fixture-coturn-secret';
+    document.querySelector('#ice-config-form').requestSubmit();
+  })()`);
+  await waitFor(`document.querySelector('#toast').textContent.includes('ICE / TURN 配置已保存')`, 'ICE configuration save');
+  const iceConfig = await (await fetch(`${relayUrl}/api/v1/admin/ice-config`, { headers: { authorization: `Bearer ${admin.token}` } })).json();
+  assert.deepEqual(iceConfig.config.stunUrls, ['stun:one.example.test:3478', 'stun:two.example.test:3478']);
+  assert.equal(iceConfig.config.enableDefaultStun, false);
+  assert.equal(iceConfig.config.turn.mode, 'coturn_hmac');
+  assert.equal(iceConfig.config.turn.hasSharedSecret, true);
+  assert.ok(!JSON.stringify(iceConfig).includes('fixture-coturn-secret'));
   const initialTheme = await evaluate(`document.documentElement.dataset.theme`);
   await evaluate(`document.querySelector('#theme-toggle').click()`);
   assert.notEqual(await evaluate(`document.documentElement.dataset.theme`), initialTheme);

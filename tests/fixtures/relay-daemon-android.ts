@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { DaemonRelayBridge, type HostPendingPairing } from '../../apps/tokenfly/src/relay-bridge.ts';
 import { renderPairingQrPng } from '../../apps/tokenfly/src/qr-terminal.ts';
@@ -30,6 +31,13 @@ const manager = new SessionManager({
 const adminToken = 'e'.repeat(64);
 const androidRelayHost = process.env.TOKENFLY_ANDROID_FIXTURE_HOST ?? '10.0.2.2';
 const relay = createAuthenticatedDevelopmentRelay({ adminToken });
+const relayConnections = new Set<Socket>();
+let relayOffline = false;
+relay.server.on('connection', (socket) => {
+  if (relayOffline) { socket.destroy(); return; }
+  relayConnections.add(socket);
+  socket.once('close', () => relayConnections.delete(socket));
+});
 relay.server.listen(8792, '127.0.0.1', async () => {
   const daemonIdentity = loadOrCreateDaemonIdentity({ allowEphemeral: true });
   const store = new PairingStore();
@@ -58,6 +66,24 @@ relay.server.listen(8792, '127.0.0.1', async () => {
       res.writeHead(status, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(data) });
       res.end(data);
     };
+
+    if (req.method === 'POST' && url.pathname === '/relay/offline') {
+      relayOffline = true;
+      for (const socket of relayConnections) socket.destroy();
+      sendJson(200, { offline: true });
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/relay/online') {
+      relayOffline = false;
+      sendJson(200, { offline: false });
+      return;
+    }
+
+    if (req.method === 'GET' && url.pathname === '/bridge/status') {
+      sendJson(200, bridge.getStatus());
+      return;
+    }
 
     if (req.method === 'POST' && url.pathname === '/bridge/stop') {
       if (bridgeRunning) bridge.close();

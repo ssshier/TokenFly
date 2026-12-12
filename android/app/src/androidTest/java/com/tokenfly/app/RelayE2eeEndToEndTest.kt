@@ -2,9 +2,12 @@ package com.tokenfly.app
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -33,6 +36,67 @@ class RelayE2eeEndToEndTest {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         for (alias in relayAliases) {
             if (ks.containsAlias(alias)) ks.deleteEntry(alias)
+        }
+    }
+
+    @Test fun oneScanUpgradesToEncryptedWebRtc() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(context.noBackupFilesDir, "webrtc-relay-test-${UUID.randomUUID()}")
+        val e2eeStore = E2eeKeyStore(dir, "tokenfly.e2ee.test.${UUID.randomUUID()}")
+        keyStores.add(e2eeStore to dir)
+        val alias = "tokenfly.relay.test.${UUID.randomUUID()}".also { relayAliases.add(it) }
+        val client = RemoteClient(e2eeStore, RelayIdentity(alias), context = context, enableDirectWebRtc = true, transportPolicy = TransportPolicy.DirectOnly)
+        try {
+            val qr = PairingQrParser.parse(http("POST", "/one-scan-invite").getString("qrUri"))
+            client.pair(qr, null, "WebRTC test") {}
+            assertTrue(client.deviceInfo().supportsTrickleIce)
+            val mode = withTimeout(20_000L) {
+                client.transportMode.first { it in setOf(TransportMode.WebRtcLan, TransportMode.WebRtcP2p, TransportMode.WebRtcTurn) }
+            }
+            assertTrue("Unexpected transport: $mode", mode != TransportMode.Relay)
+            http("POST", "/relay/offline")
+            delay(250)
+            // The already authorized direct channel must remain usable without the relay.
+            client.sessions()
+            http("POST", "/relay/online")
+            withTimeout(20_000L) {
+                while (http("GET", "/bridge/status").optInt("connectedClients") < 1) delay(100)
+            }
+            // Closing the direct channel now must leave the recovered encrypted relay usable.
+            client.setTransportPolicy(TransportPolicy.RelayOnly)
+            client.sessions()
+            Unit
+        } finally {
+            runCatching { http("POST", "/relay/online") }
+            client.close()
+        }
+    }
+
+    @Test fun switchingToRelayOnlyDuringOutageReportsDisconnect() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val dir = File(context.noBackupFilesDir, "webrtc-policy-test-${UUID.randomUUID()}")
+        val e2eeStore = E2eeKeyStore(dir, "tokenfly.e2ee.test.${UUID.randomUUID()}")
+        keyStores.add(e2eeStore to dir)
+        val alias = "tokenfly.relay.test.${UUID.randomUUID()}".also { relayAliases.add(it) }
+        val disconnected = CompletableDeferred<String>()
+        val client = RemoteClient(e2eeStore, RelayIdentity(alias), context = context, enableDirectWebRtc = true) {
+            disconnected.complete(it)
+        }
+        try {
+            val qr = PairingQrParser.parse(http("POST", "/one-scan-invite").getString("qrUri"))
+            client.pair(qr, null, "WebRTC policy test") {}
+            withTimeout(20_000L) {
+                client.transportMode.first { it in setOf(TransportMode.WebRtcLan, TransportMode.WebRtcP2p, TransportMode.WebRtcTurn) }
+            }
+            http("POST", "/relay/offline")
+            delay(500)
+            client.sessions()
+            client.setTransportPolicy(TransportPolicy.RelayOnly)
+            assertTrue(withTimeout(5_000L) { disconnected.await() }.isNotBlank())
+            assertTrue(!client.isTransportHealthy())
+        } finally {
+            runCatching { http("POST", "/relay/online") }
+            client.close()
         }
     }
 

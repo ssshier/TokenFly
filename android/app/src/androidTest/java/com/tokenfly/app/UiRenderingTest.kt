@@ -590,7 +590,7 @@ class UiRenderingTest {
             val live by model.state.collectAsState()
             val merged = AppState(
                 connection = ConnectionStatus.Online,
-                transportMode = TransportMode.WebRtcDirect,
+                transportMode = TransportMode.WebRtcLan,
                 isRemote = true,
                 activeDeviceId = pc1.deviceId,
                 pinnedDevices = listOf(pc1, pc2),
@@ -637,7 +637,7 @@ class UiRenderingTest {
         composeRule.onNodeWithTag("session_list").performScrollToKey("env_strip")
         composeRule.onNodeWithContentDescription("主力 Mac, 配对详情").performClick()
         composeRule.onNodeWithText("配对详情").assertIsDisplayed()
-        composeRule.onNodeWithText("E2EE 直连").assertIsDisplayed()
+        composeRule.onNodeWithText("E2EE 直连 (LAN)").assertIsDisplayed()
         composeRule.onNodeWithTag("current_connection_status").assertTextEquals("已连接").assertHasNoClickAction()
         val currentName = composeRule.onNodeWithTag("current_connection_name").fetchSemanticsNode().boundsInRoot
         val currentStatus = composeRule.onNodeWithTag("current_connection_status").fetchSemanticsNode().boundsInRoot
@@ -729,7 +729,7 @@ class UiRenderingTest {
         val pc1 = PinnedDevice("a".repeat(32), ByteArray(32), "wss://relay1.example.com", "b".repeat(32), "c".repeat(32), 0L)
         val settingsState = AppState(
             connection = ConnectionStatus.Online,
-            transportMode = TransportMode.WebRtcDirect,
+            transportMode = TransportMode.WebRtcP2p,
             isRemote = true,
             activeDeviceId = pc1.deviceId,
             pinnedDevices = listOf(pc1),

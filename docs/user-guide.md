@@ -110,7 +110,9 @@ url = "https://relay.example.com"
 
 OpenCode 默认通过 `opencode acp` 启动；如果桌面进程找不到可执行文件，可设置 `OPENCODE_BIN` 为绝对路径后重新启动桌面应用。执行核心会在常见用户 CLI 目录和 PATH 中查找 OpenCode。模型服务商的常用环境变量会传给 Agent；其他变量可通过 `TOKENFLY_FORWARD_ENV=VAR1,VAR2` 显式追加。`TOKENFLY_*` 变量不会透传给 Agent 子进程。
 
-需要 TURN 时，可在工作电脑配置 `TOKENFLY_STUN_URLS` 和 `TOKENFLY_TURN_URLS`（多个地址用逗号分隔），或使用对应的 `[webrtc]` 字段。TURN 凭据选择下列一种，不可同时设置：
+管理员可在中继控制台集中配置 STUN 和 TURN；工作电脑有本地 ICE 配置时优先使用本地配置。手机网络设置可选择自动、仅中继或仅直连（禁用 TURN，直连失败仍回退中继）。
+
+也可在工作电脑配置 `TOKENFLY_STUN_URLS` 和 `TOKENFLY_TURN_URLS`（多个地址用逗号分隔），或使用对应的 `[webrtc]` 字段。TURN 凭据选择下列一种，不可同时设置：
 
 - `TOKENFLY_TURN_SECRET`：与 coturn 的共享密钥配合生成短期凭据；`TOKENFLY_TURN_TTL_SECONDS` 可设置有效期。
 - `TOKENFLY_TURN_USERNAME` 和 `TOKENFLY_TURN_PASSWORD`：成对配置的静态凭据。

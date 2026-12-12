@@ -1059,7 +1059,9 @@ internal fun DevicesPanel(
                 Text(
                     text = when {
                         !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
-                        state.transportMode == TransportMode.WebRtcDirect -> tr(R.string.ui_transmission_channel_webrtc_lan_p2p_tu_74d7a7)
+                        state.transportMode == TransportMode.WebRtcLan -> "WebRTC 直连 (LAN)"
+                        state.transportMode == TransportMode.WebRtcP2p -> "WebRTC 直连 (P2P)"
+                        state.transportMode == TransportMode.WebRtcTurn -> "WebRTC 转发 (TURN)"
                         state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
                         else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
                     },

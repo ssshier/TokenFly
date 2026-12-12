@@ -16,6 +16,18 @@ export interface IceMintingConfig {
   readonly turnTtlSeconds: number;
 }
 
+export const DEFAULT_PUBLIC_STUN_URLS: readonly string[] = [
+  'stun:stun.cloudflare.com:3478',
+  'stun:stun.l.google.com:19302',
+];
+
+/** Excludes TURN on the host as well as the initiating client. */
+export function withoutTurnServers(servers: readonly WebRtcIceServer[]): WebRtcIceServer[] {
+  return servers.flatMap((server) => {
+    const urls = server.urls.filter((url) => /^stun:/i.test(url));
+    return urls.length > 0 ? [{ urls }] : [];
+  });
+}
 const DEFAULT_TURN_TTL_SECONDS = 300;
 const MIN_TURN_TTL_SECONDS = 60;
 const MAX_TURN_TTL_SECONDS = 3600;
@@ -173,16 +185,25 @@ export class WebRtcAcceptor {
   private readonly peer: PeerConnection;
   private readonly onFrame: (frame: Buffer) => void;
   private readonly onClose: () => void;
+  private readonly onLocalCandidate?: (candidate: string, mid: string) => void;
   private cancelGathering?: () => void;
 
   private constructor(
     peer: PeerConnection,
     onFrame: (frame: Buffer) => void,
     onClose: () => void,
+    onLocalCandidate?: (candidate: string, mid: string) => void,
   ) {
     this.peer = peer;
     this.onFrame = onFrame;
     this.onClose = onClose;
+    this.onLocalCandidate = onLocalCandidate;
+    if (onLocalCandidate) {
+      peer.onLocalCandidate((candidate, mid) => {
+        if (this.closed || !candidate) return;
+        try { this.onLocalCandidate?.(candidate, mid || '0'); } catch { /* ignore */ }
+      });
+    }
     peer.onDataChannel((channel) => {
       if (this.closed || this.channel || channel.getLabel() !== CHANNEL_LABEL) {
         channel.close();
@@ -205,10 +226,11 @@ export class WebRtcAcceptor {
     iceServers: WebRtcIceServer[],
     onFrame: (frame: Buffer) => void,
     onClose: () => void,
+    onLocalCandidate?: (candidate: string, mid: string) => void,
   ): Promise<WebRtcAcceptor> {
     nativeRtc ??= await import('node-datachannel');
     const connection = new nativeRtc.default.PeerConnection('tokenfly', { iceServers: nativeIceServers(iceServers), maxMessageSize: 64 * 1024 });
-    return new WebRtcAcceptor(connection, onFrame, onClose);
+    return new WebRtcAcceptor(connection, onFrame, onClose, onLocalCandidate);
   }
 
   async accept(offer: string, timeoutMs = 15_000): Promise<string> {
@@ -232,6 +254,57 @@ export class WebRtcAcceptor {
       throw error;
     } finally {
       this.cancelGathering = undefined;
+    }
+  }
+
+  /** Trickle ICE accept: returns Answer SDP immediately while streaming local candidates via onLocalCandidate. */
+  async acceptTrickle(offer: string, timeoutMs = 5_000): Promise<string> {
+    validateSdp(offer);
+    if (this.closed) throw new Error('WebRTC peer is closed');
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        let settled = false;
+        const done = (fn: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          fn();
+        };
+        const timer = setTimeout(() => done(() => reject(new Error('WebRTC local answer timed out'))), timeoutMs);
+        timer.unref();
+        this.cancelGathering = () => done(() => reject(new Error('WebRTC peer closed')));
+        this.peer.onLocalDescription((sdp, type) => {
+          if (type !== 'answer') return;
+          done(() => {
+            try { validateSdp(sdp); resolve(sdp); } catch (error) { reject(error); }
+          });
+        });
+        try {
+          this.peer.setRemoteDescription(offer, 'offer');
+          const immediate = this.peer.localDescription()?.sdp;
+          if (immediate && immediate.startsWith('v=0')) {
+            done(() => {
+              try { validateSdp(immediate); resolve(immediate); } catch (error) { reject(error); }
+            });
+          }
+        } catch (error) {
+          done(() => reject(error));
+        }
+      });
+    } catch (error) {
+      this.close();
+      throw error;
+    } finally {
+      this.cancelGathering = undefined;
+    }
+  }
+
+  addRemoteCandidate(candidate: string, mid = '0'): void {
+    if (this.closed || !candidate.trim()) return;
+    try {
+      this.peer.addRemoteCandidate(candidate, mid || '0');
+    } catch {
+      // Ignore late or malformed trickle candidates without tearing down an active negotiation.
     }
   }
 

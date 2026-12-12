@@ -22,7 +22,12 @@ test('relay clients pin the relay identity and authenticate an opaque two-endpoi
   await assert.rejects(untrusted.register(token), /identity does not match/);
   const aClient = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, a);
   const bClient = new AuthenticatedDevelopmentRelayClient(root, relay.relayId, b);
-  await assert.rejects(aClient.connect('a'.repeat(32), 'a'), /401/);
+  const unregisteredWs = await aClient.connect('a'.repeat(32), 'a');
+  unregisteredWs.on('error', () => {});
+  const [, unregisteredRes] = await once(unregisteredWs, 'unexpected-response') as [unknown, { statusCode: number }];
+  unregisteredWs.terminate();
+  assert.equal(unregisteredRes.statusCode, 401);
+  await assert.rejects(aClient.connect('a'.repeat(32), 'a', { useLegacyChallenge: true }), /401/);
   await aClient.register(token);
   await bClient.register(token);
   await aClient.register(token); // Re-registration with the same key is idempotent.

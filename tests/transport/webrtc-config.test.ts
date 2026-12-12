@@ -1,7 +1,21 @@
 import { createHmac } from 'node:crypto';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mintIceServers, nativeIceServers, parseIceEnv, parseIceServers, validateSdp } from '../../packages/transport/src/webrtc.ts';
+import { mintIceServers, nativeIceServers, parseIceEnv, parseIceServers, validateSdp, withoutTurnServers } from '../../packages/transport/src/webrtc.ts';
+import { parseRemoteRequest } from '../../packages/protocol/src/remote-rpc.ts';
+
+test('direct-only signaling removes TURN on the host and validates the policy flag', () => {
+  assert.deepEqual(withoutTurnServers([
+    { urls: ['stun:stun.example.com:3478', 'turn:turn.example.com:3478'], username: 'user', credential: 'secret' },
+    { urls: ['turns:turn.example.com:5349?transport=tcp'], username: 'user', credential: 'secret' },
+  ]), [{ urls: ['stun:stun.example.com:3478'] }]);
+  const request = (directOnly: unknown) => Buffer.from(JSON.stringify({
+    kind: 'request', requestId: 'direct_only_1', method: 'transport.webrtcOffer',
+    params: { sdp: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n', directOnly },
+  }));
+  assert.equal(parseRemoteRequest(request(true)).params.directOnly, true);
+  assert.throws(() => parseRemoteRequest(request('true')), /direct-only flag/i);
+});
 
 test('parseIceServers and nativeIceServers support STUN and self-hosted coturn TURN/TURNS', () => {
   assert.deepEqual(parseIceServers(undefined), []);

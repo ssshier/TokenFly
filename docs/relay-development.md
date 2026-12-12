@@ -50,6 +50,12 @@ curl --fail --show-error https://relay.example.com/healthz
 
 `TOKENFLY_RELAY_TRUSTED_PROXY_IPS` 接受逗号分隔的**精确 IP 地址**，只信任直接连接中继的代理。中继从可信代理读取 `CF-Connecting-IP` 或 `X-Forwarded-For` 来计算客户端限流；未信任时使用直接连接方 IP，多个用户可能共享同一限额。Caddy 与中继位于不同容器时，`127.0.0.1` 通常不是 Caddy 的容器 IP；应检查实际网络并在地址变化后更新配置。只有当代理可靠地清除或覆盖来自不可信客户端的转发头时才信任它，避免客户端伪造来源 IP。
 
+### ICE 与 TURN
+
+管理员可在控制台配置 STUN 地址，以及自建 coturn 的共享密钥或静态 TURN 凭据。TURN 服务需另行部署；共享密钥仅用于中继签发短期凭据，不下发给设备。配置的共享密钥和静态密码以明文保存在中继数据库，备份时应一并保护。
+
+工作电脑显式配置的 ICE 服务器优先；未配置时使用中继设置。中继默认提供 Cloudflare 和 Google 的公用 STUN，也可禁用。中继明确返回空列表时不会添加公用 STUN；获取配置失败时工作电脑会回退到默认公用 STUN。路由签名对设备时钟有约 30 秒的偏差限制，应保持设备时间准确。
+
 ## 配置项
 
 | 环境变量 | 作用 |
@@ -105,10 +111,12 @@ curl --fail --show-error https://relay.example.com/healthz
 | `POST /api/v1/account/endpoints/:id/revoke` | 撤销本账号设备 |
 | `GET/POST /api/v1/admin/accounts`；`PATCH/DELETE /api/v1/admin/accounts/:id` | 管理员管理账号、角色、密码和禁用状态 |
 | `GET /api/v1/admin/endpoints`；`POST /api/v1/admin/endpoints/:id/revoke` | 管理员查看和撤销设备；列表还返回活跃房间数 |
+| `GET/PUT /api/v1/admin/ice-config`；`GET /v1/ice-servers` | 管理员配置 ICE；已登记设备凭签名获取服务器及短期 TURN 凭据 |
 | `POST /v1/pairing-enrollments` | 由已登录账号或服务端管理员令牌申请短期扫码注册凭据 |
 | `POST /v1/registrations/challenge`、`/v1/registrations/complete` | 使用账号会话、注册令牌或扫码凭据登记 P-256 路由身份 |
 | `POST /v1/connections/challenge` | 获取绑定端点、房间与角色的连接挑战 |
 | `GET /v1/rooms/:roomId/:role` | 经签名验证后升级为 WebSocket，转发二进制密文 |
+| `GET /v1/host/multiplex` | 工作电脑通过一个经签名验证的 WebSocket 管理多个房间 |
 | `POST /v1/endpoints/:id/revoke` | 服务端管理员或设备所属账号撤销端点 |
 
 ## 安全边界

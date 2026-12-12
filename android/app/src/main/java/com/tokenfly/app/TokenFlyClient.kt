@@ -14,7 +14,27 @@ internal data class PendingAttachment(
     val dataBase64: String,
 )
 
-internal enum class TransportMode { Local, Relay, WebRtcConnecting, WebRtcDirect }
+internal enum class TransportMode {
+    Local,
+    Relay,
+    WebRtcConnecting,
+    WebRtcLan,
+    WebRtcP2p,
+    WebRtcTurn;
+
+    val isWebRtcDirect: Boolean
+        get() = this == WebRtcLan || this == WebRtcP2p || this == WebRtcTurn
+}
+
+internal enum class TransportPolicy(val key: String) {
+    Auto("auto"),
+    RelayOnly("relay_only"),
+    DirectOnly("direct_only");
+
+    companion object {
+        fun fromKey(raw: String?): TransportPolicy = entries.firstOrNull { it.key == raw } ?: Auto
+    }
+}
 
 internal data class DeviceInfo(
     val workspace: String,
@@ -22,6 +42,7 @@ internal data class DeviceInfo(
     val agents: List<String> = listOf("opencode", "codex"),
     val deviceName: String = "",
     val supportsWebRtc: Boolean = false,
+    val supportsTrickleIce: Boolean = false,
 )
 
 internal data class SessionConfigChoice(
@@ -180,8 +201,17 @@ internal object SessionJsonParser {
         val agents = if (rawAgents == null) listOf("opencode", "codex") else
             List(rawAgents.length()) { rawAgents.optString(it) }.filter { it in setOf("opencode", "codex", "pi") }.distinct()
         val deviceName = value.optString("deviceName").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
-        val supportsWebRtc = value.optJSONObject("capabilities")?.optBoolean("webrtc", false) == true
-        return DeviceInfo(workspace = primary, workspaces = list, agents = agents, deviceName = deviceName, supportsWebRtc = supportsWebRtc)
+        val caps = value.optJSONObject("capabilities")
+        val supportsWebRtc = caps?.optBoolean("webrtc", false) == true
+        val supportsTrickleIce = caps?.optBoolean("trickleIce", false) == true
+        return DeviceInfo(
+            workspace = primary,
+            workspaces = list,
+            agents = agents,
+            deviceName = deviceName,
+            supportsWebRtc = supportsWebRtc,
+            supportsTrickleIce = supportsTrickleIce,
+        )
     }
 
     fun parseConfigOptions(arr: JSONArray?): List<SessionConfigOption> {

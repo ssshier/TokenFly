@@ -70,6 +70,11 @@ internal object RelayProof {
         require(id.matches(relayId) && id.matches(endpointId) && id.matches(roomId) && role in setOf("a", "b") && id.matches(challengeId) && nonce.matches(challengeNonce))
         return "tokenfly-relay-v1\n$relayId\nconnect\n$endpointId\n$roomId\n$role\n$challengeId\n$challengeNonce\n".toByteArray(Charsets.US_ASCII)
     }
+
+    fun directConnection(relayId: String, endpointId: String, roomId: String, role: String, timestampSec: Long, clientNonce: String): ByteArray {
+        require(id.matches(relayId) && id.matches(endpointId) && id.matches(roomId) && role in setOf("a", "b") && timestampSec > 0L && id.matches(clientNonce))
+        return "tokenfly-relay-v1\n$relayId\nconnect-direct\n$endpointId\n$roomId\n$role\n$timestampSec\n$clientNonce\n".toByteArray(Charsets.US_ASCII)
+    }
 }
 
 internal fun ByteArray.relayHex(): String {

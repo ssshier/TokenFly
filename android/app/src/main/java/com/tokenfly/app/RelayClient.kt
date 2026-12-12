@@ -24,14 +24,7 @@ internal class RelayClient(
 ) {
     private val httpBase: HttpUrl
     private val wsBase: String
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(15, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
-        .followRedirects(false)
-        .followSslRedirects(false)
-        .build()
+    private val client: OkHttpClient = sharedClient
 
     init {
         require(expectedRelayId.matches(Regex("[0-9a-f]{32}"))) { tr(R.string.ui_relay_id_format_is_incorrect_f437a2) }
@@ -88,29 +81,24 @@ internal class RelayClient(
     suspend fun openRoomSocket(roomId: String, role: String = "b", listener: WebSocketListener): WebSocket {
         require(roomId.matches(Regex("[0-9a-f]{32}"))) { tr(R.string.ui_invalid_room_id_ad1aee) }
         require(role == "a" || role == "b") { tr(R.string.ui_invalid_role_fd8263) }
-        val challenge = postChallenge(
-            path = "/v1/connections/challenge",
-            body = JSONObject().put("endpointId", endpointId).put("roomId", roomId).put("role", role),
-        )
-        val proof = RelayProof.connection(expectedRelayId, endpointId, roomId, role, challenge.challengeId, challenge.nonce)
+        val timestampSec = System.currentTimeMillis() / 1000L
+        val nonceBytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+        val clientNonce = nonceBytes.relayHex()
+        val proof = RelayProof.directConnection(expectedRelayId, endpointId, roomId, role, timestampSec, clientNonce)
         val signature = identity.sign(proof).relayHex()
         val request = Request.Builder()
             .url("$wsBase/v1/rooms/$roomId/$role")
             .header("X-TokenFly-Endpoint", endpointId)
-            .header("X-TokenFly-Challenge", challenge.challengeId)
+            .header("X-TokenFly-Timestamp", timestampSec.toString())
+            .header("X-TokenFly-Nonce", clientNonce)
             .header("X-TokenFly-Signature", signature)
             .build()
         return client.newWebSocket(request, listener)
     }
 
     fun close() {
-        Thread {
-            runCatching { client.connectionPool.evictAll() }
-            runCatching { client.dispatcher.executorService.shutdown() }
-        }.apply {
-            isDaemon = true
-            start()
-        }
+        // Shared OkHttpClient connection pool is kept alive across reconnects
+        // so DNS, TCP, and TLS sessions can be reused immediately.
     }
 
     private data class RelayChallenge(val challengeId: String, val nonce: String)
@@ -154,5 +142,14 @@ internal class RelayClient(
 
     private companion object {
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val sharedClient: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(12, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
     }
 }

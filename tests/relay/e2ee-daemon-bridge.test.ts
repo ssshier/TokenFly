@@ -235,7 +235,10 @@ test('runs full ACP session, workspace read, reconnect, and revocation over E2EE
   });
 
   const adminToken = 'c'.repeat(64);
-  const relay = createAuthenticatedDevelopmentRelay({ adminToken });
+  const relay = createAuthenticatedDevelopmentRelay({
+    adminToken,
+    adminAccount: { username: 'admin@tokenfly.test', password: 'TestAdminPassword123!' },
+  });
   relay.server.listen(0, '127.0.0.1');
   await once(relay.server, 'listening');
   const addr = relay.server.address();
@@ -371,8 +374,18 @@ test('runs full ACP session, workspace read, reconnect, and revocation over E2EE
 
   // Signal through the authorized Noise relay, then establish an independent Noise tunnel
   // over an ordered WebRTC DataChannel. Closing it leaves the relay usable as a fallback.
-  const rtcConfig = await reconnectClient.call<{ iceServers: unknown[] }>('transport.webrtcConfig');
-  assert.deepEqual(rtcConfig.iceServers, []);
+  const adminLogin = await fetch(`${relayUrl}/api/v1/auth/login`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'admin@tokenfly.test', password: 'TestAdminPassword123!' }),
+  });
+  const { token: adminSession } = await adminLogin.json() as { token: string };
+  const iceUpdate = await fetch(`${relayUrl}/api/v1/admin/ice-config`, {
+    method: 'PUT', headers: { 'content-type': 'application/json', authorization: `Bearer ${adminSession}` },
+    body: JSON.stringify({ stunUrls: [], enableDefaultStun: false, turn: { mode: 'none' } }),
+  });
+  assert.equal(iceUpdate.status, 200);
+  const rtcConfig = await reconnectClient.call<{ iceServers: Array<{ urls: string[] }> }>('transport.webrtcConfig');
+  assert.deepEqual(rtcConfig.iceServers, [], 'an explicit empty ICE configuration must not add public STUN servers');
   const peer = new rtc.PeerConnection('test-client', { iceServers: [], maxMessageSize: 64 * 1024 });
   const directNoise = new ClientE2eeSession({ mode: 'reconnect', deviceId: daemonIdentity.deviceId, pinnedDaemonPublicKey: pinnedDaemonKey, clientKeyPair: clientKeys });
   const directAuthorized = deferred<void>();
@@ -407,7 +420,7 @@ test('runs full ACP session, workspace read, reconnect, and revocation over E2EE
     } catch (error) { directAuthorized.reject(error); directResponse.reject(error); }
   });
   const offer = await gathering;
-  const { sdp: answer } = await reconnectClient.call<{ sdp: string }>('transport.webrtcOffer', { sdp: offer });
+  const { sdp: answer } = await reconnectClient.call<{ sdp: string }>('transport.webrtcOffer', { sdp: offer, directOnly: true });
   peer.setRemoteDescription(answer, 'answer');
   await withDeadline(directAuthorized.promise, 'Direct Noise authorization timed out');
   const directRequest = Buffer.from(JSON.stringify({ kind: 'request', requestId: 'direct_hello_1', method: 'system.hello', params: {} }));

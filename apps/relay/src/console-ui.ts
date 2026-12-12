@@ -1,9 +1,44 @@
+export const CONSOLE_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="wing-gradient" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="420" y2="400">
+      <stop offset="0" stop-color="#10A37F"/>
+      <stop offset="0.5" stop-color="#079DDF"/>
+      <stop offset="1" stop-color="#087DB2"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
+  <g transform="translate(9 -22)">
+    <g transform="rotate(18 256 256)">
+      <path d="M106,168 H368 C386,168 398,180 402,198 L403,204 H118 C110,204 104,198 104,190 V176 C104,171 105,168 106,168 Z" fill="url(#wing-gradient)"/>
+      <path d="M141,174 L126,184 Q123,186 123,188 Q123,190 126,192 L141,202 L146,195 L136,188 L146,181 Z" fill="#FFFFFF"/>
+      <path d="M155,174 L170,184 Q173,186 173,188 Q173,190 170,192 L155,202 L150,195 L160,188 L150,181 Z" fill="#FFFFFF"/>
+      <path d="M184,168 H194 V204 H184 Z" fill="#FFFFFF"/>
+      <path d="M215,181 H355 Q360,181 360,186 V186 Q360,191 355,191 H215 Q210,191 210,186 V186 Q210,181 215,181 Z" fill="#FFFFFF"/>
+      <path d="M150,214 H405 L411,254 H160 C153,254 148,249 148,242 V220 C148,216 149,214 150,214 Z" fill="url(#wing-gradient)"/>
+      <path d="M175,229 H309 Q314,229 314,234 V234 Q314,239 309,239 H175 Q170,239 170,234 V234 Q170,229 175,229 Z" fill="#FFFFFF"/>
+      <path d="M329,214 H339 V254 H329 Z" fill="#FFFFFF"/>
+      <path d="M355,221 L371,231 Q374,234 371,237 L355,247 L350,240 L360,234 L350,228 Z" fill="#FFFFFF"/>
+      <path d="M380,238 H388 Q392,238 392,242 V242 Q392,246 388,246 H380 Q376,246 376,242 V242 Q376,238 380,238 Z" fill="#FFFFFF"/>
+      <path d="M188,264 H413 L419,302 H198 C191,302 186,297 186,290 V270 C186,266 187,264 188,264 Z" fill="url(#wing-gradient)"/>
+      <path d="M211,278 H289 Q294,278 294,283 V283 Q294,288 289,288 H211 Q206,288 206,283 V283 Q206,278 211,278 Z" fill="#FFFFFF"/>
+      <path d="M306,264 H316 V302 H306 Z" fill="#FFFFFF"/>
+      <path d="M336,278 H390 Q395,278 395,283 V283 Q395,288 390,288 H336 Q331,288 331,283 V283 Q331,278 336,278 Z" fill="#FFFFFF"/>
+      <path d="M226,312 H420 L430,374 C431,381 423,385 417,380 C397,362 374,354 342,354 H236 C229,354 224,349 224,342 V318 C224,314 225,312 226,312 Z" fill="url(#wing-gradient)"/>
+      <path d="M244,329 H270 C281,329 284,318 299,318 H317 V326 H300 C293,326 290,330 286,333 H354 V341 H244 Z" fill="#FFFFFF"/>
+      <path d="M321,322 A5,5 0 1,0 331,322 A5,5 0 1,0 321,322 Z" fill="#FFFFFF"/>
+      <path d="M361,335 A9,9 0 1,0 379,335 A9,9 0 1,0 361,335 Z" fill="#FFFFFF"/>
+    </g>
+    <path d="M87,164 H95 Q98,164 98,167 V175 Q98,178 95,178 H87 Q84,178 84,175 V167 Q84,164 87,164 Z M108,183 H118 Q122,183 122,187 V197 Q122,201 118,201 H108 Q104,201 104,197 V187 Q104,183 108,183 Z M79,207 H87 Q90,207 90,210 V218 Q90,221 87,221 H79 Q76,221 76,218 V210 Q76,207 79,207 Z M124,216 H134 Q137,216 137,219 V229 Q137,232 134,232 H124 Q121,232 121,229 V219 Q121,216 124,216 Z M103,241 H115 Q119,241 119,245 V257 Q119,261 115,261 H103 Q99,261 99,257 V245 Q99,241 103,241 Z M138,258 H146 Q149,258 149,261 V269 Q149,272 146,272 H138 Q135,272 135,269 V261 Q135,258 138,258 Z M125,282 H135 Q139,282 139,286 V296 Q139,300 135,300 H125 Q121,300 121,296 V286 Q121,282 125,282 Z M158,300 H166 Q169,300 169,303 V311 Q169,314 166,314 H158 Q155,314 155,311 V303 Q155,300 158,300 Z M179,320 H186 Q189,320 189,323 V330 Q189,333 186,333 H179 Q176,333 176,330 V323 Q176,320 179,320 Z" fill="url(#wing-gradient)"/>
+  </g>
+</svg>`;
+
 export const CONSOLE_HTML = `<!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>TokenFly Relay Console</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/app.css" />
 </head>
 <body>
@@ -11,17 +46,7 @@ export const CONSOLE_HTML = `<!doctype html>
     <header class="topbar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 64 64" fill="none">
-            <rect width="64" height="64" rx="18" fill="url(#tfg)"/>
-            <path d="M18 22h28v6H35v18h-6V28H18v-6z" fill="#fff"/>
-            <circle cx="44" cy="42" r="5" fill="#7CE8FF"/>
-            <defs>
-              <linearGradient id="tfg" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
-                <stop stop-color="#0AA4E8"/>
-                <stop offset="1" stop-color="#0577B6"/>
-              </linearGradient>
-            </defs>
-          </svg>
+          <img src="/favicon.svg" alt="" width="36" height="36" />
         </div>
         <div>
           <div class="brand-title">TokenFly Relay</div>
@@ -114,6 +139,7 @@ export const CONSOLE_HTML = `<!doctype html>
         <button class="tab active" data-tab="overview" type="button">我的设备与连接</button>
         <button class="tab admin-only hidden" data-tab="accounts" type="button">账号管理</button>
         <button class="tab admin-only hidden" data-tab="all-devices" type="button">全站设备</button>
+        <button class="tab admin-only hidden" data-tab="ice-config" type="button">ICE / TURN</button>
         <button class="tab" data-tab="security" type="button">账号安全</button>
       </nav>
 
@@ -313,6 +339,64 @@ export const CONSOLE_HTML = `<!doctype html>
         </div>
       </section>
 
+      <!-- Tab: Admin ICE / TURN Config -->
+      <section class="tab-panel hidden" data-panel="ice-config">
+        <div class="card narrow-card">
+          <div class="card-head">
+            <div>
+              <h2>STUN / TURN 集中配置</h2>
+              <p class="muted">统一管理 WebRTC 穿透服务器。支持仅 STUN、自建 coturn 动态 HMAC 凭据，或公共/第三方静态 TURN 凭据。</p>
+            </div>
+          </div>
+          <form id="ice-config-form" class="form-stack">
+            <label class="field">
+              <span>STUN 服务器地址（每行一个）</span>
+              <textarea id="ice-stun-urls" class="mono-area" rows="2" placeholder="stun:stun.cloudflare.com:3478"></textarea>
+            </label>
+            <label class="checkbox-row">
+              <input id="ice-default-stun" type="checkbox" />
+              <span>未配置 STUN 地址时使用默认公共 STUN</span>
+            </label>
+            <label class="field">
+              <span>TURN 模式</span>
+              <select id="ice-turn-mode">
+                <option value="none">不使用 TURN（仅 STUN 直连 + Relay 兜底）</option>
+                <option value="coturn_hmac">自建 coturn（HMAC-SHA1 动态短期凭据）</option>
+                <option value="static">公共 / 第三方 TURN（静态用户名与密码）</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>TURN 服务器地址（每行一个）</span>
+              <textarea id="ice-turn-urls" class="mono-area" rows="2" placeholder="turn:turn.example.com:3478?transport=udp"></textarea>
+            </label>
+            <div id="ice-coturn-fields" class="form-stack hidden">
+              <label class="field">
+                <span>coturn static-auth-secret（留空保留已保存值）</span>
+                <input id="ice-turn-secret" type="password" autocomplete="off" placeholder="输入共享密钥" />
+              </label>
+              <label class="field">
+                <span>动态凭据有效期（秒，60-86400）</span>
+                <input id="ice-turn-ttl" type="number" min="60" max="86400" value="3600" />
+              </label>
+            </div>
+            <div id="ice-static-fields" class="form-stack hidden">
+              <label class="field">
+                <span>TURN 用户名</span>
+                <input id="ice-turn-username" type="text" autocomplete="off" placeholder="username" />
+              </label>
+              <label class="field">
+                <span>TURN 凭据（留空保留已保存值）</span>
+                <input id="ice-turn-credential" type="password" autocomplete="off" placeholder="credential" />
+              </label>
+            </div>
+            <div id="ice-config-hint" class="muted small"></div>
+            <div>
+              <button type="submit" class="pill-btn primary">保存 ICE / TURN 配置</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
       <!-- Tab: Security -->
       <section class="tab-panel hidden" data-panel="security">
         <div class="card narrow-card">
@@ -454,7 +538,19 @@ body {
   align-items: center;
   gap: 12px;
 }
-.brand-mark { display: flex; align-items: center; justify-content: center; }
+.brand-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  flex-shrink: 0;
+}
+.brand-mark img { width: 100%; height: 100%; display: block; }
 .brand-title { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
 .brand-sub { font-size: 12px; color: var(--muted); }
 
@@ -536,7 +632,7 @@ h3 { margin: 0; font-size: 15px; font-weight: 650; }
 
 .field.compact { min-width: 120px; flex: 1; }
 
-input, select {
+input, select, textarea {
   width: 100%;
   background: var(--surface-subtle);
   color: var(--text);
@@ -548,8 +644,11 @@ input, select {
   outline: none;
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
+.mono-area { font-family: var(--font-mono); font-size: 12.5px; resize: vertical; }
+.checkbox-row { display: flex; align-items: center; gap: 8px; }
+.checkbox-row input { width: auto; }
 
-input:focus, select:focus {
+input:focus, select:focus, textarea:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
@@ -1307,15 +1406,17 @@ export const CONSOLE_JS = `(() => {
     state.myEndpoints = myRes.items || [];
 
     if (isAdmin) {
-      const [accRes, epRes] = await Promise.all([
+      const [accRes, epRes, iceRes] = await Promise.all([
         api('/api/v1/admin/accounts'),
         api('/api/v1/admin/endpoints'),
+        api('/api/v1/admin/ice-config').catch(() => null),
       ]);
       state.accounts = accRes.items || [];
       state.allEndpoints = epRes.items || [];
       state.activeRooms = typeof epRes.activeRooms === 'number' ? epRes.activeRooms : 0;
       renderAccounts();
       renderAllEndpoints();
+      if (iceRes && iceRes.config) renderIceConfig(iceRes.config);
     }
 
     renderKpis();
@@ -1446,6 +1547,55 @@ export const CONSOLE_JS = `(() => {
       $('user-bar').classList.add('hidden');
       $('console-view').classList.add('hidden');
       $('login-view').classList.remove('hidden');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  function toggleIceTurnFields() {
+    const mode = $('ice-turn-mode').value;
+    $('ice-coturn-fields').classList.toggle('hidden', mode !== 'coturn_hmac');
+    $('ice-static-fields').classList.toggle('hidden', mode !== 'static');
+  }
+
+  function renderIceConfig(cfg) {
+    $('ice-stun-urls').value = (cfg.stunUrls || []).join('\\n');
+    $('ice-default-stun').checked = cfg.enableDefaultStun !== false;
+    const turn = cfg.turn || { mode: 'none', urls: [], ttlSeconds: 3600 };
+    $('ice-turn-mode').value = turn.mode || 'none';
+    $('ice-turn-urls').value = (turn.urls || []).join('\\n');
+    $('ice-turn-ttl').value = String(turn.ttlSeconds || 3600);
+    $('ice-turn-username').value = turn.username || '';
+    $('ice-turn-secret').value = '';
+    $('ice-turn-credential').value = '';
+    const hints = [];
+    if (turn.hasSharedSecret) hints.push('已保存 coturn 共享密钥');
+    if (turn.hasCredential) hints.push('已保存静态 TURN 凭据');
+    $('ice-config-hint').textContent = hints.join(' · ');
+    toggleIceTurnFields();
+  }
+
+  $('ice-turn-mode').addEventListener('change', toggleIceTurnFields);
+  $('ice-config-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const parseLines = (v) => v.split(/\\r?\\n/).map((s) => s.trim()).filter(Boolean);
+    const mode = $('ice-turn-mode').value;
+    const payload = {
+      stunUrls: parseLines($('ice-stun-urls').value),
+      enableDefaultStun: $('ice-default-stun').checked,
+      turn: {
+        mode,
+        urls: parseLines($('ice-turn-urls').value),
+        ttlSeconds: Number($('ice-turn-ttl').value) || 3600,
+        username: $('ice-turn-username').value.trim(),
+        ...($('ice-turn-secret').value.trim() ? { sharedSecret: $('ice-turn-secret').value.trim() } : {}),
+        ...($('ice-turn-credential').value.trim() ? { credential: $('ice-turn-credential').value.trim() } : {}),
+      },
+    };
+    try {
+      const saved = await api('/api/v1/admin/ice-config', { method: 'PUT', body: JSON.stringify(payload) });
+      if (saved && saved.config) renderIceConfig(saved.config);
+      showToast('ICE / TURN 配置已保存');
     } catch (err) {
       showToast(err.message);
     }

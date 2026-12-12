@@ -16,6 +16,7 @@ TokenFly 有三个不同的接口边界：桌面应用使用本机控制 API，�
 | `GET /api/relay/status` | 中继与已连接设备状态 |
 | `POST /api/relay/connect` | 使用 `url`、`username`、`password` 按需连接；可选 `publicUrl`、`save` |
 | `POST /api/relay/disconnect` | 断开中继；`clearCredentials: true` 同时清除本机已保存凭据 |
+| `POST /api/relay/reconnect` | 清除中继连接退避并检测当前连接，供唤醒等场景使用 |
 | `POST /api/pairing/invite` | 生成配对 URI 和二维码数据；需先连接中继 |
 | `GET /api/pairing/pending`；`POST /api/pairing/:id/accept`、`POST /api/pairing/:id/reject` | 查看及处理需要确认的配对请求 |
 | `GET /api/clients`；`POST /api/clients/:id/revoke` | 列出或撤销已配对客户端 |
@@ -50,7 +51,7 @@ TokenFly 有三个不同的接口边界：桌面应用使用本机控制 API，�
 
 响应通过同一个 `requestId` 关联请求，包含 `ok` 和 `result`，失败时包含 `error.code`、`error.message`。服务端还可推送 `session.updated` 事件。方法按功能分为：
 
-- `system.hello`、`transport.webrtcConfig`、`transport.webrtcOffer`：设备信息与直连协商。
+- `system.hello`、`transport.webrtcConfig`、`transport.webrtcOffer`、`transport.webrtcCandidate`：设备信息与直连候选地址协商。
 - `agents.options`、`workspaces.*`、`workspace.*`：Agent 配置、工作区与只读文件浏览。
 - `sessions.*`：创建、删除、恢复、配置、原生历史导入和历史同步。
 - `turns.prompt`、`turns.cancel`、`turns.forceStop`、`approvals.respond`：执行与审批。

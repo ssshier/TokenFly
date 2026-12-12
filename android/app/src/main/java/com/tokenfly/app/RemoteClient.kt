@@ -25,12 +25,14 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 internal class RemoteClient(
     private val keyStore: E2eeKeyStore,
     private val relayIdentity: RelayIdentity = RelayIdentity(),
     private val context: Context? = null,
     private val enableDirectWebRtc: Boolean = context != null,
+    transportPolicy: TransportPolicy = TransportPolicy.Auto,
     private val onDisconnected: (String) -> Unit = {},
 ) : TokenFlyClient {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -40,17 +42,26 @@ internal class RemoteClient(
     override val transportMode: Flow<TransportMode> = mutableTransportMode.asStateFlow()
 
     private var relayClient: RelayClient? = null
+    private var activeDevice: PinnedDevice? = null
     private var socket: WebSocket? = null
     private var e2eeSession: AndroidE2eeSession? = null
     private var clientIdentity: ClientE2eeIdentity? = null
     @Volatile private var directTransport: WebRtcDirectTransport? = null
+    @Volatile private var negotiatingTransport: WebRtcDirectTransport? = null
+    @Volatile private var transportPolicy: TransportPolicy = transportPolicy
+    @Volatile private var hostSupportsWebRtc: Boolean = false
+    @Volatile private var hostSupportsTrickleIce: Boolean = false
     private val directLock = Any()
     private var directUpgradeJob: Job? = null
+    private var relayStandbyJob: Job? = null
     private data class PendingRpc(val deferred: CompletableDeferred<JSONObject>, val direct: Boolean)
     private val pendingRpcs = ConcurrentHashMap<String, PendingRpc>()
     private val closed = AtomicBoolean(false)
     private val relayAvailable = AtomicBoolean(false)
+    private val relayGeneration = AtomicLong(0)
     private var cachedWorkspace: String = ""
+
+    fun isTransportHealthy(): Boolean = !closed.get() && (directTransport?.isReady() == true || relayAvailable.get())
 
     suspend fun pair(
         qr: PairingQrPayload,
@@ -108,13 +119,17 @@ internal class RemoteClient(
             routingEndpointId = endpointId,
         )
         keyStore.savePinnedDevice(pinned)
+        activeDevice = pinned
         val info = deviceInfo()
         cachedWorkspace = info.workspace
+        hostSupportsWebRtc = info.supportsWebRtc
+        hostSupportsTrickleIce = info.supportsTrickleIce
         if (info.supportsWebRtc) startDirectUpgrade(pinned)
         return pinned
     }
 
     suspend fun connect(device: PinnedDevice, timeoutMs: Long = 15_000L) {
+        activeDevice = device
         val relayId = device.relayId ?: throw IllegalArgumentException(tr(R.string.ui_paired_device_is_missing_relay_id_44eee0))
         val endpointId = device.routingEndpointId ?: keyStore.loadOrCreateRoutingEndpointId()
         val relay = RelayClient(device.relayUrl, relayId, endpointId, relayIdentity)
@@ -133,13 +148,54 @@ internal class RemoteClient(
         )
         val info = deviceInfo()
         cachedWorkspace = info.workspace
+        hostSupportsWebRtc = info.supportsWebRtc
+        hostSupportsTrickleIce = info.supportsTrickleIce
         if (info.supportsWebRtc) startDirectUpgrade(device)
+    }
+
+    fun setTransportPolicy(policy: TransportPolicy) {
+        val previous = transportPolicy
+        transportPolicy = policy
+        if (closed.get() || previous == policy) return
+        // An in-flight negotiation must not finish with the previous TURN policy.
+        directUpgradeJob?.cancel()
+        directUpgradeJob = null
+        negotiatingTransport?.close()
+        negotiatingTransport = null
+        when (policy) {
+            TransportPolicy.RelayOnly -> {
+                val existing = synchronized(directLock) { directTransport.also { directTransport = null } }
+                existing?.close()
+                mutableTransportMode.value = TransportMode.Relay
+                if (!relayAvailable.get()) onDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
+            }
+            TransportPolicy.DirectOnly -> {
+                if (mutableTransportMode.value == TransportMode.WebRtcTurn) {
+                    val existing = synchronized(directLock) { directTransport.also { directTransport = null } }
+                    existing?.close()
+                    mutableTransportMode.value = TransportMode.Relay
+                    if (!relayAvailable.get()) onDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
+                }
+                retryDirectUpgrade()
+            }
+            TransportPolicy.Auto -> retryDirectUpgrade()
+        }
+    }
+
+    fun retryDirectUpgrade() {
+        val device = activeDevice ?: return
+        if (closed.get() || !hostSupportsWebRtc || !enableDirectWebRtc) return
+        if (transportPolicy == TransportPolicy.RelayOnly) return
+        if (directTransport?.isReady() == true || !relayAvailable.get()) return
+        if (directUpgradeJob?.isActive == true) return
+        startDirectUpgrade(device)
     }
 
     private fun startDirectUpgrade(device: PinnedDevice) {
         val appContext = context ?: return
         val identity = clientIdentity ?: return
-        if (!enableDirectWebRtc || closed.get()) return
+        val currentPolicy = transportPolicy
+        if (!enableDirectWebRtc || closed.get() || currentPolicy == TransportPolicy.RelayOnly) return
         directUpgradeJob?.cancel()
         directUpgradeJob = scope.launch {
             var candidate: WebRtcDirectTransport? = null
@@ -147,12 +203,14 @@ internal class RemoteClient(
                 mutableTransportMode.value = TransportMode.WebRtcConnecting
                 val cfg = callOverRelay("transport.webrtcConfig")
                 val servers = cfg.optJSONArray("iceServers") ?: JSONArray()
+                val useTrickle = hostSupportsTrickleIce
                 candidate = WebRtcDirectTransport(
                     context = appContext,
                     device = device,
                     identity = identity,
                     onMessage = ::handleBusinessMessage,
                     onClosed = { ended ->
+                        if (negotiatingTransport === ended) negotiatingTransport = null
                         val wasActive = synchronized(directLock) {
                             if (directTransport === ended) {
                                 directTransport = null
@@ -167,23 +225,44 @@ internal class RemoteClient(
                             }
                         }
                     },
+                    onLocalCandidate = if (useTrickle) {
+                        { cand, mid, idx ->
+                            if (!closed.get() && relayAvailable.get()) {
+                                scope.launch {
+                                    runCatching {
+                                        val params = JSONObject().put("candidate", cand)
+                                        params.put("sdpMid", mid ?: "0")
+                                        if (idx != null) params.put("sdpMLineIndex", idx)
+                                        callOverRelay("transport.webrtcCandidate", params, timeoutMs = 8_000L)
+                                    }
+                                }
+                            }
+                        }
+                    } else null,
                 )
-                candidate.connect(servers) { offerSdp ->
-                    callOverRelay("transport.webrtcOffer", JSONObject().put("sdp", offerSdp)).getString("sdp")
+                negotiatingTransport = candidate
+                candidate.connect(servers, useTrickle = useTrickle, policy = currentPolicy) { offerSdp ->
+                    val params = JSONObject().put("sdp", offerSdp)
+                    if (useTrickle) params.put("trickle", true)
+                    if (currentPolicy == TransportPolicy.DirectOnly) params.put("directOnly", true)
+                    callOverRelay("transport.webrtcOffer", params).getString("sdp")
                 }
+                val classified = candidate.classifyTransportMode()
                 synchronized(directLock) {
-                    if (closed.get() || !candidate.isReady()) {
+                    if (closed.get() || !candidate.isReady() || transportPolicy == TransportPolicy.RelayOnly) {
                         candidate.close()
                         return@launch
                     }
                     directTransport = candidate
-                    mutableTransportMode.value = TransportMode.WebRtcDirect
+                    mutableTransportMode.value = classified
                 }
             } catch (error: Throwable) {
                 if (error is CancellationException) throw error
                 candidate?.close()
                 if (directTransport === candidate) directTransport = null
                 if (!closed.get()) mutableTransportMode.value = TransportMode.Relay
+            } finally {
+                if (negotiatingTransport === candidate) negotiatingTransport = null
             }
         }
     }
@@ -195,11 +274,13 @@ internal class RemoteClient(
         timeoutMs: Long,
         onVerificationCode: (String) -> Unit,
     ) {
+        val generation = relayGeneration.incrementAndGet()
         val authDeferred = CompletableDeferred<Unit>()
         val started = AtomicBoolean(false)
         val established = AtomicBoolean(false)
         val listener = object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (relayGeneration.get() != generation) return
                 val type = runCatching { JSONObject(text).optString("type") }.getOrNull()
                 when (type) {
                     "peer-online" -> {
@@ -215,7 +296,10 @@ internal class RemoteClient(
                             failAuth(authDeferred, IllegalStateException(reason), webSocket)
                         } else {
                             failPendingRpcs(false, IllegalStateException(reason))
-                            if (!closed.get() && directTransport?.isReady() != true) onDisconnected(reason)
+                            if (!closed.get()) {
+                                if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
+                                else onDisconnected(reason)
+                            }
                         }
                     }
                     "peer-unavailable" -> {
@@ -225,13 +309,17 @@ internal class RemoteClient(
                             failAuth(authDeferred, IllegalStateException(reason), webSocket)
                         } else {
                             failPendingRpcs(false, IllegalStateException(reason))
-                            if (!closed.get() && directTransport?.isReady() != true) onDisconnected(reason)
+                            if (!closed.get()) {
+                                if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
+                                else onDisconnected(reason)
+                            }
                         }
                     }
                 }
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                if (relayGeneration.get() != generation) return
                 try {
                     val result = session.receiveFrame(bytes.toByteArray())
                     for (out in result.outgoing) {
@@ -257,6 +345,7 @@ internal class RemoteClient(
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                if (relayGeneration.get() != generation) return
                 val friendlyReason = when (code) {
                     4012 -> tr(R.string.ui_the_relay_service_is_restarting_and_re_01d99d)
                     4008 -> tr(R.string.ui_the_relay_sending_queue_is_backlogged_06428b)
@@ -266,16 +355,23 @@ internal class RemoteClient(
                 relayAvailable.set(false)
                 if (!authDeferred.isCompleted) authDeferred.completeExceptionally(error)
                 failPendingRpcs(false, error)
-                if (established.get() && !closed.get() && directTransport?.isReady() != true) onDisconnected(friendlyReason)
+                if (established.get() && !closed.get()) {
+                    if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
+                    else onDisconnected(friendlyReason)
+                }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (relayGeneration.get() != generation) return
                 val message = if (response?.code == 401) tr(R.string.ui_the_relay_identity_is_not_registered_o_271b0d) else (t.message ?: tr(R.string.ui_failed_to_connect_to_relay_984175))
                 val error = if (response?.code == 401) ApiException(401, message) else IllegalStateException(message)
                 relayAvailable.set(false)
                 if (!authDeferred.isCompleted) authDeferred.completeExceptionally(error)
                 failPendingRpcs(false, error)
-                if (established.get() && !closed.get() && directTransport?.isReady() != true) onDisconnected(message)
+                if (established.get() && !closed.get()) {
+                    if (directTransport?.isReady() == true && response?.code != 401) scheduleRelayStandbyReconnect()
+                    else onDisconnected(message)
+                }
             }
         }
 
@@ -286,8 +382,45 @@ internal class RemoteClient(
                 authDeferred.await()
             }
         } catch (error: Exception) {
-            close()
+            if (directTransport?.isReady() != true) close()
+            else runCatching { ws.close(1000, "Standby retry") }
             throw error
+        }
+    }
+
+    private fun scheduleRelayStandbyReconnect() {
+        val device = activeDevice ?: return
+        val relay = relayClient ?: return
+        val identity = clientIdentity ?: return
+        if (closed.get() || relayStandbyJob?.isActive == true) return
+        relayStandbyJob = scope.launch {
+            var attempt = 0
+            while (!closed.get() && !relayAvailable.get() && directTransport?.isReady() == true) {
+                val delayMs = minOf(30_000L, 1_000L * (1L shl minOf(attempt, 5)))
+                kotlinx.coroutines.delay(delayMs)
+                attempt++
+                if (closed.get() || relayAvailable.get() || directTransport?.isReady() != true) break
+                val oldSocket = socket
+                val oldSession = e2eeSession
+                runCatching { oldSocket?.close(1000, "Standby reconnect") }
+                oldSession?.close()
+                val nextSession = AndroidE2eeSession.forReconnect(device, identity)
+                e2eeSession = nextSession
+                try {
+                    establishSession(
+                        relay = relay,
+                        roomId = device.roomId,
+                        session = nextSession,
+                        timeoutMs = 15_000L,
+                        onVerificationCode = {},
+                    )
+                    if (directTransport?.isReady() != true) retryDirectUpgrade()
+                    return@launch
+                } catch (error: Throwable) {
+                    if (error is CancellationException) throw error
+                    nextSession.close()
+                }
+            }
         }
     }
 
@@ -311,6 +444,16 @@ internal class RemoteClient(
                 }
             }
             "event" -> {
+                if (msg.optString("type") == "transport.webrtcCandidate") {
+                    val payload = msg.optJSONObject("payload") ?: msg
+                    val candidate = payload.optString("candidate")
+                    val sdpMid = if (payload.has("sdpMid") && !payload.isNull("sdpMid")) payload.optString("sdpMid") else null
+                    val sdpMLineIndex = if (payload.has("sdpMLineIndex") && !payload.isNull("sdpMLineIndex")) payload.optInt("sdpMLineIndex") else null
+                    if (candidate.isNotBlank()) {
+                        negotiatingTransport?.addRemoteCandidate(candidate, sdpMid, sdpMLineIndex)
+                    }
+                    return
+                }
                 val sessionId = msg.optString("sessionId")
                 if (sessionId.isNotBlank()) mutableEvents.tryEmit(sessionId)
             }
@@ -538,6 +681,8 @@ internal class RemoteClient(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         relayAvailable.set(false)
+        relayStandbyJob?.cancel()
+        relayStandbyJob = null
         directUpgradeJob?.cancel()
         directUpgradeJob = null
         directTransport?.close()

@@ -25,11 +25,15 @@ import {
   type AuthenticatedRelayClient,
 } from '../../../packages/relay-client/src/client.ts';
 import { browseHostDirectories, WorkspaceBrowser } from '../../../packages/workspace/src/browser.ts';
-import { WebRtcAcceptor, type WebRtcIceServer } from '../../../packages/transport/src/webrtc.ts';
+import { DEFAULT_PUBLIC_STUN_URLS, WebRtcAcceptor, withoutTurnServers, type WebRtcIceServer } from '../../../packages/transport/src/webrtc.ts';
 
 const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
 const DEFAULT_RECONNECT_BASE_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
+const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
+// TURN credentials can expire after 60 seconds; leave time for negotiation and clock granularity.
+const RELAY_ICE_CACHE_TTL_MS = 20_000;
 
 export interface HostPendingPairing {
   pendingId: string;
@@ -50,6 +54,9 @@ export interface DaemonRelayBridgeOptions {
   onPendingPairing?: (pending: HostPendingPairing) => void;
   onLog?: (message: string) => void;
   reconnectBaseMs?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
+  multiplex?: boolean;
   iceServers?: WebRtcIceServer[];
   iceProvider?: (clientId: string) => WebRtcIceServer[];
 }
@@ -145,10 +152,11 @@ export class RemoteRpcDispatcher {
           workspace: this.manager.workspace,
           workspaces: this.manager.listWorkspaces(),
           agents: AGENT_IDS,
-          capabilities: { webrtc: true },
+          capabilities: { webrtc: true, trickleIce: true },
         };
       case 'transport.webrtcConfig':
       case 'transport.webrtcOffer':
+      case 'transport.webrtcCandidate':
         throw new Error('WebRTC signaling is only available through the authenticated relay');
       case 'agents.options':
         return {
@@ -268,6 +276,9 @@ type RoomEntry = {
   socket: WebSocket | null;
   session: DaemonE2eeSession | null;
   reconnectTimer: NodeJS.Timeout | null;
+  heartbeatTimer: NodeJS.Timeout | null;
+  pongTimer: NodeJS.Timeout | null;
+  awaitingPong: boolean;
   retryAttempt: number;
   closed: boolean;
   inviteId?: string;
@@ -295,11 +306,21 @@ export class DaemonRelayBridge {
   private readonly onPendingPairing?: (pending: HostPendingPairing) => void;
   private readonly onLog?: (message: string) => void;
   private readonly reconnectBaseMs: number;
+  private readonly heartbeatIntervalMs: number;
+  private readonly heartbeatTimeoutMs: number;
   private readonly iceServers: WebRtcIceServer[];
   private readonly iceProvider?: (clientId: string) => WebRtcIceServer[];
   private readonly rooms = new Map<string, RoomEntry>();
   private readonly pendingApprovals = new Map<string, HostPendingPairing>();
   private readonly unsubscribeManager: () => void;
+  private useMultiplex: boolean;
+  private muxSocket: WebSocket | null = null;
+  private muxHeartbeatTimer: NodeJS.Timeout | null = null;
+  private muxPongTimer: NodeJS.Timeout | null = null;
+  private muxReconnectTimer: NodeJS.Timeout | null = null;
+  private muxAwaitingPong = false;
+  private muxRetryAttempt = 0;
+  private relayIceCache: { servers: WebRtcIceServer[]; expiresAt: number } | null = null;
   private closed = false;
 
   constructor(options: DaemonRelayBridgeOptions) {
@@ -311,6 +332,9 @@ export class DaemonRelayBridge {
     this.onPendingPairing = options.onPendingPairing;
     this.onLog = options.onLog;
     this.reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+    this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
+    this.useMultiplex = (options.multiplex ?? true) && typeof options.relayClient.connectMultiplex === 'function';
     this.iceServers = options.iceServers ?? [];
     this.iceProvider = options.iceProvider;
 
@@ -332,19 +356,20 @@ export class DaemonRelayBridge {
             continue;
           } catch { this.closeDirect(room); }
         }
-        if (!room.session || room.session.getPhase() !== 'authorized' || !room.socket || room.socket.readyState !== WebSocket.OPEN) {
+        if (!room.session || room.session.getPhase() !== 'authorized' || !this.isRoomTransportOpen(room)) {
           continue;
         }
-        if (room.socket.bufferedAmount > MAX_CLIENT_BUFFER_BYTES) {
+        const activeSocket = this.getRoomSocket(room);
+        if (activeSocket && activeSocket.bufferedAmount > MAX_CLIENT_BUFFER_BYTES) {
           this.onLog?.(`Client buffer exceeded on room ${room.roomId}; resetting subscription`);
-          room.socket.terminate();
+          if (!this.useMultiplex) activeSocket.terminate();
           continue;
         }
         try {
-          this.sendFrames(room.socket, room.session.sendBusinessMessage(bytes));
+          this.sendRoomFrames(room, room.session.sendBusinessMessage(bytes));
         } catch {
           room.session.close();
-          room.socket.terminate();
+          if (!this.useMultiplex) room.socket?.terminate();
         }
       }
     });
@@ -395,7 +420,7 @@ export class DaemonRelayBridge {
     let connectedClients = 0;
     let directClients = 0;
     for (const room of this.rooms.values()) {
-      if (room.session?.getPhase() === 'authorized' && room.socket?.readyState === WebSocket.OPEN) {
+      if (room.session?.getPhase() === 'authorized' && this.isRoomTransportOpen(room)) {
         connectedClients += 1;
       }
       if (room.direct?.peer?.isOpen() && room.direct.session.getPhase() === 'authorized') {
@@ -415,14 +440,75 @@ export class DaemonRelayBridge {
     return result;
   }
 
+  /** Immediately clears reconnect backoff and probes open sockets (e.g. after system wake or network change). */
+  reconnectNow(): void {
+    if (this.closed) return;
+    if (this.useMultiplex) {
+      this.muxRetryAttempt = 0;
+      if (this.muxReconnectTimer) {
+        clearTimeout(this.muxReconnectTimer);
+        this.muxReconnectTimer = null;
+      }
+      if (this.rooms.size === 0) return;
+      if (!this.muxSocket) {
+        this.connectMultiplexSocket();
+      } else if (this.muxSocket.readyState === WebSocket.OPEN) {
+        this.probeMuxHeartbeat(this.muxSocket);
+      } else if (this.muxSocket.readyState === WebSocket.CLOSING || this.muxSocket.readyState === WebSocket.CLOSED) {
+        this.muxSocket = null;
+        this.connectMultiplexSocket();
+      }
+      return;
+    }
+    for (const entry of this.rooms.values()) {
+      if (entry.closed) continue;
+      entry.retryAttempt = 0;
+      if (entry.reconnectTimer) {
+        clearTimeout(entry.reconnectTimer);
+        entry.reconnectTimer = null;
+      }
+      if (!entry.socket) {
+        void this.connectRoom(entry);
+      } else if (entry.socket.readyState === WebSocket.OPEN) {
+        this.probeHeartbeat(entry, entry.socket);
+      } else if (entry.socket.readyState === WebSocket.CLOSING || entry.socket.readyState === WebSocket.CLOSED) {
+        entry.socket = null;
+        void this.connectRoom(entry);
+      }
+    }
+  }
+
   close(): void {
     if (this.closed) return;
     this.closed = true;
     this.unsubscribeManager();
     this.pendingApprovals.clear();
+    if (this.muxReconnectTimer) {
+      clearTimeout(this.muxReconnectTimer);
+      this.muxReconnectTimer = null;
+    }
+    this.clearMuxHeartbeat();
+    if (this.muxSocket) {
+      this.muxSocket.once('error', () => {});
+      this.muxSocket.terminate();
+      this.muxSocket = null;
+    }
     for (const roomId of [...this.rooms.keys()]) {
       this.closeRoom(roomId);
     }
+  }
+
+  private getRoomSocket(entry: RoomEntry): WebSocket | null {
+    return this.useMultiplex ? this.muxSocket : entry.socket;
+  }
+
+  private isRoomTransportOpen(entry: RoomEntry): boolean {
+    const socket = this.getRoomSocket(entry);
+    return Boolean(socket && socket.readyState === WebSocket.OPEN);
+  }
+
+  private openRoomSession(entry: RoomEntry): DaemonE2eeSession {
+    return this.pairing.openSession(entry.mode, undefined, entry.mode === 'reconnect' ? entry.roomId : undefined);
   }
 
   private ensureRoom(roomId: string, mode: 'pairing' | 'reconnect'): RoomEntry {
@@ -434,12 +520,221 @@ export class DaemonRelayBridge {
       socket: null,
       session: null,
       reconnectTimer: null,
+      heartbeatTimer: null,
+      pongTimer: null,
+      awaitingPong: false,
       retryAttempt: 0,
       closed: false,
     };
     this.rooms.set(roomId, entry);
-    void this.connectRoom(entry);
+    if (this.useMultiplex) {
+      if (this.muxSocket && this.muxSocket.readyState === WebSocket.OPEN) {
+        entry.session = this.openRoomSession(entry);
+        this.sendMuxControl({ type: 'join', roomId: entry.roomId });
+      } else {
+        this.connectMultiplexSocket();
+      }
+    } else {
+      void this.connectRoom(entry);
+    }
     return entry;
+  }
+
+  private clearMuxHeartbeat(): void {
+    if (this.muxHeartbeatTimer) {
+      clearInterval(this.muxHeartbeatTimer);
+      this.muxHeartbeatTimer = null;
+    }
+    if (this.muxPongTimer) {
+      clearTimeout(this.muxPongTimer);
+      this.muxPongTimer = null;
+    }
+    this.muxAwaitingPong = false;
+  }
+
+  private probeMuxHeartbeat(socket: WebSocket): void {
+    if (this.closed || this.muxSocket !== socket || socket.readyState !== WebSocket.OPEN) return;
+    if (this.muxAwaitingPong) {
+      this.onLog?.('Heartbeat timeout on multiplexed relay socket; terminating stale socket');
+      socket.terminate();
+      return;
+    }
+    this.muxAwaitingPong = true;
+    if (this.muxPongTimer) clearTimeout(this.muxPongTimer);
+    this.muxPongTimer = setTimeout(() => {
+      this.muxPongTimer = null;
+      if (this.muxSocket === socket && this.muxAwaitingPong) {
+        this.onLog?.('No pong received on multiplexed relay socket; terminating stale socket');
+        socket.terminate();
+      }
+    }, this.heartbeatTimeoutMs);
+    this.muxPongTimer.unref();
+    try {
+      socket.ping();
+    } catch {
+      socket.terminate();
+    }
+  }
+
+  private startMuxHeartbeat(socket: WebSocket): void {
+    this.clearMuxHeartbeat();
+    if (this.heartbeatIntervalMs <= 0) return;
+    this.muxHeartbeatTimer = setInterval(() => {
+      this.probeMuxHeartbeat(socket);
+    }, this.heartbeatIntervalMs);
+    this.muxHeartbeatTimer.unref();
+  }
+
+  private sendMuxControl(msg: { type: 'join' | 'leave'; roomId: string }): void {
+    if (this.muxSocket && this.muxSocket.readyState === WebSocket.OPEN) {
+      this.muxSocket.send(JSON.stringify(msg));
+    }
+  }
+
+  private connectMultiplexSocket(): void {
+    if (this.closed || !this.useMultiplex || this.muxSocket || this.rooms.size === 0) return;
+    let socket: WebSocket;
+    try {
+      socket = this.relayClient.connectMultiplex();
+    } catch (error) {
+      this.onLog?.(`Multiplex relay connect failed: ${error instanceof Error ? error.message : 'unknown'}`);
+      this.scheduleMuxReconnect();
+      return;
+    }
+    this.muxSocket = socket;
+
+    socket.on('open', () => {
+      if (this.muxSocket !== socket) return;
+      this.muxRetryAttempt = 0;
+      this.startMuxHeartbeat(socket);
+      for (const entry of this.rooms.values()) {
+        if (entry.closed) continue;
+        entry.session?.close();
+        entry.session = this.openRoomSession(entry);
+        this.sendMuxControl({ type: 'join', roomId: entry.roomId });
+      }
+    });
+
+    socket.on('pong', () => {
+      if (this.muxSocket !== socket) return;
+      this.muxAwaitingPong = false;
+      if (this.muxPongTimer) {
+        clearTimeout(this.muxPongTimer);
+        this.muxPongTimer = null;
+      }
+    });
+
+    socket.on('message', (data, isBinary) => {
+      if (this.muxSocket === socket && this.muxAwaitingPong) {
+        this.muxAwaitingPong = false;
+        if (this.muxPongTimer) {
+          clearTimeout(this.muxPongTimer);
+          this.muxPongTimer = null;
+        }
+      }
+      if (!isBinary) {
+        try {
+          const parsed = JSON.parse(String(data)) as { type?: string; roomId?: string };
+          if (typeof parsed.roomId === 'string') {
+            const entry = this.rooms.get(parsed.roomId);
+            if (entry) this.handleControlText(entry, String(data));
+          }
+        } catch {
+          // Ignore unrecognized control frame.
+        }
+        return;
+      }
+      const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+      if (buf.byteLength < 17) return;
+      const roomId = buf.subarray(0, 16).toString('hex');
+      const entry = this.rooms.get(roomId);
+      if (!entry || entry.closed) return;
+      void this.handleBinaryFrame(entry, buf.subarray(16));
+    });
+
+    socket.on('unexpected-response', (_req, res) => {
+      this.onLog?.(`Multiplex relay connection rejected (${res.statusCode ?? 'unknown'})`);
+      socket.terminate();
+    });
+
+    socket.on('close', (code) => {
+      // An older socket may close after a replacement has already connected.
+      if (this.muxSocket !== socket) return;
+      this.muxSocket = null;
+      this.clearMuxHeartbeat();
+      for (const entry of this.rooms.values()) {
+        entry.session?.close();
+        entry.session = null;
+      }
+      if (code === 4012) {
+        this.muxRetryAttempt = 0;
+      }
+      if (!this.closed && this.useMultiplex && this.rooms.size > 0) {
+        this.scheduleMuxReconnect();
+      }
+    });
+
+    socket.on('error', () => {
+      if (this.muxSocket === socket) this.clearMuxHeartbeat();
+      socket.terminate();
+    });
+  }
+
+  private scheduleMuxReconnect(): void {
+    if (this.muxReconnectTimer || this.closed || !this.useMultiplex || this.rooms.size === 0) return;
+    const base = Math.min(MAX_RECONNECT_MS, this.reconnectBaseMs * (2 ** this.muxRetryAttempt));
+    const jitter = Math.floor(Math.random() * Math.max(10, Math.floor(base * 0.25)));
+    this.muxRetryAttempt = Math.min(this.muxRetryAttempt + 1, 6);
+    this.muxReconnectTimer = setTimeout(() => {
+      this.muxReconnectTimer = null;
+      this.connectMultiplexSocket();
+    }, base + jitter);
+    this.muxReconnectTimer.unref();
+  }
+
+  private clearHeartbeat(entry: RoomEntry): void {
+    if (entry.heartbeatTimer) {
+      clearInterval(entry.heartbeatTimer);
+      entry.heartbeatTimer = null;
+    }
+    if (entry.pongTimer) {
+      clearTimeout(entry.pongTimer);
+      entry.pongTimer = null;
+    }
+    entry.awaitingPong = false;
+  }
+
+  private probeHeartbeat(entry: RoomEntry, socket: WebSocket): void {
+    if (entry.closed || entry.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+    if (entry.awaitingPong) {
+      this.onLog?.(`Heartbeat timeout on room ${entry.roomId}; terminating stale socket`);
+      socket.terminate();
+      return;
+    }
+    entry.awaitingPong = true;
+    if (entry.pongTimer) clearTimeout(entry.pongTimer);
+    entry.pongTimer = setTimeout(() => {
+      entry.pongTimer = null;
+      if (entry.socket === socket && entry.awaitingPong) {
+        this.onLog?.(`No pong received on room ${entry.roomId}; terminating stale socket`);
+        socket.terminate();
+      }
+    }, this.heartbeatTimeoutMs);
+    entry.pongTimer.unref();
+    try {
+      socket.ping();
+    } catch {
+      socket.terminate();
+    }
+  }
+
+  private startHeartbeat(entry: RoomEntry, socket: WebSocket): void {
+    this.clearHeartbeat(entry);
+    if (this.heartbeatIntervalMs <= 0) return;
+    entry.heartbeatTimer = setInterval(() => {
+      this.probeHeartbeat(entry, socket);
+    }, this.heartbeatIntervalMs);
+    entry.heartbeatTimer.unref();
   }
 
   private closeRoom(roomId: string): void {
@@ -448,9 +743,14 @@ export class DaemonRelayBridge {
     entry.closed = true;
     if (entry.reconnectTimer) clearTimeout(entry.reconnectTimer);
     if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
+    this.clearHeartbeat(entry);
     this.closeDirect(entry);
     entry.session?.close();
-    entry.socket?.terminate();
+    if (this.useMultiplex) {
+      this.sendMuxControl({ type: 'leave', roomId });
+    } else {
+      entry.socket?.terminate();
+    }
     entry.session = null;
     entry.socket = null;
     this.rooms.delete(roomId);
@@ -467,25 +767,42 @@ export class DaemonRelayBridge {
         return;
       }
       entry.socket = socket;
-      entry.session = this.pairing.openSession(entry.mode);
+      entry.session = this.openRoomSession(entry);
 
       socket.on('open', () => {
         entry.retryAttempt = 0;
+        this.startHeartbeat(entry, socket);
+      });
+
+      socket.on('pong', () => {
+        if (entry.socket !== socket) return;
+        entry.awaitingPong = false;
+        if (entry.pongTimer) {
+          clearTimeout(entry.pongTimer);
+          entry.pongTimer = null;
+        }
       });
 
       socket.on('message', (data, isBinary) => {
+        if (entry.socket === socket && entry.awaitingPong) {
+          entry.awaitingPong = false;
+          if (entry.pongTimer) {
+            clearTimeout(entry.pongTimer);
+            entry.pongTimer = null;
+          }
+        }
         if (!isBinary) {
           this.handleControlText(entry, String(data));
           return;
         }
         const frame = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
-        void this.handleBinaryFrame(entry, socket, frame);
+        void this.handleBinaryFrame(entry, frame);
       });
 
       socket.on('close', (code) => {
-        if (entry.socket === socket) {
-          entry.socket = null;
-        }
+        if (entry.socket !== socket) return;
+        entry.socket = null;
+        this.clearHeartbeat(entry);
         entry.session?.close();
         entry.session = null;
         if (code === 4012) {
@@ -498,6 +815,7 @@ export class DaemonRelayBridge {
       });
 
       socket.on('error', () => {
+        if (entry.socket === socket) this.clearHeartbeat(entry);
         socket.terminate();
       });
     } catch (error) {
@@ -533,76 +851,148 @@ export class DaemonRelayBridge {
           return;
         }
         entry.session?.close();
-        entry.session = this.pairing.openSession(entry.mode);
+        entry.session = this.openRoomSession(entry);
       }
     } catch {
       // Ignore unrecognized relay control messages.
     }
   }
 
-  private async handleBinaryFrame(entry: RoomEntry, socket: WebSocket, frame: Buffer): Promise<void> {
+  private async handleBinaryFrame(entry: RoomEntry, frame: Buffer): Promise<void> {
     const session = entry.session;
     if (!session || session.getPhase() === 'closed') return;
     try {
       const result = session.receiveFrame(frame);
-      this.sendFrames(socket, result.outgoing);
+      this.sendRoomFrames(entry, result.outgoing);
 
       if (result.pendingPairing) {
         if (entry.autoApprove && result.pendingPairing.inviteId === entry.inviteId) {
-          const { record, outgoing } = result.pendingPairing.confirm();
-          this.sendFrames(socket, outgoing);
-          this.ensureRoom(record.roomId, 'reconnect');
+          this.confirmPairing(entry, result.pendingPairing);
           this.onLog?.('Device paired successfully.');
         } else if (entry.autoApprove) {
-          this.sendFrames(socket, result.pendingPairing.reject('Pairing invite does not match this room'));
-          socket.close(1008, 'Pairing invite mismatch');
+          this.sendRoomFrames(entry, result.pendingPairing.reject('Pairing invite does not match this room'));
+          this.resetRoomOnError(entry, 'Pairing invite mismatch');
         } else {
-          this.registerPendingPairing(entry, socket, result.pendingPairing);
+          this.registerPendingPairing(entry, result.pendingPairing);
         }
       }
 
       if (result.businessMessage) {
         const request = parseRemoteRequest(result.businessMessage);
         const response = await this.dispatchRelayRequest(entry, request);
-        if (session.getPhase() === 'authorized' && socket.readyState === WebSocket.OPEN) {
-          this.sendFrames(socket, session.sendBusinessMessage(Buffer.from(JSON.stringify(response), 'utf8')));
+        if (session.getPhase() === 'authorized' && this.isRoomTransportOpen(entry)) {
+          this.sendRoomFrames(entry, session.sendBusinessMessage(Buffer.from(JSON.stringify(response), 'utf8')));
         }
       }
     } catch (error) {
       this.onLog?.(`E2EE session closed on room ${entry.roomId}: ${error instanceof Error ? error.message : 'Invalid frame'}`);
       session.close();
-      socket.close(1008, 'E2EE validation failed');
+      this.resetRoomOnError(entry, 'E2EE validation failed');
     }
   }
 
+  private resetRoomOnError(entry: RoomEntry, reason: string): void {
+    if (this.useMultiplex) {
+      entry.session?.close();
+      if (!entry.closed) {
+        // Tell the peer this particular room was reset; otherwise it waits until timeout.
+        this.sendMuxControl({ type: 'leave', roomId: entry.roomId });
+        entry.session = this.openRoomSession(entry);
+        this.sendMuxControl({ type: 'join', roomId: entry.roomId });
+      }
+    } else {
+      entry.socket?.close(1008, reason);
+    }
+  }
+
+  private async resolveIceServers(clientId: string): Promise<WebRtcIceServer[]> {
+    if (this.iceProvider) {
+      const provided = this.iceProvider(clientId);
+      if (provided.length > 0) return provided;
+    }
+    if (this.iceServers.length > 0) {
+      return this.iceServers;
+    }
+    const now = Date.now();
+    if (this.relayIceCache && this.relayIceCache.expiresAt > now) {
+      return this.relayIceCache.servers;
+    }
+    try {
+      const remote = await this.relayClient.fetchIceServers();
+      // An empty list is an explicit relay configuration, not a request for public STUN.
+      this.relayIceCache = { servers: remote, expiresAt: now + RELAY_ICE_CACHE_TTL_MS };
+      return remote;
+    } catch {
+      // Fall back to lightweight public STUN if Relay ICE endpoint is unavailable.
+    }
+    return [{ urls: [...DEFAULT_PUBLIC_STUN_URLS] }];
+  }
+
   private async dispatchRelayRequest(entry: RoomEntry, request: RemoteRpcRequest): Promise<RemoteRpcResponse> {
-    if (request.method !== 'transport.webrtcConfig' && request.method !== 'transport.webrtcOffer') return this.dispatcher.dispatch(request);
+    if (
+      request.method !== 'transport.webrtcConfig' &&
+      request.method !== 'transport.webrtcOffer' &&
+      request.method !== 'transport.webrtcCandidate'
+    ) {
+      return this.dispatcher.dispatch(request);
+    }
     let negotiatingDirect: DirectEntry | undefined;
     try {
       const relaySession = entry.session;
-      const clientId = relaySession?.getAuthorizedClient()?.clientId;
-      if (!relaySession || relaySession.getPhase() !== 'authorized' || !clientId) throw new Error('Pairing authorization required');
-      const currentIceServers = this.iceProvider ? this.iceProvider(clientId) : this.iceServers;
+      const authorizedClient = relaySession?.getAuthorizedClient();
+      const clientId = authorizedClient?.clientId;
+      if (!relaySession || relaySession.getPhase() !== 'authorized' || !clientId || !authorizedClient) throw new Error('Pairing authorization required');
+      if (request.method === 'transport.webrtcCandidate') {
+        const peer = entry.direct?.peer;
+        if (peer) {
+          peer.addRemoteCandidate(
+            String(request.params.candidate),
+            typeof request.params.sdpMid === 'string' ? request.params.sdpMid : '0',
+          );
+        }
+        return { kind: 'response', requestId: request.requestId, ok: true, result: { accepted: Boolean(peer) } };
+      }
+      const currentIceServers = await this.resolveIceServers(clientId);
       if (request.method === 'transport.webrtcConfig') {
         return { kind: 'response', requestId: request.requestId, ok: true, result: { iceServers: currentIceServers } };
       }
+      const useTrickle = request.params.trickle === true;
       this.closeDirect(entry);
-      const direct: DirectEntry = { peer: null, session: this.pairing.openSession('reconnect'), expectedClientId: clientId };
+      const direct: DirectEntry = { peer: null, session: this.pairing.openSession('reconnect', undefined, authorizedClient.roomId), expectedClientId: clientId };
       negotiatingDirect = direct;
       entry.direct = direct;
       const peer = await WebRtcAcceptor.create(
-        currentIceServers,
+        request.params.directOnly === true ? withoutTurnServers(currentIceServers) : currentIceServers,
         (frame) => { void this.handleDirectFrame(entry, direct, frame); },
         () => { if (entry.direct === direct) this.closeDirect(entry); },
+        useTrickle ? (candidate, mid) => {
+          if (entry.closed || entry.direct !== direct || entry.session !== relaySession) return;
+          if (relaySession.getPhase() !== 'authorized' || !this.isRoomTransportOpen(entry)) return;
+          const evt: RemoteRpcEvent = {
+            kind: 'event',
+            eventId: randomUUID(),
+            sessionId: '',
+            revision: 0,
+            type: 'transport.webrtcCandidate',
+            payload: { candidate, sdpMid: mid },
+          };
+          try {
+            this.sendRoomFrames(entry, relaySession.sendBusinessMessage(Buffer.from(JSON.stringify(evt), 'utf8')));
+          } catch {
+            // Ignore candidate push failures if relay drops mid-trickle.
+          }
+        } : undefined,
       );
       if (entry.closed || entry.direct !== direct || entry.session !== relaySession) {
         peer.close();
         throw new Error('WebRTC negotiation expired');
       }
       direct.peer = peer;
-      const answer = await peer.accept(String(request.params.sdp));
+      const answer = useTrickle
+        ? await peer.acceptTrickle(String(request.params.sdp))
+        : await peer.accept(String(request.params.sdp));
       if (entry.closed || entry.direct !== direct || entry.session !== relaySession) throw new Error('WebRTC negotiation expired');
-      return { kind: 'response', requestId: request.requestId, ok: true, result: { sdp: answer } };
+      return { kind: 'response', requestId: request.requestId, ok: true, result: { sdp: answer, trickle: useTrickle } };
     } catch (error) {
       if (negotiatingDirect && entry.direct === negotiatingDirect) this.closeDirect(entry);
       return { kind: 'response', requestId: request.requestId, ok: false, error: { code: 'BAD_REQUEST', message: error instanceof Error ? error.message.slice(0, 200) : 'WebRTC negotiation failed' } };
@@ -644,7 +1034,7 @@ export class DaemonRelayBridge {
     direct.peer?.close();
   }
 
-  private registerPendingPairing(entry: RoomEntry, socket: WebSocket, pending: PendingPairing): void {
+  private registerPendingPairing(entry: RoomEntry, pending: PendingPairing): void {
     const hostPending: HostPendingPairing = {
       pendingId: pending.pendingId,
       clientId: pending.clientId,
@@ -655,8 +1045,8 @@ export class DaemonRelayBridge {
       accept: () => {
         this.pendingApprovals.delete(pending.pendingId);
         const { record, outgoing } = pending.confirm();
-        if (socket.readyState === WebSocket.OPEN) {
-          this.sendFrames(socket, outgoing);
+        if (this.isRoomTransportOpen(entry)) {
+          this.sendRoomFrames(entry, outgoing);
         }
         // Start listening on the newly paired client's dedicated reconnect room immediately.
         this.ensureRoom(record.roomId, 'reconnect');
@@ -665,17 +1055,29 @@ export class DaemonRelayBridge {
       reject: (reason?: string) => {
         this.pendingApprovals.delete(pending.pendingId);
         const outgoing = pending.reject(reason);
-        if (socket.readyState === WebSocket.OPEN && outgoing.length > 0) {
-          this.sendFrames(socket, outgoing);
+        if (this.isRoomTransportOpen(entry) && outgoing.length > 0) {
+          this.sendRoomFrames(entry, outgoing);
         }
-        socket.close(1008, 'Pairing rejected');
+        this.resetRoomOnError(entry, 'Pairing rejected');
       },
     };
     this.pendingApprovals.set(pending.pendingId, hostPending);
     this.onPendingPairing?.(hostPending);
   }
 
-  private sendFrames(socket: WebSocket, frames: Buffer[]): void {
+  private sendRoomFrames(entry: RoomEntry, frames: Buffer[]): void {
+    if (this.useMultiplex) {
+      const socket = this.muxSocket;
+      if (!socket || socket.readyState !== WebSocket.OPEN) return;
+      const prefix = Buffer.from(entry.roomId, 'hex');
+      for (const frame of frames) {
+        if (socket.readyState !== WebSocket.OPEN) break;
+        socket.send(Buffer.concat([prefix, frame]), { binary: true });
+      }
+      return;
+    }
+    const socket = entry.socket;
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
     for (const frame of frames) {
       if (socket.readyState !== WebSocket.OPEN) break;
       socket.send(frame, { binary: true });

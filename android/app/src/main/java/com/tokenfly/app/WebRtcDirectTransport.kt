@@ -2,17 +2,18 @@ package com.tokenfly.app
 
 import android.content.Context
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
+import org.json.JSONObject
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RTCStatsReport
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import java.nio.ByteBuffer
@@ -28,6 +29,7 @@ internal class WebRtcDirectTransport(
     identity: ClientE2eeIdentity,
     private val onMessage: (ByteArray) -> Unit,
     private val onClosed: (WebRtcDirectTransport) -> Unit,
+    private val onLocalCandidate: ((candidate: String, sdpMid: String?, sdpMLineIndex: Int?) -> Unit)? = null,
 ) {
     private val lock = Any()
     private val closed = AtomicBoolean(false)
@@ -41,13 +43,23 @@ internal class WebRtcDirectTransport(
     private var factory: PeerConnectionFactory? = null
     private var peer: PeerConnection? = null
     private var channel: DataChannel? = null
+    private var remoteDescriptionSet = false
+    private val pendingRemoteCandidates = ArrayList<IceCandidate>()
+    private var localCandidatesReady = false
+    private val pendingLocalCandidates = ArrayList<IceCandidate>()
     @Volatile private var ready = false
 
-    suspend fun connect(servers: JSONArray, exchangeOffer: suspend (String) -> String) {
+    suspend fun connect(
+        servers: JSONArray,
+        useTrickle: Boolean = false,
+        policy: TransportPolicy = TransportPolicy.Auto,
+        exchangeOffer: suspend (String) -> String,
+    ) {
         try {
             initialize(context)
-            val iceServers = parseIceServers(servers)
-            val hasTurn = hasTurnServer(servers)
+            val filteredServers = filterIceServers(servers, policy)
+            val iceServers = parseIceServers(filteredServers)
+            val hasTurn = hasTurnServer(filteredServers)
             val budgetMs = if (hasTurn) TURN_FALLBACK_BUDGET_MS else DIRECT_ONLY_FALLBACK_BUDGET_MS
             withTimeout(budgetMs) {
                 val createdFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
@@ -70,6 +82,19 @@ internal class WebRtcDirectTransport(
                     override fun onIceCandidate(candidate: IceCandidate) {
                         hasCandidate.set(true)
                         firstCandidate.complete(Unit)
+                        if (useTrickle && !closed.get()) {
+                            val sendNow = synchronized(lock) {
+                                if (closed.get()) false
+                                else if (localCandidatesReady) true
+                                else {
+                                    if (pendingLocalCandidates.size < 64) pendingLocalCandidates.add(candidate)
+                                    false
+                                }
+                            }
+                            if (sendNow) {
+                                runCatching { onLocalCandidate?.invoke(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex) }
+                            }
+                        }
                     }
                     override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>) = Unit
                     override fun onAddStream(stream: MediaStream) = Unit
@@ -124,18 +149,85 @@ internal class WebRtcDirectTransport(
 
                 val offer = createOffer(connection)
                 setDescription(connection, offer, local = true)
-                awaitIceGathering(connection, hasTurn)
+                if (!useTrickle) {
+                    awaitIceGathering(connection, hasTurn)
+                }
                 val localSdp = connection.localDescription?.description ?: throw IllegalStateException(tr(R.string.ui_webrtc_offer_is_not_available_1545fc))
                 require(localSdp.length <= MAX_SDP_CHARS) { tr(R.string.ui_webrtc_offer_is_too_large_57fb41) }
                 val answer = exchangeOffer(localSdp)
                 require(answer.startsWith("v=0") && answer.length <= MAX_SDP_CHARS) { tr(R.string.ui_webrtc_answer_is_invalid_7db66d) }
+                // The host creates its peer while answering the offer; candidates sent earlier can be lost.
+                val localToSend = synchronized(lock) {
+                    localCandidatesReady = true
+                    val copy = pendingLocalCandidates.toList()
+                    pendingLocalCandidates.clear()
+                    copy
+                }
+                localToSend.forEach { candidate ->
+                    if (!closed.get()) runCatching { onLocalCandidate?.invoke(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex) }
+                }
                 setDescription(connection, SessionDescription(SessionDescription.Type.ANSWER, answer), local = false)
+                val toFlush = synchronized(lock) {
+                    remoteDescriptionSet = true
+                    val copy = pendingRemoteCandidates.toList()
+                    pendingRemoteCandidates.clear()
+                    copy
+                }
+                toFlush.forEach { cand ->
+                    runCatching { connection.addIceCandidate(cand) }
+                }
                 authorized.await()
             }
         } catch (error: Throwable) {
             close()
             throw error
         }
+    }
+
+    fun addRemoteCandidate(candidate: String, sdpMid: String?, sdpMLineIndex: Int?) {
+        if (closed.get() || candidate.isBlank()) return
+        val ice = IceCandidate(sdpMid ?: "0", sdpMLineIndex ?: 0, candidate)
+        val activePeer = synchronized(lock) {
+            if (closed.get()) return
+            if (!remoteDescriptionSet || peer == null) {
+                if (pendingRemoteCandidates.size < 64) {
+                    pendingRemoteCandidates.add(ice)
+                }
+                return
+            }
+            peer
+        }
+        runCatching { activePeer?.addIceCandidate(ice) }
+    }
+
+    suspend fun classifyTransportMode(): TransportMode {
+        val activePeer = synchronized(lock) { if (closed.get()) null else peer } ?: return TransportMode.WebRtcP2p
+        val report: RTCStatsReport = withTimeoutOrNull(1_500L) {
+            suspendCancellableCoroutine { cont ->
+                activePeer.getStats { stats ->
+                    if (cont.isActive) cont.resume(stats)
+                }
+            }
+        } ?: return TransportMode.WebRtcP2p
+        val statsMap = report.statsMap
+        val activePair = statsMap.values.firstOrNull { stat ->
+            stat.type == "candidate-pair" && (
+                stat.members["nominated"] == true ||
+                    (stat.members["state"]?.toString() == "succeeded" && stat.members["selected"] == true)
+                )
+        } ?: statsMap.values.firstOrNull { stat ->
+            stat.type == "candidate-pair" && stat.members["state"]?.toString() == "succeeded"
+        } ?: return TransportMode.WebRtcP2p
+
+        val localId = activePair.members["localCandidateId"]?.toString()
+        val remoteId = activePair.members["remoteCandidateId"]?.toString()
+        val local = localId?.let { statsMap[it] }
+        val remote = remoteId?.let { statsMap[it] }
+        val localType = local?.members?.get("candidateType")?.toString()
+        val remoteType = remote?.members?.get("candidateType")?.toString()
+        val localAddr = (local?.members?.get("address") ?: local?.members?.get("ip"))?.toString()
+        val remoteAddr = (remote?.members?.get("address") ?: remote?.members?.get("ip"))?.toString()
+        return classifyCandidatePair(localType, remoteType, localAddr, remoteAddr)
     }
 
     fun isReady(): Boolean = ready && !closed.get()
@@ -160,6 +252,8 @@ internal class WebRtcDirectTransport(
         gathering.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
         firstCandidate.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
         val resources = synchronized(lock) {
+            pendingRemoteCandidates.clear()
+            pendingLocalCandidates.clear()
             noise.close()
             Triple(channel.also { channel = null }, peer.also { peer = null }, factory.also { factory = null })
         }
@@ -212,9 +306,63 @@ internal class WebRtcDirectTransport(
         private const val CHANNEL_LABEL = "tokenfly-e2ee-v1"
         private const val MAX_SDP_CHARS = 128 * 1024
         private const val MAX_BUFFERED_BYTES = 4L * 1024 * 1024
-        private const val DIRECT_ONLY_FALLBACK_BUDGET_MS = 3_500L
+        private const val DIRECT_ONLY_FALLBACK_BUDGET_MS = 4_500L
         private const val TURN_FALLBACK_BUDGET_MS = 12_000L
         private var initialized = false
+
+        internal fun classifyCandidatePair(
+            localType: String?,
+            remoteType: String?,
+            localAddr: String?,
+            remoteAddr: String?,
+        ): TransportMode {
+            val lType = localType?.lowercase().orEmpty()
+            val rType = remoteType?.lowercase().orEmpty()
+            if (lType == "relay" || rType == "relay") {
+                return TransportMode.WebRtcTurn
+            }
+            if (lType == "host" && rType == "host") {
+                if (isLanPrivateAddress(localAddr) && isLanPrivateAddress(remoteAddr)) {
+                    return TransportMode.WebRtcLan
+                }
+            }
+            return TransportMode.WebRtcP2p
+        }
+
+        internal fun isLanPrivateAddress(address: String?): Boolean {
+            val raw = address?.trim()?.lowercase()?.substringBefore('%') ?: return false
+            if (raw.isEmpty()) return false
+            if (raw.endsWith(".local")) return true
+            if (raw.startsWith("fe80:") || raw.startsWith("fc") || raw.startsWith("fd") || raw == "::1") return true
+            val parts = raw.split('.')
+            if (parts.size != 4) return false
+            val a = parts[0].toIntOrNull() ?: return false
+            val b = parts[1].toIntOrNull() ?: return false
+            if (a == 100 && b in 64..127) return false // Tailscale / CGNAT -> P2P
+            return a == 10 ||
+                (a == 172 && b in 16..31) ||
+                (a == 192 && b == 168) ||
+                (a == 169 && b == 254) ||
+                a == 127
+        }
+
+        internal fun filterIceServers(raw: JSONArray, policy: TransportPolicy): JSONArray {
+            if (policy != TransportPolicy.DirectOnly) return raw
+            val filtered = JSONArray()
+            for (i in 0 until raw.length()) {
+                val entry = raw.optJSONObject(i) ?: continue
+                val urls = entry.optJSONArray("urls") ?: continue
+                val keptUrls = JSONArray()
+                for (j in 0 until urls.length()) {
+                    val u = urls.optString(j)
+                    if (u.startsWith("stun:")) keptUrls.put(u)
+                }
+                if (keptUrls.length() > 0) {
+                    filtered.put(JSONObject().put("urls", keptUrls))
+                }
+            }
+            return filtered
+        }
 
         internal fun hasTurnServer(raw: JSONArray): Boolean {
             for (i in 0 until raw.length()) {

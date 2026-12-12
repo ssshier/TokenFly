@@ -279,6 +279,10 @@ export async function startTokenFlyCore(
     getRelayStatus,
     connectRelay,
     disconnectRelay,
+    reconnectRelay: () => {
+      relayBridge?.reconnectNow();
+      return getRelayStatus();
+    },
     createPairingInvite: async () => {
       if (!relayBridge) throw new Error('Relay is not connected');
       const authToken = await ensureAuthToken();

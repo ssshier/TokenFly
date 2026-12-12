@@ -12,6 +12,7 @@ import {
   FolderPlus,
   GitCompare,
   Globe,
+  Image,
   Laptop,
   Loader2,
   PanelLeft,
@@ -199,6 +200,8 @@ export function App() {
   const [loadingNewOptions, setLoadingNewOptions] = useState(false);
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [plusMenuOpen, setPlusMenuOpen] = useState(false);
+  const [toolbarWidth, setToolbarWidth] = useState(720);
 
   // Inspector state
   const [diffData, setDiffData] = useState<{ staged: string; unstaged: string } | null>(null);
@@ -220,6 +223,9 @@ export function App() {
 
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const composerToolbarRef = useRef<HTMLDivElement | null>(null);
+  const plusMenuWrapRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const blockRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const selectedIdRef = useRef<string | null>(null);
@@ -253,9 +259,41 @@ export function App() {
     setThemeMode((prev) => (prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system'));
   };
 
+  useEffect(() => {
+    const el = composerToolbarRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const update = () => {
+      const next = Math.round(el.getBoundingClientRect().width);
+      if (next > 0) setToolbarWidth((prev) => (prev === next ? prev : next));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!plusMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (plusMenuWrapRef.current && !plusMenuWrapRef.current.contains(event.target as Node)) {
+        setPlusMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPlusMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [plusMenuOpen]);
+
   const navigateToSession = useCallback((nextId: string | null) => {
     setSelectedId(nextId);
     setRenamingTitle(false);
+    setPlusMenuOpen(false);
     setNavHistory((prev) => {
       const sliced = prev.slice(0, navIndex + 1);
       if (sliced[sliced.length - 1] === nextId) return prev;
@@ -804,6 +842,40 @@ export function App() {
 
   const isRunning = activeSession?.status === 'running' || activeSession?.status === 'dispatching';
   const currentPermission = activeSession?.permissionMode ?? newPermission;
+  const isReadOnly = currentPermission === 'read_only';
+  const canAttach = Boolean(client) && !sending && !isReadOnly && attachments.length < MAX_ATTACHMENTS;
+  const currentConfigOptions = activeSession ? (activeSession.configOptions ?? []) : newSessionOptions;
+  const primaryModelOption = currentConfigOptions.find((opt) => opt.category === 'model') ?? currentConfigOptions[0] ?? null;
+  const secondaryConfigOptions = currentConfigOptions.filter((opt) => opt.id !== primaryModelOption?.id);
+  const showPermissionInline = toolbarWidth >= 380;
+  const showWorkspaceInline = !activeSession && workspaces.length > 0 && toolbarWidth >= 560;
+  const showNewAgentInline = !activeSession && toolbarWidth >= 470;
+  const showActiveAgentInline = Boolean(activeSession) && toolbarWidth >= 600;
+  const visibleSecondaryCount = activeSession
+    ? (toolbarWidth >= 680 ? secondaryConfigOptions.length : toolbarWidth >= 500 ? Math.min(1, secondaryConfigOptions.length) : 0)
+    : (toolbarWidth >= 680 ? secondaryConfigOptions.length : 0);
+  const inlineSecondaryOptions = secondaryConfigOptions.slice(0, visibleSecondaryCount);
+  const hasCollapsedControls = !showPermissionInline
+    || (!activeSession && workspaces.length > 0 && !showWorkspaceInline)
+    || (!activeSession && !showNewAgentInline)
+    || (Boolean(activeSession) && !showActiveAgentInline)
+    || visibleSecondaryCount < secondaryConfigOptions.length;
+  const handlePermissionChange = (mode: PermissionMode) => {
+    setNewPermission(mode);
+    if (client && activeSession) {
+      void client.setPermissionMode(activeSession.id, mode).then((r) => setActiveSession(r.session));
+    }
+  };
+  const handleConfigOptionChange = (optionId: string, nextVal: string) => {
+    if (activeSession) {
+      if (!client) return;
+      void client.setConfigOption(activeSession.id, optionId, nextVal)
+        .then((r) => setActiveSession(r.session))
+        .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'));
+    } else {
+      setNewConfigValues((prev) => ({ ...prev, [optionId]: nextVal }));
+    }
+  };
   const timelineBlocks = activeSession ? groupTimeline(activeSession.timeline) : [];
   const minimapEntries: MinimapEntry[] = timelineBlocks.map((block) => (
     block.type === 'tools'
@@ -1377,6 +1449,18 @@ export function App() {
                     void addFilesAsAttachments(picked);
                   }}
                 />
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    const picked = [...(e.target.files ?? [])];
+                    e.target.value = '';
+                    void addFilesAsAttachments(picked);
+                  }}
+                />
 
                 <textarea
                   className="composer-textarea"
@@ -1394,39 +1478,201 @@ export function App() {
                   }}
                 />
 
-                <div className="composer-toolbar">
-                  <div className="composer-toolbar-group">
-                    <button
-                      type="button"
-                      className="icon-btn small"
-                      title={t(locale, 'attachTooltip')}
-                      onClick={() => fileInputRef.current?.click()}
-                    >
-                      <Plus size={15} />
-                    </button>
-
-                    <span className={`tf-pill-control ${currentPermission === 'full_access' ? 'danger-mode' : ''}`}>
-                      <PermissionModeIcon mode={currentPermission} size={13} />
-                      <select
-                        className="inline-select"
-                        value={currentPermission}
-                        onChange={(e) => {
-                          const mode = e.target.value as PermissionMode;
-                          setNewPermission(mode);
-                          if (client && activeSession) {
-                            void client.setPermissionMode(activeSession.id, mode).then((r) => setActiveSession(r.session));
-                          }
-                        }}
+                <div ref={composerToolbarRef} className="composer-toolbar">
+                  <div className="composer-toolbar-group composer-toolbar-left">
+                    <div ref={plusMenuWrapRef} className="composer-plus-wrap">
+                      <button
+                        type="button"
+                        className={`icon-btn small composer-plus-btn ${plusMenuOpen ? 'open' : ''}`}
+                        title={t(locale, 'moreActions')}
+                        aria-expanded={plusMenuOpen}
+                        onClick={() => setPlusMenuOpen((v) => !v)}
                       >
-                        <option value="default">{t(locale, 'permDefault')}</option>
-                        <option value="auto_approve">{t(locale, 'permAutoApprove')}</option>
-                        <option value="read_only">{t(locale, 'permReadOnly')}</option>
-                        <option value="full_access">{t(locale, 'permFullAccess')}</option>
-                      </select>
-                      <ChevronDown size={12} className="pill-chevron" />
-                    </span>
+                        <Plus size={15} />
+                        {hasCollapsedControls && <span className="composer-plus-dot" />}
+                      </button>
 
-                    {!activeSession && workspaces.length > 0 && (
+                      {plusMenuOpen && (
+                        <div className="composer-plus-menu" role="menu">
+                          <button
+                            type="button"
+                            className="composer-menu-item"
+                            disabled={!canAttach}
+                            onClick={() => {
+                              setPlusMenuOpen(false);
+                              imageInputRef.current?.click();
+                            }}
+                          >
+                            <span className="composer-menu-item-icon"><Image size={15} /></span>
+                            <span className="composer-menu-item-text">
+                              <span className="composer-menu-item-title">{t(locale, 'uploadPhotos')}</span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="composer-menu-item"
+                            disabled={!canAttach}
+                            onClick={() => {
+                              setPlusMenuOpen(false);
+                              fileInputRef.current?.click();
+                            }}
+                          >
+                            <span className="composer-menu-item-icon"><Paperclip size={15} /></span>
+                            <span className="composer-menu-item-text">
+                              <span className="composer-menu-item-title">{t(locale, 'uploadFiles')}</span>
+                              <span className="composer-menu-item-sub">
+                                {attachments.length >= MAX_ATTACHMENTS
+                                  ? t(locale, 'attachmentLimitReached')
+                                  : t(locale, 'attachTooltip')}
+                              </span>
+                            </span>
+                          </button>
+
+                          {activeWorkspace && (
+                            <>
+                              <div className="composer-menu-divider" />
+                              <button
+                                type="button"
+                                className="composer-menu-item"
+                                onClick={() => {
+                                  setPlusMenuOpen(false);
+                                  setInspectorOpen(true);
+                                  setInspectorTab('files');
+                                }}
+                              >
+                                <span className="composer-menu-item-icon"><Folder size={15} /></span>
+                                <span className="composer-menu-item-text">
+                                  <span className="composer-menu-item-title">{t(locale, 'browseWorkspace')}</span>
+                                  <span className="composer-menu-item-sub">
+                                    {t(locale, 'browseWorkspaceSub', { workspace: basename(activeWorkspace) })}
+                                  </span>
+                                </span>
+                              </button>
+                            </>
+                          )}
+
+                          <div className="composer-menu-divider" />
+                          <div className="composer-menu-section">{t(locale, 'modelsAndConfigs')}</div>
+
+                          {!showPermissionInline && (
+                            <div className="composer-menu-config-row">
+                              <span className="composer-menu-config-label">
+                                <PermissionModeIcon mode={currentPermission} size={14} />
+                                <span>{t(locale, 'permissionLabel')}</span>
+                              </span>
+                              <span className={`tf-pill-control ${currentPermission === 'full_access' ? 'danger-mode' : ''}`}>
+                                <select
+                                  className="inline-select"
+                                  value={currentPermission}
+                                  onChange={(e) => handlePermissionChange(e.target.value as PermissionMode)}
+                                >
+                                  <option value="default">{t(locale, 'permDefault')}</option>
+                                  <option value="auto_approve">{t(locale, 'permAutoApprove')}</option>
+                                  <option value="read_only">{t(locale, 'permReadOnly')}</option>
+                                  <option value="full_access">{t(locale, 'permFullAccess')}</option>
+                                </select>
+                                <ChevronDown size={12} className="pill-chevron" />
+                              </span>
+                            </div>
+                          )}
+
+                          {!activeSession && workspaces.length > 0 && !showWorkspaceInline && (
+                            <div className="composer-menu-config-row">
+                              <span className="composer-menu-config-label">
+                                <Folder size={14} />
+                                <span>{t(locale, 'workspaceLabel')}</span>
+                              </span>
+                              <span className="tf-pill-control">
+                                <select
+                                  className="inline-select"
+                                  value={newWorkspace}
+                                  onChange={(e) => setNewWorkspace(e.target.value)}
+                                >
+                                  {workspaces.map((ws) => (
+                                    <option key={ws} value={ws}>{basename(ws)}</option>
+                                  ))}
+                                </select>
+                                <ChevronDown size={12} className="pill-chevron" />
+                              </span>
+                            </div>
+                          )}
+
+                          {!activeSession && !showNewAgentInline && (
+                            <div className="composer-menu-config-row">
+                              <span className="composer-menu-config-label">
+                                <AgentIcon agent={newAgent} size={14} />
+                                <span>{t(locale, 'agentLabel')}</span>
+                              </span>
+                              <span className="tf-pill-control">
+                                <select
+                                  className="inline-select"
+                                  value={newAgent}
+                                  onChange={(e) => setNewAgent(e.target.value as AgentKind)}
+                                >
+                                  {availableAgents.map((agent) => (
+                                    <option key={agent} value={agent}>{agentDisplayName(agent)}</option>
+                                  ))}
+                                </select>
+                                <ChevronDown size={12} className="pill-chevron" />
+                              </span>
+                            </div>
+                          )}
+
+                          {activeSession && !showActiveAgentInline && (
+                            <div className="composer-menu-config-row">
+                              <span className="composer-menu-config-label">
+                                <AgentIcon agent={activeSession.agent} size={14} />
+                                <span>{t(locale, 'agentLabel')}</span>
+                              </span>
+                              <span className="tf-pill-control static-pill">
+                                <span>{agentDisplayName(activeSession.agent)}</span>
+                              </span>
+                            </div>
+                          )}
+
+                          {currentConfigOptions.map((opt) => (
+                            <div key={`menu-${opt.id}`} className="composer-menu-config-row">
+                              <span className="composer-menu-config-label" title={opt.description || opt.name}>
+                                <ConfigOptionIcon category={opt.category} id={opt.id} size={14} />
+                                <span>{opt.name}</span>
+                              </span>
+                              <span className="tf-pill-control">
+                                <select
+                                  className="inline-select"
+                                  value={activeSession ? opt.currentValue : (newConfigValues[opt.id] ?? opt.currentValue)}
+                                  disabled={activeSession !== null && activeSession.status !== 'idle'}
+                                  onChange={(e) => handleConfigOptionChange(opt.id, e.target.value)}
+                                >
+                                  {opt.options.map((choice) => (
+                                    <option key={choice.value} value={choice.value}>{choice.name}</option>
+                                  ))}
+                                </select>
+                                <ChevronDown size={12} className="pill-chevron" />
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {showPermissionInline && (
+                      <span className={`tf-pill-control ${currentPermission === 'full_access' ? 'danger-mode' : ''}`}>
+                        <PermissionModeIcon mode={currentPermission} size={13} />
+                        <select
+                          className="inline-select"
+                          value={currentPermission}
+                          onChange={(e) => handlePermissionChange(e.target.value as PermissionMode)}
+                        >
+                          <option value="default">{t(locale, 'permDefault')}</option>
+                          <option value="auto_approve">{t(locale, 'permAutoApprove')}</option>
+                          <option value="read_only">{t(locale, 'permReadOnly')}</option>
+                          <option value="full_access">{t(locale, 'permFullAccess')}</option>
+                        </select>
+                        <ChevronDown size={12} className="pill-chevron" />
+                      </span>
+                    )}
+
+                    {showWorkspaceInline && (
                       <span className="tf-pill-control">
                         <Folder size={13} />
                         <select
@@ -1443,67 +1689,65 @@ export function App() {
                     )}
                   </div>
 
-                  <div className="composer-toolbar-group">
-                    {!activeSession ? (
-                      <>
-                        <span className="tf-pill-control">
-                          <AgentIcon agent={newAgent} size={13} />
-                          <select
-                            className="inline-select"
-                            value={newAgent}
-                            onChange={(e) => setNewAgent(e.target.value as AgentKind)}
-                          >
-                            {availableAgents.map((agent) => (
-                              <option key={agent} value={agent}>{agentDisplayName(agent)}</option>
-                            ))}
-                          </select>
-                          <ChevronDown size={12} className="pill-chevron" />
-                        </span>
-                        {loadingNewOptions ? (
-                          <span className="tf-pill-control loading-pill">
-                            <Loader2 size={12} className="spin" />
-                            <span>{t(locale, 'loadingModels')}</span>
-                          </span>
-                        ) : (
-                          newSessionOptions.map((opt) => (
-                            <span key={opt.id} className="tf-pill-control" title={opt.description || opt.name}>
-                              <ConfigOptionIcon category={opt.category} id={opt.id} size={13} />
-                              <select
-                                className="inline-select"
-                                value={newConfigValues[opt.id] ?? opt.currentValue}
-                                onChange={(e) => {
-                                  const nextVal = e.target.value;
-                                  setNewConfigValues((prev) => ({ ...prev, [opt.id]: nextVal }));
-                                }}
-                              >
-                                {opt.options.map((choice) => (
-                                  <option key={choice.value} value={choice.value}>{choice.name}</option>
-                                ))}
-                              </select>
-                              <ChevronDown size={12} className="pill-chevron" />
-                            </span>
-                          ))
-                        )}
-                      </>
+                  <div className="composer-toolbar-group composer-toolbar-right">
+                    {showNewAgentInline && (
+                      <span className="tf-pill-control">
+                        <AgentIcon agent={newAgent} size={13} />
+                        <select
+                          className="inline-select"
+                          value={newAgent}
+                          onChange={(e) => setNewAgent(e.target.value as AgentKind)}
+                        >
+                          {availableAgents.map((agent) => (
+                            <option key={agent} value={agent}>{agentDisplayName(agent)}</option>
+                          ))}
+                        </select>
+                        <ChevronDown size={12} className="pill-chevron" />
+                      </span>
+                    )}
+
+                    {showActiveAgentInline && activeSession && (
+                      <span className="tf-pill-control static-pill">
+                        <AgentIcon agent={activeSession.agent} size={13} />
+                        <span>{agentDisplayName(activeSession.agent)}</span>
+                      </span>
+                    )}
+
+                    {!activeSession && loadingNewOptions ? (
+                      <span className="tf-pill-control loading-pill">
+                        <Loader2 size={12} className="spin" />
+                        <span>{t(locale, 'loadingModels')}</span>
+                      </span>
                     ) : (
                       <>
-                        <span className="tf-pill-control static-pill">
-                          <AgentIcon agent={activeSession.agent} size={13} />
-                          <span>{agentDisplayName(activeSession.agent)}</span>
-                        </span>
-                        {activeSession.configOptions?.map((opt) => (
+                        {primaryModelOption && (
+                          <span
+                            key={primaryModelOption.id}
+                            className="tf-pill-control model-pill"
+                            title={primaryModelOption.description || primaryModelOption.name}
+                          >
+                            <ConfigOptionIcon category={primaryModelOption.category} id={primaryModelOption.id} size={13} />
+                            <select
+                              className="inline-select"
+                              value={activeSession ? primaryModelOption.currentValue : (newConfigValues[primaryModelOption.id] ?? primaryModelOption.currentValue)}
+                              disabled={activeSession !== null && activeSession.status !== 'idle'}
+                              onChange={(e) => handleConfigOptionChange(primaryModelOption.id, e.target.value)}
+                            >
+                              {primaryModelOption.options.map((choice) => (
+                                <option key={choice.value} value={choice.value}>{choice.name}</option>
+                              ))}
+                            </select>
+                            <ChevronDown size={12} className="pill-chevron" />
+                          </span>
+                        )}
+                        {inlineSecondaryOptions.map((opt) => (
                           <span key={opt.id} className="tf-pill-control" title={opt.description || opt.name}>
                             <ConfigOptionIcon category={opt.category} id={opt.id} size={13} />
                             <select
                               className="inline-select"
-                              value={opt.currentValue}
-                              disabled={activeSession.status !== 'idle'}
-                              onChange={(e) => {
-                                if (!client) return;
-                                void client.setConfigOption(activeSession.id, opt.id, e.target.value)
-                                  .then((r) => setActiveSession(r.session))
-                                  .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'));
-                              }}
+                              value={activeSession ? opt.currentValue : (newConfigValues[opt.id] ?? opt.currentValue)}
+                              disabled={activeSession !== null && activeSession.status !== 'idle'}
+                              onChange={(e) => handleConfigOptionChange(opt.id, e.target.value)}
                             >
                               {opt.options.map((choice) => (
                                 <option key={choice.value} value={choice.value}>{choice.name}</option>
@@ -1526,7 +1770,7 @@ export function App() {
                     ) : (
                       <button
                         className="send-btn"
-                        disabled={(!draft.trim() && attachments.length === 0) || sending || !client}
+                        disabled={(!draft.trim() && attachments.length === 0) || sending || !client || isReadOnly}
                         title={t(locale, 'send')}
                         onClick={() => void handleSend()}
                       >

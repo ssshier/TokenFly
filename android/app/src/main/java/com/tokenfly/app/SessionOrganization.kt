@@ -170,6 +170,13 @@ internal class SessionPinStore(private val preferences: SharedPreferences) {
         }
     }
 
+    fun transportPolicy(): TransportPolicy =
+        TransportPolicy.fromKey(preferences.getString("transport_policy", null))
+
+    fun saveTransportPolicy(policy: TransportPolicy) {
+        preferences.edit().putString("transport_policy", policy.key).apply()
+    }
+
     fun clearScope(scope: String) {
         preferences.edit().remove("pins:$scope").apply()
     }

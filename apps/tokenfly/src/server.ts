@@ -40,6 +40,7 @@ export interface LocalServerControlOptions {
   getRelayStatus?: () => LocalRelayStatus;
   connectRelay?: (input: LocalRelayConnectInput) => Promise<LocalRelayStatus>;
   disconnectRelay?: (options?: { clearCredentials?: boolean }) => Promise<LocalRelayStatus>;
+  reconnectRelay?: () => LocalRelayStatus;
   createPairingInvite?: () => Promise<{
     inviteId: string;
     uri: string;
@@ -220,6 +221,9 @@ export function createDevServer(
         if (!control?.disconnectRelay) throw new Error('Relay disconnection is not supported');
         const body = await readBody(request);
         const status = await control.disconnectRelay({ clearCredentials: body.clearCredentials === true });
+        reply(200, status);
+      } else if (request.method === 'POST' && url.pathname === '/api/relay/reconnect') {
+        const status = control?.reconnectRelay ? control.reconnectRelay() : (control?.getRelayStatus?.() ?? { enabled: false, connectedClients: 0, directClients: 0, pendingCount: 0 });
         reply(200, status);
       } else if (request.method === 'POST' && url.pathname === '/api/pairing/invite') {
         if (!control?.createPairingInvite) throw new Error('Relay pairing is not configured');

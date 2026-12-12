@@ -9,6 +9,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -66,8 +67,8 @@ class ConnectionRecoveryTest {
             val qr = PairingQrParser.parse(raw)
             assertNotNull(qr.enrollmentToken)
             if (preRegister) {
-                // A retry uses the same per-invite endpoint as the first registration.
-                val relay = RelayClient(qr.relayUrl, qr.relayId!!, keys.routingEndpointIdForInvite(qr.inviteId), relayIdentity)
+                // A retry reuses the phone's persisted routing endpoint from the first registration.
+                val relay = RelayClient(qr.relayUrl, qr.relayId!!, keys.loadOrCreateRoutingEndpointId(), relayIdentity)
                 try { relay.register(qr.enrollmentToken!!) } finally { relay.close() }
             }
             instrumentation.runOnMainSync { model.onForeground(); model.pairAndConnect(raw, null) }
@@ -179,28 +180,29 @@ class ConnectionRecoveryTest {
             }
             return store to ViewModelProvider(store, factory)[TokenFlyViewModel::class.java]
         }
-        suspend fun waitUntil(predicate: () -> Boolean) = withTimeout(30_000L) {
-            while (!predicate()) delay(50)
+        var stage = "initial state"
+        suspend fun waitUntil(predicate: () -> Boolean) {
+            try {
+                withTimeout(30_000L) { while (!predicate()) delay(50) }
+            } catch (error: TimeoutCancellationException) {
+                throw AssertionError("Timed out waiting for $stage", error)
+            }
         }
         fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
         var holder = createModel()
         try {
-            val invite = http("POST", "/invite")
+            val invite = http("POST", "/one-scan-invite")
             val uri = invite.getString("qrUri")
-            val token = invite.getString("adminToken")
             onMain { holder.second.onForeground(); holder.second.pairAndConnect(uri, null) }
-            waitUntil { holder.second.state.value.pairingRegistrationRequired }
-            onMain { holder.second.pairAndConnect(uri, token) }
-            waitUntil { holder.second.state.value.pendingVerificationCode != null }
-            waitUntil { http("GET", "/pending").getJSONArray("pending").length() > 0 }
-            http("POST", "/confirm-latest")
+            stage = "initial connection"
             waitUntil { holder.second.state.value.connection == ConnectionStatus.Online }
             val pairedId = holder.second.state.value.activeDeviceId
             assertNotNull(pairedId)
             assertEquals(pairedId, pins.lastConnectedDeviceId())
 
             http("POST", "/bridge/stop")
+            stage = "disconnect detection"
             waitUntil { holder.second.state.value.connection == ConnectionStatus.Reconnecting }
             assertEquals(pairedId, holder.second.state.value.activeDeviceId)
             onMain { holder.second.startAddDevice() }
@@ -214,8 +216,10 @@ class ConnectionRecoveryTest {
             onMain { holder.second.onBackground(); holder.first.clear() }
             holder = createModel()
             onMain { holder.second.onForeground() }
+            stage = "app restart while host is offline"
             waitUntil { holder.second.state.value.connection == ConnectionStatus.Reconnecting }
             http("POST", "/bridge/start")
+            stage = "reconnection after host restart"
             waitUntil { holder.second.state.value.connection == ConnectionStatus.Online }
             assertEquals(pairedId, holder.second.state.value.activeDeviceId)
 
@@ -224,6 +228,7 @@ class ConnectionRecoveryTest {
             preferences.edit().remove("last_connected_device").remove("automatic_reconnect_enabled").commit()
             holder = createModel()
             onMain { holder.second.onForeground() }
+            stage = "reconnection after preference migration"
             waitUntil { holder.second.state.value.connection == ConnectionStatus.Online }
             assertEquals(pairedId, pins.lastConnectedDeviceId())
 

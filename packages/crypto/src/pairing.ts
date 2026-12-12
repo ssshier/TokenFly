@@ -299,7 +299,7 @@ export class PairingStore {
       );
     `);
     this.db.prepare('INSERT OR IGNORE INTO metadata(key, value) VALUES (?, ?)').run('revocation_epoch', '0');
-    this.clientAuthorizationCheck = this.db.prepare('SELECT revoked_at FROM paired_clients WHERE client_id = ?');
+    this.clientAuthorizationCheck = this.db.prepare('SELECT revoked_at, room_id, revocation_epoch FROM paired_clients WHERE client_id = ?');
   }
 
   getRevocationEpoch(): number {
@@ -307,10 +307,10 @@ export class PairingStore {
     return Number(row.value);
   }
 
-  isClientAuthorized(clientId: string): boolean {
+  isClientAuthorized(clientId: string, roomId: string, revocationEpoch: number): boolean {
     if (!HEX_16.test(clientId)) return false;
-    const row = this.clientAuthorizationCheck.get(clientId) as { revoked_at: number | null } | undefined;
-    return row !== undefined && row.revoked_at === null;
+    const row = this.clientAuthorizationCheck.get(clientId) as { revoked_at: number | null; room_id: string; revocation_epoch: number } | undefined;
+    return row !== undefined && row.revoked_at === null && row.room_id === roomId && row.revocation_epoch === revocationEpoch;
   }
 
   createInvite(options: {
@@ -392,14 +392,14 @@ export class PairingStore {
       const existingById = this.db.prepare(
         'SELECT e2ee_public_key, revoked_at FROM paired_clients WHERE client_id = ?'
       ).get(params.clientId) as { e2ee_public_key: string; revoked_at: number | null } | undefined;
-      if (existingById) {
-        throw new Error('Client ID already exists; generate a new client identity when re-pairing');
+      if (existingById && existingById.e2ee_public_key !== keyHex) {
+        throw new Error('Client ID is already bound to a different E2EE public key');
       }
 
       const existingByKey = this.db.prepare(
         'SELECT client_id FROM paired_clients WHERE e2ee_public_key = ?'
       ).get(keyHex) as { client_id: string } | undefined;
-      if (existingByKey) {
+      if (existingByKey && existingByKey.client_id !== params.clientId) {
         throw new Error('Client E2EE public key is already registered');
       }
 
@@ -412,10 +412,19 @@ export class PairingStore {
 
       const epoch = this.getRevocationEpoch();
       const roomId = randomBytes(16).toString('hex');
-      this.db.prepare(
-        `INSERT INTO paired_clients(client_id, client_name, e2ee_public_key, room_id, routing_endpoint_id, revocation_epoch, revoked_at, created_at, last_seen_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`
-      ).run(params.clientId, cleanName, keyHex, roomId, params.routingEndpointId ?? null, epoch, now, now);
+      if (existingById) {
+        // A fresh, single-use invite explicitly reauthorizes the same identity.
+        // Rotating its room invalidates every previously authorized session.
+        this.db.prepare(
+          `UPDATE paired_clients SET client_name = ?, room_id = ?, routing_endpoint_id = ?,
+           revocation_epoch = ?, revoked_at = NULL, created_at = ?, last_seen_at = ? WHERE client_id = ?`
+        ).run(cleanName, roomId, params.routingEndpointId ?? null, epoch, now, now, params.clientId);
+      } else {
+        this.db.prepare(
+          `INSERT INTO paired_clients(client_id, client_name, e2ee_public_key, room_id, routing_endpoint_id, revocation_epoch, revoked_at, created_at, last_seen_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?)`
+        ).run(params.clientId, cleanName, keyHex, roomId, params.routingEndpointId ?? null, epoch, now, now);
+      }
 
       this.db.exec('COMMIT');
       return {
@@ -574,6 +583,7 @@ export class DaemonE2eeSession {
   private remoteStaticKey: Buffer | null = null;
   private readonly deviceId: string;
   private readonly store: PairingStore;
+  private readonly expectedRoomId?: string;
   private readonly onAuthorizedSession?: (session: DaemonE2eeSession, clientId: string) => void;
   private readonly onClosed?: (session: DaemonE2eeSession) => void;
 
@@ -583,12 +593,15 @@ export class DaemonE2eeSession {
     daemonKeyPair: X25519KeyPair;
     store: PairingStore;
     maxMessageBytes?: number;
+    expectedRoomId?: string;
     onAuthorizedSession?: (session: DaemonE2eeSession, clientId: string) => void;
     onClosed?: (session: DaemonE2eeSession) => void;
   }) {
     this.mode = options.mode;
     this.deviceId = options.deviceId;
     this.store = options.store;
+    if (options.expectedRoomId !== undefined && !HEX_16.test(options.expectedRoomId)) throw new Error('Invalid expected room ID');
+    this.expectedRoomId = options.expectedRoomId;
     this.onAuthorizedSession = options.onAuthorizedSession;
     this.onClosed = options.onClosed;
     this.handshake = new NoiseXXHandshake({
@@ -674,6 +687,7 @@ export class DaemonE2eeSession {
         if (this.mode === 'reconnect') {
           try {
             const client = this.store.authorizeReconnect(remoteStatic);
+            if (this.expectedRoomId && client.roomId !== this.expectedRoomId) throw new Error('Client authorization does not match this room');
             this.authorizedClient = client;
             this.phase = 'authorized';
             this.onAuthorizedSession?.(this, client.clientId);
@@ -741,7 +755,7 @@ export class DaemonE2eeSession {
   }
 
   private assertClientStillAuthorized(): void {
-    if (!this.authorizedClient || !this.store.isClientAuthorized(this.authorizedClient.clientId)) {
+    if (!this.authorizedClient || !this.store.isClientAuthorized(this.authorizedClient.clientId, this.authorizedClient.roomId, this.authorizedClient.revocationEpoch)) {
       this.close();
       throw new Error('Client authorization has been revoked');
     }
@@ -1116,14 +1130,19 @@ export class PairingManager {
     });
   }
 
-  openSession(mode: 'pairing' | 'reconnect', maxMessageBytes?: number): DaemonE2eeSession {
+  openSession(mode: 'pairing' | 'reconnect', maxMessageBytes?: number, expectedRoomId?: string): DaemonE2eeSession {
     return new DaemonE2eeSession({
       mode,
       deviceId: this.deviceId,
       daemonKeyPair: this.keyPair,
       store: this.store,
       maxMessageBytes,
+      expectedRoomId,
       onAuthorizedSession: (session, clientId) => {
+        if (session.mode === 'pairing') {
+          // Re-pairing replaces the previous authorization, including live relay and direct sessions.
+          for (const active of [...(this.activeSessions.get(clientId) ?? [])]) active.close();
+        }
         let set = this.activeSessions.get(clientId);
         if (!set) {
           set = new Set();

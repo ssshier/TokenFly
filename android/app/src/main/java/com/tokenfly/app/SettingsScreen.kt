@@ -108,7 +108,9 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     val transportValue = remember(state.isRemote, state.transportMode) {
         when {
             !state.isRemote -> tr(R.string.ui_native_debugging_956e76)
-            state.transportMode == TransportMode.WebRtcDirect -> tr(R.string.ui_webrtc_online_aa0fce)
+            state.transportMode == TransportMode.WebRtcLan -> "WebRTC · LAN"
+            state.transportMode == TransportMode.WebRtcP2p -> "WebRTC · P2P"
+            state.transportMode == TransportMode.WebRtcTurn -> "WebRTC · TURN"
             state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_webrtc_negotiating_e66e03)
             else -> tr(R.string.ui_e2ee_relay_f4718b)
         }
@@ -492,18 +494,23 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             }
         }
         SettingsModal.Transport -> {
+            val policyChoices = listOf(
+                Triple(TransportPolicy.Auto, "自动（优先直连）", "优先尝试 LAN / P2P / TURN，不可用时自动走加密中继"),
+                Triple(TransportPolicy.RelayOnly, "仅中继", "始终通过端到端加密中继通信，跳过 WebRTC 协商"),
+                Triple(TransportPolicy.DirectOnly, "仅直连（禁用 TURN）", "仅尝试局域网与 P2P 直连，不使用 TURN 转发，失败时回退中继"),
+            )
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
                 title = tr(R.string.ui_transmission_channel_details_bf6105),
                 primaryLabel = tr(R.string.ui_complete_c0b3fb),
                 onPrimaryClick = { activeModal = null },
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(tr(R.string.ui_current_mode_cd1e3c, transportValue), color = colors.ink, fontWeight = FontWeight.Medium, fontSize = 15.sp)
                     Text(
                         when {
                             !state.isRemote -> tr(R.string.ui_native_loopback_http_debug_build_only_745874)
-                            state.transportMode == TransportMode.WebRtcDirect ->
+                            state.transportMode.isWebRtcDirect ->
                                 tr(R.string.ui_currently_transmitted_via_webrtc_datac_11a415)
                             else ->
                                 tr(R.string.ui_the_end_to_end_ciphertext_is_currently_2f3b3f)
@@ -512,6 +519,34 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                     )
+                    Column(modifier = Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        policyChoices.forEach { (policy, label, desc) ->
+                            val selected = state.transportPolicy == policy
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(if (selected) colors.subtle else colors.canvas)
+                                    .border(0.8.dp, if (selected) colors.statusAccent else colors.border, RoundedCornerShape(16.dp))
+                                    .testTag("transport_policy_${policy.key}")
+                                    .selectable(selected = selected, role = Role.RadioButton) {
+                                        model.setTransportPolicy(policy)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(label, color = colors.ink, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                                    Text(desc, color = colors.muted, fontSize = 12.sp, lineHeight = 16.sp)
+                                }
+                                if (selected) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

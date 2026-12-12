@@ -1,6 +1,13 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, sign, type KeyObject } from 'node:crypto';
 import WebSocket from 'ws';
-import { connectionProof, registrationProof, type RelayRole } from '../../protocol/src/relay-auth.ts';
+import {
+  connectionProof,
+  directConnectionProof,
+  iceConfigProof,
+  multiplexConnectionProof,
+  registrationProof,
+  type RelayRole,
+} from '../../protocol/src/relay-auth.ts';
 
 const ID = /^[0-9a-f]{32}$/;
 const NONCE = /^[0-9a-f]{64}$/;
@@ -210,16 +217,82 @@ export class AuthenticatedRelayClient {
   }
 
   /** Returns the socket before it opens, so callers can attach message and error handlers. */
-  async connect(roomId: string, role: RelayRole): Promise<WebSocket> {
+  async connect(roomId: string, role: RelayRole, options?: { useLegacyChallenge?: boolean }): Promise<WebSocket> {
     if (!ID.test(roomId) || (role !== 'a' && role !== 'b')) throw new Error('Invalid relay route');
-    const challenge = await this.challenge('/v1/connections/challenge', { endpointId: this.identity.endpointId, roomId, role });
-    const proof = connectionProof(this.relayId, this.identity.endpointId, roomId, role, challenge.challengeId, challenge.nonce);
     const target = new URL(`/v1/rooms/${roomId}/${role}`, this.root);
     target.protocol = this.root.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (options?.useLegacyChallenge) {
+      const challenge = await this.challenge('/v1/connections/challenge', { endpointId: this.identity.endpointId, roomId, role });
+      const proof = connectionProof(this.relayId, this.identity.endpointId, roomId, role, challenge.challengeId, challenge.nonce);
+      return new WebSocket(target, {
+        handshakeTimeout: 5_000, maxPayload: 60 * 1024, perMessageDeflate: false,
+        headers: { 'x-tokenfly-endpoint': this.identity.endpointId, 'x-tokenfly-challenge': challenge.challengeId, 'x-tokenfly-signature': this.identity.sign(proof) },
+      });
+    }
+    const timestampSec = Math.floor(Date.now() / 1000);
+    const nonce = randomBytes(16).toString('hex');
+    const proof = directConnectionProof(this.relayId, this.identity.endpointId, roomId, role, timestampSec, nonce);
     return new WebSocket(target, {
       handshakeTimeout: 5_000, maxPayload: 60 * 1024, perMessageDeflate: false,
-      headers: { 'x-tokenfly-endpoint': this.identity.endpointId, 'x-tokenfly-challenge': challenge.challengeId, 'x-tokenfly-signature': this.identity.sign(proof) },
+      headers: {
+        'x-tokenfly-endpoint': this.identity.endpointId,
+        'x-tokenfly-timestamp': String(timestampSec),
+        'x-tokenfly-nonce': nonce,
+        'x-tokenfly-signature': this.identity.sign(proof),
+      },
     });
+  }
+
+  /** Opens a single multiplexed Host WebSocket (/v1/host/multiplex) carrying all paired rooms. */
+  connectMultiplex(): WebSocket {
+    const target = new URL('/v1/host/multiplex', this.root);
+    target.protocol = this.root.protocol === 'https:' ? 'wss:' : 'ws:';
+    const timestampSec = Math.floor(Date.now() / 1000);
+    const nonce = randomBytes(16).toString('hex');
+    const proof = multiplexConnectionProof(this.relayId, this.identity.endpointId, timestampSec, nonce);
+    return new WebSocket(target, {
+      handshakeTimeout: 5_000, maxPayload: 60 * 1024 + 16, perMessageDeflate: false,
+      headers: {
+        'x-tokenfly-endpoint': this.identity.endpointId,
+        'x-tokenfly-timestamp': String(timestampSec),
+        'x-tokenfly-nonce': nonce,
+        'x-tokenfly-signature': this.identity.sign(proof),
+      },
+    });
+  }
+
+  /** Fetches centralized STUN/TURN servers (with dynamically minted TURN credentials) from the Relay. */
+  async fetchIceServers(signal?: AbortSignal): Promise<Array<{ urls: string[]; username?: string; credential?: string }>> {
+    const timestampSec = Math.floor(Date.now() / 1000);
+    const nonce = randomBytes(16).toString('hex');
+    const proof = iceConfigProof(this.relayId, this.identity.endpointId, timestampSec, nonce);
+    const response = await fetch(new URL('/v1/ice-servers', this.root), {
+      method: 'GET',
+      redirect: 'error',
+      signal: requestSignal(5_000, signal),
+      headers: {
+        'x-tokenfly-endpoint': this.identity.endpointId,
+        'x-tokenfly-timestamp': String(timestampSec),
+        'x-tokenfly-nonce': nonce,
+        'x-tokenfly-signature': this.identity.sign(proof),
+      },
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Relay ICE servers request rejected (${response.status})`);
+    }
+    const value: unknown = JSON.parse(await readRelayResponse(response));
+    if (!value || typeof value !== 'object' || !Array.isArray((value as Record<string, unknown>).iceServers)) {
+      throw new Error('Invalid relay ICE servers response');
+    }
+    const rawList = (value as { iceServers: Array<{ urls?: string | string[]; username?: string; credential?: string }> }).iceServers;
+    return rawList
+      .map((item) => ({
+        urls: Array.isArray(item.urls) ? item.urls : (typeof item.urls === 'string' ? [item.urls] : []),
+        ...(typeof item.username === 'string' ? { username: item.username } : {}),
+        ...(typeof item.credential === 'string' ? { credential: item.credential } : {}),
+      }))
+      .filter((item) => item.urls.length > 0);
   }
 
   private async challenge(path: string, body: Record<string, unknown>, authToken?: string, signal?: AbortSignal): Promise<Challenge> {

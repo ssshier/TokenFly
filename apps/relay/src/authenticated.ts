@@ -1,16 +1,24 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto';
+import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, verify } from 'node:crypto';
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { RelayIdentityStore, type AccountRole, type RelayAccount } from './identity-store.ts';
-import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_JS } from './console-ui.ts';
-import { connectionProof, registrationProof, type RelayRole } from '../../../packages/protocol/src/relay-auth.ts';
+import { RelayIdentityStore, type AccountRole, type RelayAccount, type RelayIceConfig } from './identity-store.ts';
+import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_ICON_SVG, CONSOLE_JS } from './console-ui.ts';
+import {
+  connectionProof,
+  directConnectionProof,
+  iceConfigProof,
+  multiplexConnectionProof,
+  registrationProof,
+  type RelayRole,
+} from '../../../packages/protocol/src/relay-auth.ts';
 
-export { connectionProof, registrationProof } from '../../../packages/protocol/src/relay-auth.ts';
+export { connectionProof, directConnectionProof, iceConfigProof, multiplexConnectionProof, registrationProof } from '../../../packages/protocol/src/relay-auth.ts';
 
 type Role = RelayRole;
-type Room = Partial<Record<Role, { socket: WebSocket; endpointId: string }>>;
+type RoomParticipant = { socket: WebSocket; endpointId: string; multiplexed: boolean };
+type Room = Partial<Record<Role, RoomParticipant>>;
 type BaseChallenge = { id: string; nonce: string; endpointId: string; deadline: number; wallDeadline: number };
 type Challenge = (BaseChallenge & { purpose: 'register'; publicKey: string; accountId?: string; deviceId?: string; deviceRole?: 'host' | 'client'; label?: string; enrollmentToken?: string; pairingGrantHash?: string }) |
   (BaseChallenge & { purpose: 'connect'; roomId: string; role: Role });
@@ -32,6 +40,14 @@ const MAX_DROPPED_ROOMS = 4_096;
 const MAX_RATE_BUCKETS = 4_096;
 const MAX_PAIRING_GRANTS = 1_000;
 const MAX_PAIRING_GRANT_TTL_MS = 300_000;
+const DIRECT_AUTH_WINDOW_MS = 30_000;
+const USED_NONCE_TTL_MS = 65_000;
+const MAX_USED_NONCES = 8_192;
+const MAX_RELAY_FRAME_BYTES = 60 * 1024;
+const MULTIPLEX_ROOM_ID_BYTES = 16;
+const MAX_MULTIPLEX_ROOMS = 1_024;
+const MAX_MULTIPLEX_CONTROL_BYTES = 1_024;
+const DEFAULT_STUN_URLS = ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'];
 
 export interface AuthenticatedRelayOptions {
   adminToken: string;
@@ -51,6 +67,7 @@ export interface AuthenticatedRelayOptions {
   heartbeatMs?: number;
   maxChallenges?: number;
   maxClients?: number;
+  maxReplayNonces?: number;
   /** Only for deterministic tests. Both clocks must advance in milliseconds. */
   clock?: { wall: () => number; monotonic: () => number };
 }
@@ -177,7 +194,7 @@ function textAsset(response: ServerResponse, contentType: string, content: strin
     'content-length': data.byteLength,
     'cache-control': 'no-cache',
     'x-content-type-options': 'nosniff',
-    'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    'content-security-policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   });
   response.end(data);
 }
@@ -213,15 +230,156 @@ function frameSize(data: RawData): number {
   return Array.isArray(data) ? data.reduce((sum, item) => sum + item.byteLength, 0) : data.byteLength;
 }
 
-function notifyPeer(socket: WebSocket, type: 'peer-online' | 'peer-offline' | 'peer-unavailable'): void {
+function toBuffer(data: RawData): Buffer {
+  if (Buffer.isBuffer(data)) return data;
+  if (Array.isArray(data)) return Buffer.concat(data);
+  return Buffer.from(data);
+}
+
+function notifyParticipant(participant: RoomParticipant, roomId: string, type: 'peer-online' | 'peer-offline' | 'peer-unavailable'): void {
+  const { socket } = participant;
   if (socket.readyState !== WebSocket.OPEN) return;
-  const message = JSON.stringify({ type });
+  const message = participant.multiplexed ? JSON.stringify({ type, roomId }) : JSON.stringify({ type });
   if (socket.bufferedAmount + Buffer.byteLength(message) > 1024 * 1024) {
     try { socket.close(SLOW_CONSUMER_CLOSE_CODE, SLOW_CONSUMER_CLOSE_REASON); } catch { /* ignore */ }
     socket.terminate();
     return;
   }
   socket.send(message, (error) => { if (error) socket.terminate(); });
+}
+
+function forwardBinaryToParticipant(participant: RoomParticipant, roomId: string, payload: Buffer): boolean {
+  const { socket } = participant;
+  const out = participant.multiplexed ? Buffer.concat([Buffer.from(roomId, 'hex'), payload]) : payload;
+  if (socket.bufferedAmount + out.byteLength > 1024 * 1024) {
+    try { socket.close(SLOW_CONSUMER_CLOSE_CODE, SLOW_CONSUMER_CLOSE_REASON); } catch { /* ignore */ }
+    socket.terminate();
+    return false;
+  }
+  socket.send(out, { binary: true }, (error) => { if (error) socket.terminate(); });
+  return true;
+}
+
+const DEFAULT_ICE_CONFIG: RelayIceConfig = {
+  stunUrls: [],
+  turnUrls: [],
+  turnTtlSeconds: 3600,
+  enableDefaultStun: true,
+};
+
+function inferTurnMode(config: RelayIceConfig): 'none' | 'coturn_hmac' | 'static' {
+  if (config.turnUrls.length === 0) return 'none';
+  if (config.turnSecret) return 'coturn_hmac';
+  return 'static';
+}
+
+function redactIceConfig(config: RelayIceConfig = DEFAULT_ICE_CONFIG) {
+  return {
+    stunUrls: config.stunUrls,
+    enableDefaultStun: config.enableDefaultStun,
+    turn: {
+      mode: inferTurnMode(config),
+      urls: config.turnUrls,
+      ttlSeconds: config.turnTtlSeconds,
+      username: config.turnUsername ?? '',
+      hasSharedSecret: Boolean(config.turnSecret),
+      hasCredential: Boolean(config.turnPassword),
+    },
+  };
+}
+
+function mintIceServers(config: RelayIceConfig = DEFAULT_ICE_CONFIG, wallMs: number): Array<{ urls: string[]; username?: string; credential?: string }> {
+  const servers: Array<{ urls: string[]; username?: string; credential?: string }> = [];
+  const stunUrls = config.stunUrls.length > 0
+    ? config.stunUrls
+    : (config.enableDefaultStun ? DEFAULT_STUN_URLS : []);
+  if (stunUrls.length > 0) {
+    servers.push({ urls: [...stunUrls] });
+  }
+  if (config.turnUrls.length > 0 && config.turnSecret) {
+    const ttlSeconds = Math.max(60, Math.min(86_400, config.turnTtlSeconds || 3600));
+    const expiry = Math.floor(wallMs / 1000) + ttlSeconds;
+    const username = `${expiry}:tf-${randomBytes(4).toString('hex')}`;
+    const credential = createHmac('sha1', config.turnSecret).update(username).digest('base64');
+    servers.push({ urls: [...config.turnUrls], username, credential });
+  } else if (config.turnUrls.length > 0) {
+    servers.push({
+      urls: [...config.turnUrls],
+      ...(config.turnUsername ? { username: config.turnUsername } : {}),
+      ...(config.turnPassword ? { credential: config.turnPassword } : {}),
+    });
+  }
+  return servers;
+}
+
+function parseConfiguredIceUrls(values: unknown[], kind: 'stun' | 'turn'): string[] {
+  if (values.length > 8) throw new HttpStatusError(400, `Too many ${kind.toUpperCase()} URLs`);
+  return [...new Set(values.map((value) => {
+    if (typeof value !== 'string') throw new HttpStatusError(400, `Invalid ${kind.toUpperCase()} URL`);
+    const url = value.trim().replace(/^(stun|turns?):/i, (scheme) => scheme.toLowerCase());
+    const match = /^(stun|turn|turns):(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\d{1,5}))?(?:\?transport=(udp|tcp))?$/i.exec(url);
+    const scheme = match?.[1]?.toLowerCase();
+    const port = match?.[3] ? Number(match[3]) : undefined;
+    const transport = match?.[4]?.toLowerCase();
+    if (!match || (kind === 'stun' ? scheme !== 'stun' : scheme !== 'turn' && scheme !== 'turns') ||
+      (port !== undefined && (port < 1 || port > 65_535)) ||
+      (scheme === 'stun' && transport !== undefined) || (scheme === 'turns' && transport === 'udp')) {
+      throw new HttpStatusError(400, `Invalid ${kind.toUpperCase()} URL`);
+    }
+    return url;
+  }))];
+}
+
+function parseIceConfigUpdate(body: Record<string, unknown>, existing: RelayIceConfig = DEFAULT_ICE_CONFIG): RelayIceConfig {
+  if (body.stunUrls !== undefined && !Array.isArray(body.stunUrls)) throw new HttpStatusError(400, 'STUN URLs must be an array');
+  if (body.turn !== undefined && (!body.turn || typeof body.turn !== 'object' || Array.isArray(body.turn))) throw new HttpStatusError(400, 'Invalid TURN configuration');
+  if (body.enableDefaultStun !== undefined && typeof body.enableDefaultStun !== 'boolean') throw new HttpStatusError(400, 'Invalid default STUN setting');
+  const rawStun = Array.isArray(body.stunUrls) ? body.stunUrls : existing.stunUrls;
+  const stunUrls = parseConfiguredIceUrls(rawStun, 'stun');
+  const rawTurn = (body.turn && typeof body.turn === 'object' && !Array.isArray(body.turn)) ? body.turn as Record<string, unknown> : {};
+  if (rawTurn.mode !== undefined && rawTurn.mode !== 'coturn_hmac' && rawTurn.mode !== 'static' && rawTurn.mode !== 'none') {
+    throw new HttpStatusError(400, 'Invalid TURN mode');
+  }
+  if ((rawTurn.urls !== undefined && !Array.isArray(rawTurn.urls)) || (body.turnUrls !== undefined && !Array.isArray(body.turnUrls))) {
+    throw new HttpStatusError(400, 'TURN URLs must be an array');
+  }
+  const mode = rawTurn.mode === 'coturn_hmac' || rawTurn.mode === 'static' || rawTurn.mode === 'none'
+    ? rawTurn.mode
+    : inferTurnMode(existing);
+  const rawTurnUrls = Array.isArray(rawTurn.urls) ? rawTurn.urls : (Array.isArray(body.turnUrls) ? body.turnUrls : existing.turnUrls);
+  const turnUrls = mode === 'none'
+    ? []
+    : parseConfiguredIceUrls(rawTurnUrls, 'turn');
+  const ttlInput = typeof rawTurn.ttlSeconds === 'number' ? rawTurn.ttlSeconds : body.turnTtlSeconds;
+  const ttlRaw = typeof ttlInput === 'number' && Number.isFinite(ttlInput)
+    ? Math.round(ttlInput)
+    : (existing.turnTtlSeconds || 3600);
+  const turnTtlSeconds = Math.max(60, Math.min(86_400, ttlRaw));
+  const secretInput = typeof rawTurn.sharedSecret === 'string' ? rawTurn.sharedSecret : (typeof body.turnSecret === 'string' ? body.turnSecret : undefined);
+  const turnSecret = mode === 'coturn_hmac'
+    ? (secretInput !== undefined ? (secretInput.trim() || existing.turnSecret) : existing.turnSecret)
+    : undefined;
+  const userInput = typeof rawTurn.username === 'string' ? rawTurn.username : (typeof body.turnUsername === 'string' ? body.turnUsername : undefined);
+  const turnUsername = mode === 'static'
+    ? (userInput !== undefined ? userInput.trim() : existing.turnUsername)
+    : undefined;
+  const passInput = typeof rawTurn.credential === 'string' ? rawTurn.credential : (typeof body.turnPassword === 'string' ? body.turnPassword : undefined);
+  const turnPassword = mode === 'static'
+    ? (passInput !== undefined ? (passInput.trim() || existing.turnPassword) : existing.turnPassword)
+    : undefined;
+  if (mode !== 'none' && turnUrls.length === 0) throw new HttpStatusError(400, 'TURN URL is required');
+  if (mode === 'coturn_hmac' && !turnSecret) throw new HttpStatusError(400, 'TURN shared secret is required');
+  if (mode === 'static' && (!turnUsername || !turnPassword)) throw new HttpStatusError(400, 'TURN username and credential are required');
+  const enableDefaultStun = typeof body.enableDefaultStun === 'boolean' ? body.enableDefaultStun : existing.enableDefaultStun;
+  return {
+    stunUrls,
+    turnUrls,
+    turnTtlSeconds,
+    enableDefaultStun,
+    ...(turnSecret ? { turnSecret } : {}),
+    ...(turnUsername ? { turnUsername } : {}),
+    ...(turnPassword ? { turnPassword } : {}),
+  };
 }
 
 /**
@@ -238,7 +396,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const apiRateLimitPerMin = options.apiRateLimitPerMin ?? 240;
   const upgradeRateLimitPerMin = options.upgradeRateLimitPerMin ?? 60;
   const maxFramesPer10s = options.maxFramesPer10s ?? 240;
-  if (![ttl, heartbeat, maxChallenges, maxClients, apiRateLimitPerMin, upgradeRateLimitPerMin, maxFramesPer10s].every((value) => Number.isSafeInteger(value) && value > 0)) {
+  const maxReplayNonces = options.maxReplayNonces ?? MAX_USED_NONCES;
+  if (![ttl, heartbeat, maxChallenges, maxClients, apiRateLimitPerMin, upgradeRateLimitPerMin, maxFramesPer10s, maxReplayNonces].every((value) => Number.isSafeInteger(value) && value > 0)) {
     throw new Error('Invalid relay limits');
   }
   const publicOriginUrl = options.publicUrl ? new URL(options.publicUrl) : undefined;
@@ -267,7 +426,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const droppedRooms = new Map<string, number>();
   const clients = new Map<WebSocket, string>();
   const rateBuckets = new Map<string, { count: number; until: number }>();
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 60 * 1024, perMessageDeflate: false });
+  const usedNonces = new Map<string, number>();
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_RELAY_FRAME_BYTES + MULTIPLEX_ROOM_ID_BYTES, perMessageDeflate: false });
   let closed = false;
 
   function pairingGrantIsValid(grant: { start: number; wallStart: number; deadline: number; wallDeadline: number }): boolean {
@@ -311,6 +471,27 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       droppedRooms.delete(roomId);
       return false;
     }
+    return true;
+  }
+
+  function validateDirectTimestamp(timestampHeader: string, nonce: string): number | null {
+    if (!HEX_16.test(nonce)) return null;
+    if (!/^\d{9,13}$/.test(timestampHeader)) return null;
+    const tsSec = Number(timestampHeader);
+    if (!Number.isSafeInteger(tsSec) || tsSec <= 0) return null;
+    const wallSec = Math.floor(clock.wall() / 1000);
+    if (Math.abs(wallSec - tsSec) > Math.ceil(DIRECT_AUTH_WINDOW_MS / 1000)) return null;
+    return tsSec;
+  }
+
+  function consumeReplayNonce(endpointId: string, nonce: string): boolean {
+    const now = clock.monotonic();
+    for (const [k, until] of usedNonces) {
+      if (now < until - USED_NONCE_TTL_MS || now >= until) usedNonces.delete(k);
+    }
+    const cacheKey = `${endpointId}:${nonce}`;
+    if (usedNonces.has(cacheKey) || usedNonces.size >= maxReplayNonces) return false;
+    usedNonces.set(cacheKey, now + USED_NONCE_TTL_MS);
     return true;
   }
 
@@ -414,6 +595,10 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       }
       if (url.pathname === '/app.js') {
         textAsset(response, 'text/javascript; charset=utf-8', CONSOLE_JS);
+        return;
+      }
+      if (url.pathname === '/favicon.svg' || url.pathname === '/favicon.ico') {
+        textAsset(response, 'image/svg+xml; charset=utf-8', CONSOLE_ICON_SVG);
         return;
       }
     }
@@ -533,6 +718,17 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           json(response, 200, { items, activeRooms: rooms.size });
           return;
         }
+        if (request.method === 'GET' && url.pathname === '/api/v1/admin/ice-config') {
+          json(response, 200, { config: redactIceConfig(identities.getIceConfig()) });
+          return;
+        }
+        if (request.method === 'PUT' && url.pathname === '/api/v1/admin/ice-config') {
+          const body = await bodyObject(request);
+          const next = parseIceConfigUpdate(body, identities.getIceConfig());
+          identities.setIceConfig(next);
+          json(response, 200, { config: redactIceConfig(next) });
+          return;
+        }
         const adminRevokeMatch = /^\/api\/v1\/admin\/endpoints\/([0-9a-f]{32})\/revoke$/.exec(url.pathname);
         if (request.method === 'POST' && adminRevokeMatch) {
           const endpointId = adminRevokeMatch[1];
@@ -542,6 +738,34 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           return;
         }
         json(response, 404, { error: 'Not found' });
+        return;
+      }
+
+      if (request.method === 'GET' && url.pathname === '/v1/ice-servers') {
+        const endpointId = request.headers['x-tokenfly-endpoint'];
+        const timestamp = request.headers['x-tokenfly-timestamp'];
+        const nonce = request.headers['x-tokenfly-nonce'];
+        const signature = request.headers['x-tokenfly-signature'];
+        if (
+          typeof endpointId !== 'string' || !HEX_16.test(endpointId) ||
+          typeof timestamp !== 'string' || typeof nonce !== 'string' || typeof signature !== 'string'
+        ) {
+          json(response, 401, { error: 'Unauthorized' });
+          return;
+        }
+        const endpoint = identities.get(endpointId);
+        const tsSec = validateDirectTimestamp(timestamp, nonce);
+        if (
+          !endpoint || endpoint.revoked || isEndpointDisabled(endpoint.id, endpoint.accountId) ||
+          tsSec === null ||
+          !verifyProof(endpoint.publicKey, signature, iceConfigProof(identities.relayId, endpointId, tsSec, nonce)) ||
+          !consumeReplayNonce(endpointId, nonce)
+        ) {
+          json(response, 401, { error: 'Unauthorized' });
+          return;
+        }
+        const nowWall = clock.wall();
+        json(response, 200, { iceServers: mintIceServers(identities.getIceConfig(), nowWall), fetchedAt: nowWall });
         return;
       }
 
@@ -673,21 +897,168 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     const validation = validRequest(request, allowedOrigin, allowedHosts, trustedProxyIps);
     if (!validation.ok) { deny(403, 'Forbidden'); return; }
     if (!allowRate(`ws:${validation.clientIp}`, upgradeRateLimitPerMin)) { deny(429, 'Too Many Requests'); return; }
-    const match = /^\/v1\/rooms\/([0-9a-f]{32})\/(a|b)$/.exec(request.url ?? '');
+    const reqUrl = request.url ?? '';
     const endpointId = request.headers['x-tokenfly-endpoint'];
-    const challengeId = request.headers['x-tokenfly-challenge'];
     const signature = request.headers['x-tokenfly-signature'];
-    if (!match || typeof endpointId !== 'string' || !HEX_16.test(endpointId) || typeof challengeId !== 'string' || !HEX_16.test(challengeId) || typeof signature !== 'string') {
+    if (typeof endpointId !== 'string' || !HEX_16.test(endpointId) || typeof signature !== 'string') {
       deny(401, 'Unauthorized'); return;
     }
-    const challenge = take(challengeId);
     const endpoint = identities.get(endpointId);
+    if (!endpoint || endpoint.revoked || isEndpointDisabled(endpoint.id, endpoint.accountId)) {
+      deny(401, 'Unauthorized'); return;
+    }
+
+    // Phase 3: Host single-WSS multiplexing (/v1/host/multiplex).
+    if (reqUrl === '/v1/host/multiplex') {
+      const timestamp = request.headers['x-tokenfly-timestamp'];
+      const nonce = request.headers['x-tokenfly-nonce'];
+      const tsSec = typeof timestamp === 'string' && typeof nonce === 'string'
+        ? validateDirectTimestamp(timestamp, nonce)
+        : null;
+      if (
+        tsSec === null || typeof nonce !== 'string' ||
+        !verifyProof(endpoint.publicKey, signature, multiplexConnectionProof(identities.relayId, endpointId, tsSec, nonce)) ||
+        !consumeReplayNonce(endpointId, nonce)
+      ) {
+        deny(401, 'Unauthorized'); return;
+      }
+      if (clients.size >= maxClients) { deny(503, 'Service Unavailable'); return; }
+      sockets.handleUpgrade(request, socket, head, (client) => {
+        clients.set(client, endpointId);
+        identities.touchEndpoint(endpointId);
+        const selfParticipant: RoomParticipant = { socket: client, endpointId, multiplexed: true };
+        const joinedRooms = new Set<string>();
+        let alive = true;
+        let frameCount = 0;
+        let frameWindow = clock.monotonic();
+        let controlCount = 0;
+        let controlWindow = clock.monotonic();
+        const timer = setInterval(() => {
+          if (!alive) { client.terminate(); return; }
+          alive = false;
+          if (client.readyState === WebSocket.OPEN) client.ping();
+        }, heartbeat);
+        timer.unref();
+        client.on('pong', () => { alive = true; });
+        client.on('message', (data, binary) => {
+          alive = true;
+          if (!binary) {
+            if (frameSize(data) > MAX_MULTIPLEX_CONTROL_BYTES) { client.close(1009, 'Control frame too large'); return; }
+            const now = clock.monotonic();
+            if (now < controlWindow || now - controlWindow >= 10_000) { controlWindow = now; controlCount = 0; }
+            if (++controlCount > maxFramesPer10s * 16) { client.close(1008, 'Control frame rate limit'); return; }
+            let ctrl: Record<string, unknown>;
+            try {
+              const parsed: unknown = JSON.parse(toBuffer(data).toString('utf8'));
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+              ctrl = parsed as Record<string, unknown>;
+            } catch {
+              return;
+            }
+            const roomId = typeof ctrl.roomId === 'string' ? ctrl.roomId : '';
+            if (!HEX_16.test(roomId)) return;
+            if (ctrl.type === 'join') {
+              if (joinedRooms.has(roomId)) return;
+              if (joinedRooms.size >= MAX_MULTIPLEX_ROOMS) {
+                notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
+                return;
+              }
+              const room = rooms.get(roomId) ?? {};
+              if ((room.a && room.a.socket !== client) || room.b?.endpointId === endpointId) {
+                notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
+                return;
+              }
+              droppedRooms.delete(roomId);
+              room.a = selfParticipant;
+              rooms.set(roomId, room);
+              joinedRooms.add(roomId);
+              if (room.b?.socket.readyState === WebSocket.OPEN) {
+                notifyParticipant(selfParticipant, roomId, 'peer-online');
+                notifyParticipant(room.b, roomId, 'peer-online');
+              }
+            } else if (ctrl.type === 'leave') {
+              joinedRooms.delete(roomId);
+              const room = rooms.get(roomId);
+              if (room?.a?.socket === client) {
+                delete room.a;
+                if (room.b) notifyParticipant(room.b, roomId, 'peer-offline');
+                if (!room.a && !room.b) {
+                  rooms.delete(roomId);
+                  recordDroppedRoom(roomId);
+                }
+              }
+            }
+            return;
+          }
+          const buf = toBuffer(data);
+          if (buf.byteLength < 17) { client.close(1003, 'Multiplex frame too short'); return; }
+          const now = clock.monotonic();
+          if (now < frameWindow || now - frameWindow >= 10_000) { frameWindow = now; frameCount = 0; }
+          const scaledLimit = maxFramesPer10s * Math.max(1, Math.min(16, joinedRooms.size));
+          if (++frameCount > scaledLimit) { client.close(1008, 'Frame rate limit'); return; }
+          const roomId = buf.subarray(0, 16).toString('hex');
+          if (!joinedRooms.has(roomId)) return;
+          const room = rooms.get(roomId);
+          const destination = room?.b;
+          if (!destination || destination.socket.readyState !== WebSocket.OPEN) {
+            if (!isDroppedRoom(roomId)) {
+              notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
+            }
+            return;
+          }
+          if (!forwardBinaryToParticipant(destination, roomId, buf.subarray(16))) {
+            notifyParticipant(selfParticipant, roomId, 'peer-offline');
+          }
+        });
+        client.on('error', () => client.terminate());
+        client.on('close', () => {
+          clearInterval(timer);
+          clients.delete(client);
+          for (const roomId of joinedRooms) {
+            const room = rooms.get(roomId);
+            if (room?.a?.socket === client) {
+              delete room.a;
+              if (room.b) notifyParticipant(room.b, roomId, 'peer-offline');
+              if (!room.a && !room.b) {
+                rooms.delete(roomId);
+                recordDroppedRoom(roomId);
+              }
+            }
+          }
+          joinedRooms.clear();
+        });
+      });
+      return;
+    }
+
+    const match = /^\/v1\/rooms\/([0-9a-f]{32})\/(a|b)$/.exec(reqUrl);
+    if (!match) { deny(401, 'Unauthorized'); return; }
     const roomId = match[1];
     const role = match[2] as Role;
-    if (!challenge || challenge.purpose !== 'connect' || challenge.endpointId !== endpointId || challenge.roomId !== roomId || challenge.role !== role ||
-        !endpoint || endpoint.revoked || isEndpointDisabled(endpoint.id, endpoint.accountId) || !verifyProof(endpoint.publicKey, signature, connectionProof(identities.relayId, endpointId, roomId, role, challenge.id, challenge.nonce))) {
-      deny(401, 'Unauthorized'); return;
+    const challengeId = request.headers['x-tokenfly-challenge'];
+    const timestamp = request.headers['x-tokenfly-timestamp'];
+    const nonce = request.headers['x-tokenfly-nonce'];
+    let authenticated = false;
+    if (typeof challengeId === 'string' && HEX_16.test(challengeId)) {
+      const challenge = take(challengeId);
+      if (
+        challenge && challenge.purpose === 'connect' && challenge.endpointId === endpointId &&
+        challenge.roomId === roomId && challenge.role === role &&
+        verifyProof(endpoint.publicKey, signature, connectionProof(identities.relayId, endpointId, roomId, role, challenge.id, challenge.nonce))
+      ) {
+        authenticated = true;
+      }
+    } else if (typeof timestamp === 'string' && typeof nonce === 'string') {
+      const tsSec = validateDirectTimestamp(timestamp, nonce);
+      if (
+        tsSec !== null &&
+        verifyProof(endpoint.publicKey, signature, directConnectionProof(identities.relayId, endpointId, roomId, role, tsSec, nonce)) &&
+        consumeReplayNonce(endpointId, nonce)
+      ) {
+        authenticated = true;
+      }
     }
+    if (!authenticated) { deny(401, 'Unauthorized'); return; }
     if (clients.size >= maxClients) { deny(503, 'Service Unavailable'); return; }
     const room = rooms.get(roomId) ?? {};
     const otherRole: Role = role === 'a' ? 'b' : 'a';
@@ -696,12 +1067,13 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       clients.set(client, endpointId);
       identities.touchEndpoint(endpointId);
       droppedRooms.delete(roomId);
-      room[role] = { socket: client, endpointId };
+      const selfParticipant: RoomParticipant = { socket: client, endpointId, multiplexed: false };
+      room[role] = selfParticipant;
       rooms.set(roomId, room);
-      const peer = room[otherRole]?.socket;
-      if (peer?.readyState === WebSocket.OPEN) {
-        notifyPeer(client, 'peer-online');
-        notifyPeer(peer, 'peer-online');
+      const peer = room[otherRole];
+      if (peer?.socket.readyState === WebSocket.OPEN) {
+        notifyParticipant(selfParticipant, roomId, 'peer-online');
+        notifyParticipant(peer, roomId, 'peer-online');
       }
       let alive = true;
       let frameCount = 0;
@@ -714,32 +1086,31 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       timer.unref();
       client.on('pong', () => { alive = true; });
       client.on('message', (data, binary) => {
+        alive = true;
         if (!binary || frameSize(data) === 0) { client.close(1003, 'Binary payload required'); return; }
+        if (frameSize(data) > MAX_RELAY_FRAME_BYTES) { client.close(1009, 'Frame too large'); return; }
         const now = clock.monotonic();
         if (now < frameWindow || now - frameWindow >= 10_000) { frameWindow = now; frameCount = 0; }
         if (++frameCount > maxFramesPer10s) { client.close(1008, 'Frame rate limit'); return; }
-        const destination = room[otherRole]?.socket;
-        if (!destination || destination.readyState !== WebSocket.OPEN) {
+        const destination = room[otherRole];
+        if (!destination || destination.socket.readyState !== WebSocket.OPEN) {
           if (!isDroppedRoom(roomId)) {
-            notifyPeer(client, 'peer-unavailable');
+            notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
           }
           return;
         }
-        if (destination.bufferedAmount + frameSize(data) > 1024 * 1024) {
-          try { destination.close(SLOW_CONSUMER_CLOSE_CODE, SLOW_CONSUMER_CLOSE_REASON); } catch { /* ignore */ }
-          destination.terminate();
+        if (!forwardBinaryToParticipant(destination, roomId, toBuffer(data))) {
           client.close(1013, 'Peer is too slow');
           return;
         }
-        destination.send(data, { binary: true }, (error) => { if (error) destination.terminate(); });
       });
       client.on('error', () => client.terminate());
       client.on('close', () => {
         clearInterval(timer);
         clients.delete(client);
         if (room[role]?.socket === client) delete room[role];
-        const destination = room[otherRole]?.socket;
-        if (destination) notifyPeer(destination, 'peer-offline');
+        const destination = room[otherRole];
+        if (destination) notifyParticipant(destination, roomId, 'peer-offline');
         if (!room.a && !room.b) {
           rooms.delete(roomId);
           recordDroppedRoom(roomId);

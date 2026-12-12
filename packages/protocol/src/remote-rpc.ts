@@ -10,6 +10,7 @@ export type RemoteRpcMethod =
   | 'system.hello'
   | 'transport.webrtcConfig'
   | 'transport.webrtcOffer'
+  | 'transport.webrtcCandidate'
   | 'agents.options'
   | 'workspaces.list'
   | 'workspaces.browse'
@@ -59,7 +60,7 @@ export interface RemoteRpcEvent {
   eventId: string;
   sessionId: string;
   revision: number;
-  type: 'session.updated';
+  type: 'session.updated' | 'transport.webrtcCandidate';
   payload: Record<string, unknown>;
 }
 
@@ -67,6 +68,7 @@ const ALLOWED_METHODS = new Set<string>([
   'system.hello',
   'transport.webrtcConfig',
   'transport.webrtcOffer',
+  'transport.webrtcCandidate',
   'agents.options',
   'workspaces.list',
   'workspaces.browse',
@@ -157,6 +159,21 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
       const sdp = requireString(params, 'sdp', undefined, 128 * 1024);
       if (!sdp.startsWith('v=0') || !sdp.includes('m=application') || Buffer.byteLength(sdp, 'utf8') > 128 * 1024) {
         throw new Error('Invalid WebRTC offer');
+      }
+      if (params.trickle !== undefined && typeof params.trickle !== 'boolean') {
+        throw new Error('Invalid WebRTC trickle flag');
+      }
+      if (params.directOnly !== undefined && typeof params.directOnly !== 'boolean') {
+        throw new Error('Invalid WebRTC direct-only flag');
+      }
+      break;
+    }
+    case 'transport.webrtcCandidate': {
+      const candidate = requireString(params, 'candidate', undefined, 2048);
+      const sdpMid = requireString(params, 'sdpMid', undefined, 64);
+      if (!candidate.trim() || !sdpMid) throw new Error('Invalid WebRTC ICE candidate');
+      if (params.sdpMLineIndex !== undefined && (typeof params.sdpMLineIndex !== 'number' || !Number.isInteger(params.sdpMLineIndex) || params.sdpMLineIndex < 0 || params.sdpMLineIndex > 64)) {
+        throw new Error('Invalid WebRTC sdpMLineIndex');
       }
       break;
     }

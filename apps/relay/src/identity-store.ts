@@ -42,6 +42,16 @@ export interface EnrollmentTokenRecord {
   expiresAt: number;
 }
 
+export interface RelayIceConfig {
+  stunUrls: string[];
+  turnUrls: string[];
+  turnSecret?: string;
+  turnUsername?: string;
+  turnPassword?: string;
+  turnTtlSeconds: number;
+  enableDefaultStun: boolean;
+}
+
 const HEX_16 = /^[0-9a-f]{32}$/;
 const HEX_32 = /^[0-9a-f]{64}$/;
 const LEGACY_USERNAME_REGEX = /^[a-z0-9_.@+-]{2,128}$/;
@@ -562,6 +572,41 @@ export class RelayIdentityStore {
     }
     const result = this.database.prepare('UPDATE endpoints SET revoked = 1 WHERE id = ?').run(id);
     return Number(result.changes) > 0;
+  }
+
+  getIceConfig(): RelayIceConfig | undefined {
+    const row = this.database.prepare("SELECT value FROM relay_info WHERE key = 'ice-config'").get() as { value?: string } | undefined;
+    if (!row?.value) return undefined;
+    try {
+      const parsed = JSON.parse(row.value) as Partial<RelayIceConfig>;
+      return {
+        stunUrls: Array.isArray(parsed.stunUrls) ? parsed.stunUrls.filter((s): s is string => typeof s === 'string') : [],
+        turnUrls: Array.isArray(parsed.turnUrls) ? parsed.turnUrls.filter((s): s is string => typeof s === 'string') : [],
+        ...(typeof parsed.turnSecret === 'string' && parsed.turnSecret ? { turnSecret: parsed.turnSecret } : {}),
+        ...(typeof parsed.turnUsername === 'string' && parsed.turnUsername ? { turnUsername: parsed.turnUsername } : {}),
+        ...(typeof parsed.turnPassword === 'string' && parsed.turnPassword ? { turnPassword: parsed.turnPassword } : {}),
+        turnTtlSeconds: typeof parsed.turnTtlSeconds === 'number' && Number.isSafeInteger(parsed.turnTtlSeconds) ? parsed.turnTtlSeconds : 300,
+        enableDefaultStun: parsed.enableDefaultStun !== false,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  setIceConfig(config: RelayIceConfig): RelayIceConfig {
+    const normalized: RelayIceConfig = {
+      stunUrls: config.stunUrls,
+      turnUrls: config.turnUrls,
+      ...(config.turnSecret ? { turnSecret: config.turnSecret } : {}),
+      ...(config.turnUsername ? { turnUsername: config.turnUsername } : {}),
+      ...(config.turnPassword ? { turnPassword: config.turnPassword } : {}),
+      turnTtlSeconds: config.turnTtlSeconds,
+      enableDefaultStun: config.enableDefaultStun,
+    };
+    this.database.prepare(
+      "INSERT INTO relay_info(key, value) VALUES ('ice-config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    ).run(JSON.stringify(normalized));
+    return normalized;
   }
 
   close(): void { this.database.close(); }
