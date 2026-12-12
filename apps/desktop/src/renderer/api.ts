@@ -1,6 +1,9 @@
 import type {
   AgentKind,
   ControlEvent,
+  HistoryPageResponse,
+  NativeDiscoveryResponse,
+  NativeSessionCandidate,
   PairedClient,
   PendingPairing,
   PermissionMode,
@@ -8,6 +11,7 @@ import type {
   SessionConfigOption,
   SessionDetail,
   SessionSummary,
+  SessionSyncResponse,
   WorkspaceEntry,
 } from './types';
 
@@ -90,6 +94,53 @@ export class TokenFlyApiClient {
     return this.request<{ session: SessionDetail }>(`/api/sessions/${id}`);
   }
 
+  syncSession(id: string, params: { knownEpoch?: number; afterRevision?: number; pageSize?: number } = {}) {
+    const search = new URLSearchParams();
+    if (params.knownEpoch !== undefined) search.set('knownEpoch', String(params.knownEpoch));
+    if (params.afterRevision !== undefined) search.set('afterRevision', String(params.afterRevision));
+    if (params.pageSize !== undefined) search.set('pageSize', String(params.pageSize));
+    const query = search.toString();
+    return this.request<SessionSyncResponse>(`/api/sessions/${id}/sync${query ? `?${query}` : ''}`);
+  }
+
+  getHistoryPage(id: string, projectionEpoch: number, beforeSequence: number, limit = 50) {
+    const search = new URLSearchParams({
+      projectionEpoch: String(projectionEpoch),
+      beforeSequence: String(beforeSequence),
+      limit: String(limit),
+    });
+    return this.request<HistoryPageResponse>(`/api/sessions/${id}/history?${search.toString()}`);
+  }
+
+  discoverNativeSessions(params: { agent?: AgentKind; workspace?: string; refresh?: boolean } = {}) {
+    const search = new URLSearchParams();
+    if (params.agent) search.set('agent', params.agent);
+    if (params.workspace) search.set('workspace', params.workspace);
+    if (params.refresh) search.set('refresh', '1');
+    const query = search.toString();
+    return this.request<NativeDiscoveryResponse>(`/api/sessions/native${query ? `?${query}` : ''}`);
+  }
+
+  importNativeSession(candidate: Pick<NativeSessionCandidate, 'agent' | 'agentSessionId' | 'workspace' | 'title' | 'updatedAt'>) {
+    return this.request<{ session: SessionDetail }>('/api/sessions/import', {
+      method: 'POST',
+      body: JSON.stringify(candidate),
+    });
+  }
+
+  importAllNativeSessions(params: { agent?: AgentKind; workspace?: string; refresh?: boolean } = {}) {
+    return this.request<{
+      importedCount: number;
+      skippedCount: number;
+      failedCount: number;
+      sessions: SessionSummary[];
+      errors: string[];
+    }>('/api/sessions/import-all', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  }
+
   createSession(params: {
     agent: AgentKind;
     workspace: string;
@@ -110,6 +161,10 @@ export class TokenFlyApiClient {
     });
   }
 
+  deleteSession(id: string) {
+    return this.request<{ deleted: true }>(`/api/sessions/${id}`, { method: 'DELETE' });
+  }
+
   sendPrompt(id: string, text: string, attachments: Array<{ name: string; mimeType: string; dataBase64: string }> = []) {
     const operationId = `op_${crypto.randomUUID().replace(/-/g, '')}`;
     return this.request<{ runId: string; accepted: true }>(`/api/sessions/${id}/prompt`, {
@@ -120,6 +175,10 @@ export class TokenFlyApiClient {
 
   cancelSession(id: string) {
     return this.request<{ accepted: true }>(`/api/sessions/${id}/cancel`, { method: 'POST', body: '{}' });
+  }
+
+  forceStopSession(id: string) {
+    return this.request<{ accepted: true }>(`/api/sessions/${id}/force-stop`, { method: 'POST', body: '{}' });
   }
 
   resumeSession(id: string) {
@@ -155,6 +214,13 @@ export class TokenFlyApiClient {
 
   registerWorkspace(path: string) {
     return this.request<{ workspace: string; workspaces: string[] }>('/api/workspaces/register', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    });
+  }
+
+  removeWorkspace(path: string) {
+    return this.request<{ workspaces: string[] }>('/api/workspaces/remove', {
       method: 'POST',
       body: JSON.stringify({ path }),
     });

@@ -1,39 +1,53 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
+  AlertTriangle,
   Archive,
+  ArchiveRestore,
+  ArrowDown,
   ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Coffee,
+  Copy,
+  Download,
   ExternalLink,
   FileCode2,
   Folder,
   FolderPlus,
   GitCompare,
+  GitFork,
   Globe,
+  History,
   Image,
   Laptop,
   Loader2,
+  MessageSquareQuote,
+  OctagonX,
   PanelLeft,
   PanelRight,
   Paperclip,
+  Pencil,
   Pin,
   PinOff,
   Plus,
   QrCode,
   Search,
+  Settings,
   Smartphone,
   Sparkles,
   Square,
   SquarePen,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react';
 import tokenflyLogo from './assets/tokenfly-icon.svg';
 import { TokenFlyApiClient } from './api';
 import { DiffViewer } from './components/DiffViewer';
 import { MarkdownMessage } from './components/MarkdownMessage';
+import { NativeImportModal } from './components/NativeImportModal';
+import { SettingsModal } from './components/SettingsModal';
 import {
   AgentIcon,
   ConfigOptionIcon,
@@ -131,6 +145,22 @@ type TimelineBlock =
   | { type: 'item'; item: TimelineItem }
   | { type: 'tools'; id: string; items: TimelineItem[] };
 
+const SLASH_COMMANDS = [
+  { cmd: '/review', prompt: 'Review the current uncommitted git diff and point out bugs, risks, and improvements.' },
+  { cmd: '/fix', prompt: 'Investigate and fix the current error or failing test with minimal changes.' },
+  { cmd: '/test', prompt: 'Run the relevant test suite and summarize any failures.' },
+  { cmd: '/explain', prompt: 'Explain how the referenced code works step by step.' },
+  { cmd: '/commit', prompt: 'Summarize the current changes and prepare a concise commit message.' },
+] as const;
+
+function mergeTimelineItems(existing: TimelineItem[], incoming: TimelineItem[]): TimelineItem[] {
+  if (incoming.length === 0) return existing;
+  const byId = new Map<string, TimelineItem>();
+  for (const item of existing) byId.set(item.id, item);
+  for (const item of incoming) byId.set(item.id, item);
+  return [...byId.values()].sort((a, b) => (a.sequence - b.sequence) || a.id.localeCompare(b.id));
+}
+
 function groupTimeline(items: TimelineItem[]): TimelineBlock[] {
   const blocks: TimelineBlock[] = [];
   for (const item of items) {
@@ -150,6 +180,7 @@ function groupTimeline(items: TimelineItem[]): TimelineBlock[] {
 
 export function App() {
   const [client, setClient] = useState<TokenFlyApiClient | null>(null);
+  const [corePort, setCorePort] = useState<number | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
   const [deviceName, setDeviceName] = useState('TokenFly');
   const [workspaces, setWorkspaces] = useState<string[]>([]);
@@ -185,7 +216,18 @@ export function App() {
   const [keepAwake, setKeepAwake] = useState(false);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const [sidebarTitleDraft, setSidebarTitleDraft] = useState('');
+  const [sessionMenu, setSessionMenu] = useState<{ session: SessionSummary; x: number; y: number } | null>(null);
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
+  const [nativeImportOpen, setNativeImportOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [archivedExpanded, setArchivedExpanded] = useState(false);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [oldestLoadedSequence, setOldestLoadedSequence] = useState<number | null>(null);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false);
+  const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
 
   // Composer & New Session Options
   const [availableAgents, setAvailableAgents] = useState<AgentKind[]>(['codex', 'opencode', 'pi']);
@@ -222,14 +264,20 @@ export function App() {
   const [relayError, setRelayError] = useState<string | null>(null);
 
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
+  const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isNearBottomRef = useRef(true);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerToolbarRef = useRef<HTMLDivElement | null>(null);
   const plusMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const sessionMenuRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const blockRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
+  const activeSessionRef = useRef<SessionDetail | null>(null);
+  activeSessionRef.current = activeSession;
   const localeRef = useRef(locale);
   localeRef.current = locale;
 
@@ -290,6 +338,39 @@ export function App() {
     };
   }, [plusMenuOpen]);
 
+  useEffect(() => {
+    if (!sessionMenu) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (sessionMenuRef.current && !sessionMenuRef.current.contains(event.target as Node)) {
+        setSessionMenu(null);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSessionMenu(null);
+    };
+    const onClose = () => setSessionMenu(null);
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', onClose);
+    window.addEventListener('blur', onClose);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onClose);
+      window.removeEventListener('blur', onClose);
+    };
+  }, [sessionMenu]);
+
+  const openSessionContextMenu = useCallback((event: ReactMouseEvent, session: SessionSummary) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const menuWidth = 220;
+    const menuHeight = 324;
+    const x = Math.min(Math.max(8, event.clientX), Math.max(8, window.innerWidth - menuWidth - 8));
+    const y = Math.min(Math.max(8, event.clientY), Math.max(8, window.innerHeight - menuHeight - 8));
+    setSessionMenu({ session, x, y });
+  }, []);
+
   const navigateToSession = useCallback((nextId: string | null) => {
     setSelectedId(nextId);
     setRenamingTitle(false);
@@ -316,9 +397,41 @@ export function App() {
     setSessions(res.sessions);
   }, []);
 
-  const refreshActiveSession = useCallback(async (api: TokenFlyApiClient, id: string) => {
-    const res = await api.getSession(id);
-    setActiveSession(res.session);
+  const refreshActiveSession = useCallback(async (api: TokenFlyApiClient, id: string, forceSnapshot = false) => {
+    const current = activeSessionRef.current;
+    const canDelta = !forceSnapshot && current && current.id === id && current.projectionEpoch !== undefined;
+    try {
+      const res = await api.syncSession(id, canDelta
+        ? { knownEpoch: current.projectionEpoch, afterRevision: current.revision, pageSize: 60 }
+        : { pageSize: 60 });
+      const items = Array.isArray(res.items) ? res.items : [];
+      if (res.mode === 'snapshot') {
+        setActiveSession({
+          ...res.session,
+          projectionEpoch: res.projectionEpoch,
+          timeline: items,
+        });
+        setHasMoreHistory(Boolean(res.hasMoreOlder));
+        setOldestLoadedSequence(res.oldestSequence || items[0]?.sequence || null);
+        return;
+      }
+      setActiveSession((prev) => {
+        if (!prev || prev.id !== id) {
+          return { ...res.session, projectionEpoch: res.projectionEpoch, timeline: items };
+        }
+        return {
+          ...prev,
+          ...res.session,
+          projectionEpoch: res.projectionEpoch,
+          timeline: mergeTimelineItems(prev.timeline, items),
+        };
+      });
+    } catch {
+      const fallback = await api.getSession(id);
+      setActiveSession(fallback.session);
+      setHasMoreHistory(false);
+      setOldestLoadedSequence(fallback.session.timeline[0]?.sequence ?? null);
+    }
   }, []);
 
   // Global keyboard shortcuts (Cmd/Ctrl + K / N / B / J)
@@ -364,6 +477,7 @@ export function App() {
         const [conn, awake] = await Promise.all([bridge.getCoreConnection(), bridge.getKeepAwake()]);
         if (cancelled) return;
         setKeepAwake(awake);
+        setCorePort(conn.port);
         const api = new TokenFlyApiClient(conn.port, conn.token);
 
         const [info, list] = await Promise.all([api.getInfo(), api.listSessions()]);
@@ -445,22 +559,47 @@ export function App() {
 
   // Load selected session detail
   useEffect(() => {
+    setHasMoreHistory(false);
+    setOldestLoadedSequence(null);
+    isNearBottomRef.current = true;
+    setShowJumpToBottom(false);
     if (!client || !selectedId) {
       setActiveSession(null);
       return;
     }
-    void refreshActiveSession(client, selectedId).catch((err) => {
+    void refreshActiveSession(client, selectedId, true).catch((err) => {
       setErrorBanner(err instanceof Error ? err.message : 'Failed to load session');
     });
   }, [client, selectedId, refreshActiveSession]);
 
-  // Auto-scroll timeline on new messages
+  // Smart auto-scroll: only scroll when user is near the bottom
   useEffect(() => {
-    timelineEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (isNearBottomRef.current) {
+      timelineEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [activeSession?.timeline.length, activeSession?.approvals.length]);
 
-  // Load inspector data when opened
+  // Sync desktop tray status summary (active sessions, pending approvals, online mobiles)
+  useEffect(() => {
+    const activeCount = sessions.filter((s) => !s.archived && (s.status === 'running' || s.status === 'dispatching' || s.status === 'starting')).length;
+    const approvalCount = sessions.filter((s) => !s.archived && s.status === 'waiting_approval').length;
+    void window.tokenflyDesktop?.updateTrayStatus?.({
+      activeCount,
+      approvalCount,
+      mobileOnline: relayStatus.connectedClients,
+    });
+  }, [sessions, relayStatus.connectedClients]);
+
+  // Load inspector data & @file mention entries
   const activeWorkspace = activeSession?.workspace || newWorkspace || defaultWorkspace;
+  useEffect(() => {
+    if (!client || !activeWorkspace) {
+      setMentionEntries([]);
+      return;
+    }
+    void client.listFiles(activeWorkspace, '').then((r) => setMentionEntries(r.entries)).catch(() => setMentionEntries([]));
+  }, [client, activeWorkspace]);
+
   useEffect(() => {
     if (!client || !inspectorOpen || !activeWorkspace) return;
     if (inspectorTab === 'changes') {
@@ -696,11 +835,205 @@ export function App() {
     return { pinnedSessions: pinned, sessionGroups: groups };
   }, [sessions, workspaces, searchQuery, groupBy]);
 
+  const archivedSessions = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return sessions
+      .filter((s) => s.archived && (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q)))
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+  }, [sessions, searchQuery]);
+
+  const backgroundApprovals = useMemo(
+    () => sessions.filter((s) => !s.archived && s.status === 'waiting_approval' && s.id !== selectedId),
+    [sessions, selectedId],
+  );
+
+  const slashSuggestions = useMemo(() => {
+    if (!draft.startsWith('/') || draft.includes(' ') || draft.includes('\n')) return [];
+    const q = draft.toLowerCase();
+    return SLASH_COMMANDS.filter((item) => item.cmd.startsWith(q));
+  }, [draft]);
+
+  const mentionSuggestions = useMemo(() => {
+    if (slashSuggestions.length > 0) return [];
+    const match = /(?:^|\s)@([^\s@]*)$/.exec(draft);
+    if (!match) return [];
+    const q = match[1].toLowerCase();
+    return mentionEntries
+      .filter((entry) => !q || entry.name.toLowerCase().includes(q) || entry.path.toLowerCase().includes(q))
+      .slice(0, 8);
+  }, [draft, mentionEntries, slashSuggestions.length]);
+
+  const handleQuoteToComposer = useCallback((reference: string) => {
+    setDraft((prev) => {
+      const trimmed = prev.trimEnd();
+      return trimmed ? `${trimmed} ${reference} ` : `${reference} `;
+    });
+    setTimeout(() => composerTextareaRef.current?.focus(), 0);
+  }, []);
+
+  const handleSelectSlashCommand = useCallback((item: { cmd: string; prompt: string }) => {
+    setDraft(`${item.prompt} `);
+    setTimeout(() => composerTextareaRef.current?.focus(), 0);
+  }, []);
+
+  const handleSelectMention = useCallback((entry: WorkspaceEntry) => {
+    setDraft((prev) => prev.replace(/(^|\s)@[^\s@]*$/, `$1@${entry.path} `));
+    setTimeout(() => composerTextareaRef.current?.focus(), 0);
+  }, []);
+
+  const handleTimelineScroll = useCallback(() => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distFromBottom < 96;
+    isNearBottomRef.current = near;
+    setShowJumpToBottom(!near);
+  }, []);
+
+  const handleLoadEarlierHistory = useCallback(async () => {
+    if (!client || !activeSession || loadingHistory || !hasMoreHistory || oldestLoadedSequence === null) return;
+    setLoadingHistory(true);
+    const el = timelineScrollRef.current;
+    const prevScrollHeight = el?.scrollHeight ?? 0;
+    try {
+      const res = await client.getHistoryPage(
+        activeSession.id,
+        activeSession.projectionEpoch ?? 1,
+        oldestLoadedSequence,
+        50,
+      );
+      setActiveSession((prev) => {
+        if (!prev || prev.id !== activeSession.id) return prev;
+        return { ...prev, timeline: mergeTimelineItems(res.items, prev.timeline) };
+      });
+      setHasMoreHistory(Boolean(res.hasMoreOlder));
+      setOldestLoadedSequence(res.oldestSequence || null);
+      if (el) {
+        requestAnimationFrame(() => {
+          const delta = el.scrollHeight - prevScrollHeight;
+          if (delta > 0) el.scrollTop += delta;
+        });
+      }
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Failed to load earlier history');
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, [client, activeSession, loadingHistory, hasMoreHistory, oldestLoadedSequence]);
+
+  const handleDeleteSession = useCallback(async (session: SessionSummary) => {
+    if (!client) return;
+    if (!window.confirm(t(locale, 'confirmDeleteSession', { title: session.title }))) return;
+    try {
+      await client.deleteSession(session.id);
+      if (selectedId === session.id) navigateToSession(null);
+      await refreshSessions(client);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Delete failed');
+    }
+  }, [client, locale, selectedId, navigateToSession, refreshSessions]);
+
+  const handleArchiveToggle = useCallback(async (session: SessionSummary, archived: boolean) => {
+    if (!client) return;
+    try {
+      await client.updateSessionMeta(session.id, { archived });
+      if (archived && selectedId === session.id) navigateToSession(null);
+      await refreshSessions(client);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Archive update failed');
+    }
+  }, [client, selectedId, navigateToSession, refreshSessions]);
+
+  const handleCommitSidebarRename = useCallback(async (session: SessionSummary) => {
+    setRenamingSessionId(null);
+    const trimmed = sidebarTitleDraft.trim();
+    if (!client || !trimmed || trimmed === session.title) return;
+    try {
+      const res = await client.updateSessionMeta(session.id, { title: trimmed });
+      if (activeSessionRef.current?.id === session.id) setActiveSession(res.session);
+      await refreshSessions(client);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Rename failed');
+    }
+  }, [client, sidebarTitleDraft, refreshSessions]);
+
+  const handleExportMarkdown = useCallback(async (target?: SessionSummary) => {
+    if (!client && !activeSession) return;
+    try {
+      const detail = target && target.id !== activeSession?.id
+        ? (await client!.getSession(target.id)).session
+        : activeSession;
+      if (!detail) return;
+      const lines: string[] = [
+        `# ${detail.title}`,
+        '',
+        `- Agent: ${agentDisplayName(detail.agent)}`,
+        `- Workspace: ${detail.workspace}`,
+        '',
+      ];
+      for (const item of detail.timeline) {
+        if (item.kind === 'user') {
+          lines.push('## User', '', item.text, '');
+        } else if (item.kind === 'assistant') {
+          lines.push('## Assistant', '', item.text, '');
+        } else if (item.kind === 'tool') {
+          lines.push(`> Tool: ${item.text}`, '');
+        } else if (item.kind === 'notice') {
+          lines.push(`_${item.text}_`, '');
+        }
+      }
+      const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const safeName = detail.title.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_-]+/g, '-').slice(0, 48) || 'session';
+      a.href = url;
+      a.download = `${safeName}.md`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Export failed');
+    }
+  }, [client, activeSession]);
+
+  const handleForkSession = useCallback(async (target?: SessionSummary) => {
+    if (!client) return;
+    try {
+      const detail = target && target.id !== activeSession?.id
+        ? (await client.getSession(target.id)).session
+        : activeSession;
+      if (!detail) return;
+      const configPayload: Record<string, string> = {};
+      for (const opt of detail.configOptions ?? []) {
+        if (opt.currentValue) configPayload[opt.id] = opt.currentValue;
+      }
+      const created = await client.createSession({
+        agent: detail.agent,
+        workspace: detail.workspace,
+        permissionMode: detail.permissionMode ?? 'default',
+        ...(Object.keys(configPayload).length > 0 ? { config: configPayload } : {}),
+      });
+      const lastAssistant = [...detail.timeline].reverse().find((item) => item.kind === 'assistant');
+      if (lastAssistant) {
+        setDraft(`Continue from session "${detail.title}":\n> ${lastAssistant.text.slice(0, 240).replace(/\n/g, ' ')}\n\n`);
+      }
+      navigateToSession(created.session.id);
+      setActiveSession(created.session);
+      await refreshSessions(client);
+      setTimeout(() => composerTextareaRef.current?.focus(), 20);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Fork failed');
+    }
+  }, [client, activeSession, navigateToSession, refreshSessions]);
+
   const handleSend = async () => {
     if (!client || (!draft.trim() && attachments.length === 0) || sending) return;
     setSending(true);
     setErrorBanner(null);
-    const text = draft.trim();
+    const rawText = draft.trim();
+    const matchedSlash = SLASH_COMMANDS.find((item) => item.cmd === rawText.toLowerCase());
+    const text = matchedSlash ? matchedSlash.prompt : rawText;
     const payloadAttachments = attachments.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
     const sentAttachmentIds = new Set(attachments.map((attachment) => attachment.id));
     try {
@@ -756,6 +1089,19 @@ export function App() {
       setNewWorkspace(res.workspace);
     } catch (error) {
       setErrorBanner(error instanceof Error ? error.message : 'Failed to add workspace');
+    }
+  };
+
+  const handleRemoveWorkspace = async (targetPath: string) => {
+    if (!client) return;
+    try {
+      const res = await client.removeWorkspace(targetPath);
+      setWorkspaces(res.workspaces);
+      if (newWorkspace === targetPath) {
+        setNewWorkspace(res.workspaces[0] ?? defaultWorkspace);
+      }
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Failed to remove workspace');
     }
   };
 
@@ -847,19 +1193,23 @@ export function App() {
   const currentConfigOptions = activeSession ? (activeSession.configOptions ?? []) : newSessionOptions;
   const primaryModelOption = currentConfigOptions.find((opt) => opt.category === 'model') ?? currentConfigOptions[0] ?? null;
   const secondaryConfigOptions = currentConfigOptions.filter((opt) => opt.id !== primaryModelOption?.id);
-  const showPermissionInline = toolbarWidth >= 380;
-  const showWorkspaceInline = !activeSession && workspaces.length > 0 && toolbarWidth >= 560;
-  const showNewAgentInline = !activeSession && toolbarWidth >= 470;
-  const showActiveAgentInline = Boolean(activeSession) && toolbarWidth >= 600;
-  const visibleSecondaryCount = activeSession
-    ? (toolbarWidth >= 680 ? secondaryConfigOptions.length : toolbarWidth >= 500 ? Math.min(1, secondaryConfigOptions.length) : 0)
-    : (toolbarWidth >= 680 ? secondaryConfigOptions.length : 0);
-  const inlineSecondaryOptions = secondaryConfigOptions.slice(0, visibleSecondaryCount);
+  const inlineSecondaryCandidates = secondaryConfigOptions.filter((opt) => {
+    const key = `${opt.id} ${opt.name}`.toLowerCase();
+    if (/(fast|collaboration|collab|approval|sandbox|\bmode\b)/i.test(key)) return false;
+    return opt.category === 'thought_level' || /(reason|effort|thought|thinking)/i.test(key);
+  });
+  const showPermissionInline = toolbarWidth >= 360;
+  const showNewAgentInline = !activeSession && toolbarWidth >= 460;
+  const showWorkspaceInline = !activeSession && workspaces.length > 0 && toolbarWidth >= 580;
+  const showActiveAgentInline = Boolean(activeSession) && toolbarWidth >= 520;
+  const showInlineSecondary = inlineSecondaryCandidates.length > 0
+    && (activeSession ? toolbarWidth >= 580 : toolbarWidth >= 680);
+  const inlineSecondaryOptions = showInlineSecondary ? inlineSecondaryCandidates.slice(0, 1) : [];
   const hasCollapsedControls = !showPermissionInline
     || (!activeSession && workspaces.length > 0 && !showWorkspaceInline)
     || (!activeSession && !showNewAgentInline)
     || (Boolean(activeSession) && !showActiveAgentInline)
-    || visibleSecondaryCount < secondaryConfigOptions.length;
+    || inlineSecondaryOptions.length < secondaryConfigOptions.length;
   const handlePermissionChange = (mode: PermissionMode) => {
     setNewPermission(mode);
     if (client && activeSession) {
@@ -939,6 +1289,10 @@ export function App() {
               <GitCompare size={15} />
               <span>{t(locale, 'codeReview')}</span>
             </button>
+            <button className="nav-item" onClick={() => setNativeImportOpen(true)}>
+              <History size={15} />
+              <span>{t(locale, 'importCliNav')}</span>
+            </button>
             <button className="nav-item" onClick={() => void handleOpenPairing()}>
               <Smartphone size={15} />
               <span>{t(locale, 'mobilePairing')}</span>
@@ -959,11 +1313,27 @@ export function App() {
                 {pinnedSessions.map((s) => (
                   <div
                     key={`pin-${s.id}`}
-                    className={`session-row pinned-row ${selectedId === s.id ? 'active' : ''}`}
+                    className={`session-row pinned-row ${selectedId === s.id ? 'active' : ''} ${sessionMenu?.session.id === s.id ? 'context-open' : ''}`}
                     onClick={() => navigateToSession(s.id)}
+                    onContextMenu={(e) => openSessionContextMenu(e, s)}
                   >
                     <AgentIcon agent={s.agent} size={13} />
-                    <span className="session-row-title">{s.title}</span>
+                    {renamingSessionId === s.id ? (
+                      <input
+                        autoFocus
+                        className="session-inline-rename"
+                        value={sidebarTitleDraft}
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setSidebarTitleDraft(e.target.value)}
+                        onBlur={() => void handleCommitSidebarRename(s)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void handleCommitSidebarRename(s);
+                          if (e.key === 'Escape') setRenamingSessionId(null);
+                        }}
+                      />
+                    ) : (
+                      <span className="session-row-title">{s.title}</span>
+                    )}
                     <span className="session-status-indicator">
                       <SessionStatusIcon status={s.status} locale={locale} />
                     </span>
@@ -978,13 +1348,7 @@ export function App() {
                       <button
                         className="icon-btn small"
                         title={t(locale, 'archive')}
-                        onClick={() => {
-                          if (!client) return;
-                          void client.updateSessionMeta(s.id, { archived: true }).then(() => {
-                            if (selectedId === s.id) navigateToSession(null);
-                            return refreshSessions(client);
-                          });
-                        }}
+                        onClick={() => void handleArchiveToggle(s, true)}
                       >
                         <Archive size={12} />
                       </button>
@@ -1083,10 +1447,26 @@ export function App() {
                         {!subCollapsed && sub.sessions.map((s) => (
                           <div
                             key={s.id}
-                            className={`session-row nested-row ${selectedId === s.id ? 'active' : ''}`}
+                            className={`session-row nested-row ${selectedId === s.id ? 'active' : ''} ${sessionMenu?.session.id === s.id ? 'context-open' : ''}`}
                             onClick={() => navigateToSession(s.id)}
+                            onContextMenu={(e) => openSessionContextMenu(e, s)}
                           >
-                            <span className="session-row-title">{s.title}</span>
+                            {renamingSessionId === s.id ? (
+                              <input
+                                autoFocus
+                                className="session-inline-rename"
+                                value={sidebarTitleDraft}
+                                onClick={(e) => e.stopPropagation()}
+                                onChange={(e) => setSidebarTitleDraft(e.target.value)}
+                                onBlur={() => void handleCommitSidebarRename(s)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void handleCommitSidebarRename(s);
+                                  if (e.key === 'Escape') setRenamingSessionId(null);
+                                }}
+                              />
+                            ) : (
+                              <span className="session-row-title">{s.title}</span>
+                            )}
                             <span className="session-status-indicator">
                               <SessionStatusIcon status={s.status} locale={locale} />
                             </span>
@@ -1101,13 +1481,7 @@ export function App() {
                               <button
                                 className="icon-btn small"
                                 title={t(locale, 'archive')}
-                                onClick={() => {
-                                  if (!client) return;
-                                  void client.updateSessionMeta(s.id, { archived: true }).then(() => {
-                                    if (selectedId === s.id) navigateToSession(null);
-                                    return refreshSessions(client);
-                                  });
-                                }}
+                                onClick={() => void handleArchiveToggle(s, true)}
                               >
                                 <Archive size={12} />
                               </button>
@@ -1120,6 +1494,46 @@ export function App() {
                 </div>
               );
             })}
+
+            {archivedSessions.length > 0 && (
+              <div className="archived-section">
+                <div
+                  className="project-header"
+                  onClick={() => setArchivedExpanded((v) => !v)}
+                >
+                  <span className="project-header-left">
+                    <Archive size={13} />
+                    <span className="project-name">{t(locale, 'archivedSection')}</span>
+                    <span className="group-count">{archivedSessions.length}</span>
+                  </span>
+                  <span className="project-header-right">
+                    <span className="group-chevron">
+                      {archivedExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                    </span>
+                  </span>
+                </div>
+                {archivedExpanded && archivedSessions.map((s) => (
+                  <div
+                    key={`arch-${s.id}`}
+                    className={`session-row pinned-row archived-row ${selectedId === s.id ? 'active' : ''} ${sessionMenu?.session.id === s.id ? 'context-open' : ''}`}
+                    onClick={() => navigateToSession(s.id)}
+                    onContextMenu={(e) => openSessionContextMenu(e, s)}
+                  >
+                    <AgentIcon agent={s.agent} size={13} />
+                    <span className="session-row-title">{s.title}</span>
+                    <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        className="icon-btn small"
+                        title={t(locale, 'unarchive')}
+                        onClick={() => void handleArchiveToggle(s, false)}
+                      >
+                        <ArchiveRestore size={12} />
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="sidebar-footer">
@@ -1153,6 +1567,13 @@ export function App() {
                 }}
               >
                 <Coffee size={13} />
+              </button>
+              <button
+                className="icon-btn small"
+                title={t(locale, 'settingsTitle')}
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings size={13} />
               </button>
             </div>
           </div>
@@ -1206,6 +1627,9 @@ export function App() {
                   setTitleDraft(activeSession.title);
                   setRenamingTitle(true);
                 }}
+                onContextMenu={(e) => {
+                  if (activeSession) openSessionContextMenu(e, activeSession);
+                }}
               >
                 {activeSession?.title ?? t(locale, 'newChat')}
               </span>
@@ -1225,15 +1649,6 @@ export function App() {
                 <ExternalLink size={11} />
               </button>
             )}
-            {activeSession && (
-              <button
-                className={`icon-btn small ${activeSession.pinned ? 'pinned-active' : ''}`}
-                title={activeSession.pinned ? t(locale, 'unpin') : t(locale, 'pin')}
-                onClick={() => void handleTogglePin(activeSession)}
-              >
-                {activeSession.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-              </button>
-            )}
           </div>
 
           <div className="topbar-right">
@@ -1250,6 +1665,27 @@ export function App() {
             </button>
           </div>
         </header>
+
+        {backgroundApprovals.length > 0 && (
+          <div className="bg-approval-banner">
+            <div className="bg-approval-banner-left">
+              <AlertTriangle size={14} />
+              <span>
+                {t(locale, 'bgApprovalBanner', {
+                  count: backgroundApprovals.length,
+                  title: backgroundApprovals[0].title,
+                })}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="btn-primary bg-approval-jump-btn"
+              onClick={() => navigateToSession(backgroundApprovals[0].id)}
+            >
+              {t(locale, 'jumpToApprove')}
+            </button>
+          </div>
+        )}
 
         {errorBanner && (
           <div className="error-banner">
@@ -1273,8 +1709,20 @@ export function App() {
             )}
 
             {activeSession ? (
-              <div className="timeline-scroll">
+              <div ref={timelineScrollRef} className="timeline-scroll" onScroll={handleTimelineScroll}>
                 <div className="timeline-inner">
+                  {hasMoreHistory && (
+                    <div className="load-earlier-wrap">
+                      <button
+                        type="button"
+                        className="btn-subtle"
+                        disabled={loadingHistory}
+                        onClick={() => void handleLoadEarlierHistory()}
+                      >
+                        {loadingHistory ? t(locale, 'loadingHistory') : t(locale, 'loadEarlier')}
+                      </button>
+                    </div>
+                  )}
                   {timelineBlocks.map((block) => {
                     const blockId = block.type === 'tools' ? block.id : block.item.id;
                     if (block.type === 'tools') {
@@ -1392,6 +1840,21 @@ export function App() {
               </div>
             )}
 
+            {activeSession && showJumpToBottom && (
+              <button
+                type="button"
+                className="jump-bottom-btn"
+                onClick={() => {
+                  isNearBottomRef.current = true;
+                  setShowJumpToBottom(false);
+                  timelineEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+                }}
+              >
+                <ArrowDown size={13} />
+                <span>{t(locale, 'jumpToBottom')}</span>
+              </button>
+            )}
+
             {/* Inline Tool Approval Card */}
             {activeSession && activeSession.approvals.length > 0 && client && (
               <div className="approval-bar">
@@ -1414,6 +1877,41 @@ export function App() {
 
             {/* Floating Composer with Android-style Option Pills */}
             <div className="composer-wrap">
+              {(slashSuggestions.length > 0 || mentionSuggestions.length > 0) && (
+                <div className="composer-autocomplete">
+                  <div className="composer-autocomplete-hint">
+                    {slashSuggestions.length > 0 ? t(locale, 'slashHint') : t(locale, 'mentionHint')}
+                  </div>
+                  {slashSuggestions.map((item) => (
+                    <button
+                      key={item.cmd}
+                      type="button"
+                      className="composer-autocomplete-item"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectSlashCommand(item);
+                      }}
+                    >
+                      <span className="composer-autocomplete-key">{item.cmd}</span>
+                      <span className="composer-autocomplete-desc">{item.prompt}</span>
+                    </button>
+                  ))}
+                  {mentionSuggestions.map((entry) => (
+                    <button
+                      key={entry.path}
+                      type="button"
+                      className="composer-autocomplete-item"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        handleSelectMention(entry);
+                      }}
+                    >
+                      {entry.kind === 'directory' ? <Folder size={13} /> : <FileCode2 size={13} />}
+                      <span className="composer-autocomplete-key">@{entry.path}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
               <div
                 className={`composer-card ${dragOver ? 'drag-over' : ''}`}
                 onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -1463,6 +1961,7 @@ export function App() {
                 />
 
                 <textarea
+                  ref={composerTextareaRef}
                   className="composer-textarea"
                   placeholder={t(locale, 'composerPlaceholder', {
                     agent: agentDisplayName(activeSession?.agent ?? newAgent),
@@ -1471,6 +1970,16 @@ export function App() {
                   onChange={(e) => setDraft(e.target.value)}
                   onPaste={handlePaste}
                   onKeyDown={(e) => {
+                    if (e.key === 'Tab' && slashSuggestions.length > 0) {
+                      e.preventDefault();
+                      handleSelectSlashCommand(slashSuggestions[0]);
+                      return;
+                    }
+                    if (e.key === 'Tab' && mentionSuggestions.length > 0) {
+                      e.preventDefault();
+                      handleSelectMention(mentionSuggestions[0]);
+                      return;
+                    }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       void handleSend();
@@ -1759,14 +2268,25 @@ export function App() {
                       </>
                     )}
 
-                    {isRunning && activeSession && client ? (
-                      <button
-                        className="send-btn"
-                        title={t(locale, 'stop')}
-                        onClick={() => void client.cancelSession(activeSession.id)}
-                      >
-                        <Square size={12} fill="currentColor" />
-                      </button>
+                    {(isRunning || activeSession?.status === 'cancelling') && activeSession && client ? (
+                      <div className="stop-btn-group">
+                        {isRunning && (
+                          <button
+                            className="send-btn"
+                            title={t(locale, 'stop')}
+                            onClick={() => void client.cancelSession(activeSession.id)}
+                          >
+                            <Square size={12} fill="currentColor" />
+                          </button>
+                        )}
+                        <button
+                          className="send-btn force-stop-btn"
+                          title={t(locale, 'forceStop')}
+                          onClick={() => void client.forceStopSession(activeSession.id)}
+                        >
+                          <OctagonX size={14} />
+                        </button>
+                      </div>
                     ) : (
                       <button
                         className="send-btn"
@@ -1808,12 +2328,23 @@ export function App() {
                     emptyLabel={t(locale, 'noChanges')}
                     stagedLabel={t(locale, 'stagedChanges')}
                     unstagedLabel={t(locale, 'unstagedChanges')}
+                    quoteLabel={t(locale, 'quoteInChat')}
+                    onQuotePath={handleQuoteToComposer}
                   />
                 ) : previewFile ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <button className="btn-secondary" style={{ alignSelf: 'flex-start' }} onClick={() => setPreviewFile(null)}>
-                      {t(locale, 'backToDir')}
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <button className="btn-secondary" onClick={() => setPreviewFile(null)}>
+                        {t(locale, 'backToDir')}
+                      </button>
+                      <button
+                        className="btn-subtle"
+                        onClick={() => handleQuoteToComposer(`@${previewFile.path}`)}
+                      >
+                        <MessageSquareQuote size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                        {t(locale, 'quoteInChat')}
+                      </button>
+                    </div>
                     <div style={{ fontSize: 12, fontWeight: 600 }}>{previewFile.path}</div>
                     <pre className="code-block">{previewFile.content}</pre>
                   </div>
@@ -2066,6 +2597,155 @@ export function App() {
           </div>
         </div>
       )}
+
+      {sessionMenu && (
+        <div
+          ref={sessionMenuRef}
+          className="session-context-menu"
+          style={{ left: sessionMenu.x, top: sessionMenu.y }}
+          role="menu"
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            className="session-context-item"
+            onClick={() => {
+              const target = sessionMenu.session;
+              setSessionMenu(null);
+              setSidebarTitleDraft(target.title);
+              setRenamingSessionId(target.id);
+            }}
+          >
+            <Pencil size={14} />
+            <span>{t(locale, 'renameSession')}</span>
+          </button>
+          {!sessionMenu.session.archived && (
+            <button
+              type="button"
+              className="session-context-item"
+              onClick={() => {
+                const target = sessionMenu.session;
+                setSessionMenu(null);
+                void handleTogglePin(target);
+              }}
+            >
+              {sessionMenu.session.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+              <span>{sessionMenu.session.pinned ? t(locale, 'unpin') : t(locale, 'pin')}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="session-context-item"
+            onClick={() => {
+              const ws = sessionMenu.session.workspace;
+              setSessionMenu(null);
+              void window.tokenflyDesktop?.openPath(ws);
+            }}
+          >
+            <Folder size={14} />
+            <span>{t(locale, 'openWorkspace')}</span>
+          </button>
+
+          <div className="session-context-divider" />
+
+          <button
+            type="button"
+            className="session-context-item"
+            onClick={() => {
+              const target = sessionMenu.session;
+              setSessionMenu(null);
+              void handleForkSession(target);
+            }}
+          >
+            <GitFork size={14} />
+            <span>{t(locale, 'forkSession')}</span>
+          </button>
+          <button
+            type="button"
+            className="session-context-item"
+            onClick={() => {
+              const target = sessionMenu.session;
+              setSessionMenu(null);
+              void handleExportMarkdown(target);
+            }}
+          >
+            <Download size={14} />
+            <span>{t(locale, 'exportMarkdown')}</span>
+          </button>
+          <button
+            type="button"
+            className="session-context-item"
+            onClick={() => {
+              const ws = sessionMenu.session.workspace;
+              setSessionMenu(null);
+              void navigator.clipboard?.writeText(ws);
+            }}
+          >
+            <Copy size={14} />
+            <span>{t(locale, 'copyWorkspacePath')}</span>
+          </button>
+
+          <div className="session-context-divider" />
+
+          <button
+            type="button"
+            className="session-context-item"
+            onClick={() => {
+              const target = sessionMenu.session;
+              setSessionMenu(null);
+              void handleArchiveToggle(target, !target.archived);
+            }}
+          >
+            {sessionMenu.session.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+            <span>{sessionMenu.session.archived ? t(locale, 'unarchive') : t(locale, 'archive')}</span>
+          </button>
+          <button
+            type="button"
+            className="session-context-item danger"
+            onClick={() => {
+              const target = sessionMenu.session;
+              setSessionMenu(null);
+              void handleDeleteSession(target);
+            }}
+          >
+            <Trash2 size={14} />
+            <span>{t(locale, 'deleteSession')}</span>
+          </button>
+        </div>
+      )}
+
+      <NativeImportModal
+        open={nativeImportOpen}
+        client={client}
+        locale={locale}
+        availableAgents={availableAgents}
+        onClose={() => setNativeImportOpen(false)}
+        onImported={(sessionId) => {
+          if (client) void refreshSessions(client);
+          if (sessionId) {
+            setNativeImportOpen(false);
+            navigateToSession(sessionId);
+          }
+        }}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        locale={locale}
+        deviceName={deviceName}
+        corePort={corePort}
+        workspaces={workspaces}
+        defaultWorkspace={defaultWorkspace}
+        availableAgents={availableAgents}
+        relayStatus={relayStatus}
+        keepAwake={keepAwake}
+        onToggleKeepAwake={() => {
+          void window.tokenflyDesktop?.toggleKeepAwake().then(setKeepAwake);
+        }}
+        onAddWorkspace={() => void handleAddWorkspace()}
+        onRemoveWorkspace={(ws) => void handleRemoveWorkspace(ws)}
+        onClose={() => setSettingsOpen(false)}
+      />
     </div>
   );
 }

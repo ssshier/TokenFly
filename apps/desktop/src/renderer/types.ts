@@ -63,6 +63,44 @@ export interface SessionDetail extends SessionSummary {
   configOptions?: SessionConfigOption[];
 }
 
+export interface NativeSessionCandidate {
+  agent: AgentKind;
+  agentSessionId: string;
+  workspace: string;
+  title: string;
+  updatedAt: number;
+  importedSessionId?: string | null;
+}
+
+export interface NativeDiscoveryResponse {
+  nativeSessions: NativeSessionCandidate[];
+  unavailableAgents?: AgentKind[];
+  retentionDays?: number;
+  serverTime?: number;
+  candidates?: NativeSessionCandidate[];
+  warnings?: string[];
+}
+
+export interface SessionSyncResponse {
+  mode: 'delta' | 'snapshot';
+  session: SessionSummary & {
+    approvals: Approval[];
+    configOptions?: SessionConfigOption[];
+  };
+  projectionEpoch: number;
+  items: TimelineItem[];
+  hasMoreOlder: boolean;
+  oldestSequence: number;
+  serverTime?: number;
+}
+
+export interface HistoryPageResponse {
+  projectionEpoch: number;
+  items: TimelineItem[];
+  hasMoreOlder: boolean;
+  oldestSequence: number;
+}
+
 export interface RelayStatus {
   enabled: boolean;
   relayUrl?: string;
@@ -117,6 +155,9 @@ export interface DesktopBridge {
   openPath(targetPath: string): Promise<void>;
   getKeepAwake(): Promise<boolean>;
   toggleKeepAwake(force?: boolean): Promise<boolean>;
+  getOpenAtLogin(): Promise<boolean>;
+  setOpenAtLogin(enabled: boolean): Promise<boolean>;
+  updateTrayStatus(payload: { activeCount: number; approvalCount: number; mobileOnline: number }): Promise<void>;
   notify(title: string, body: string): Promise<void>;
 }
 

@@ -20,6 +20,7 @@ let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
 let keepAwakeBlockerId: number | null = null;
+let trayStatus = { activeCount: 0, approvalCount: 0, mobileOnline: 0 };
 
 function resolveAppIconPath(): string | undefined {
   const candidates = [
@@ -42,12 +43,37 @@ function createTrayIcon() {
   return image;
 }
 
+function getOpenAtLogin(): boolean {
+  try {
+    return app.getLoginItemSettings().openAtLogin;
+  } catch {
+    return false;
+  }
+}
+
+function setOpenAtLogin(enabled: boolean): boolean {
+  try {
+    app.setLoginItemSettings({ openAtLogin: enabled });
+  } catch {
+    // ignore unsupported platforms
+  }
+  updateTrayMenu();
+  return getOpenAtLogin();
+}
+
 function updateTrayMenu(): void {
   if (!tray) return;
   const conn = coreManager.getConnection();
+  const statusParts: string[] = [];
+  if (trayStatus.activeCount > 0) statusParts.push(`${trayStatus.activeCount} 运行中`);
+  if (trayStatus.approvalCount > 0) statusParts.push(`${trayStatus.approvalCount} 待审批`);
+  if (trayStatus.mobileOnline > 0) statusParts.push(`${trayStatus.mobileOnline} 手机在线`);
+  const summary = statusParts.length > 0 ? ` · ${statusParts.join(' · ')}` : '';
+  tray.setToolTip(`TokenFly${summary}`);
+  const openAtLogin = getOpenAtLogin();
   const menu = Menu.buildFromTemplate([
     {
-      label: conn ? `TokenFly 运行中 (:${conn.port})` : 'TokenFly 启动中...',
+      label: conn ? `TokenFly 运行中 (:${conn.port})${summary}` : 'TokenFly 启动中...',
       enabled: false,
     },
     { type: 'separator' },
@@ -64,6 +90,12 @@ function updateTrayMenu(): void {
       click: () => {
         toggleKeepAwake();
         updateTrayMenu();
+      },
+    },
+    {
+      label: openAtLogin ? '✓ 开机自动启动' : '开机自动启动',
+      click: () => {
+        setOpenAtLogin(!openAtLogin);
       },
     },
     { type: 'separator' },
@@ -153,6 +185,18 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('power:get-keep-awake', () => keepAwakeBlockerId !== null);
   ipcMain.handle('power:toggle-keep-awake', (_event, force?: boolean) => toggleKeepAwake(force));
+
+  ipcMain.handle('app:get-open-at-login', () => getOpenAtLogin());
+  ipcMain.handle('app:set-open-at-login', (_event, enabled: boolean) => setOpenAtLogin(Boolean(enabled)));
+
+  ipcMain.handle('tray:update-status', (_event, payload: { activeCount?: number; approvalCount?: number; mobileOnline?: number }) => {
+    trayStatus = {
+      activeCount: Math.max(0, Number(payload?.activeCount ?? 0)),
+      approvalCount: Math.max(0, Number(payload?.approvalCount ?? 0)),
+      mobileOnline: Math.max(0, Number(payload?.mobileOnline ?? 0)),
+    };
+    updateTrayMenu();
+  });
 
   ipcMain.handle('notify:send', (_event, payload: { title: string; body: string }) => {
     if (Notification.isSupported()) {
