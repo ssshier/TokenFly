@@ -1,102 +1,55 @@
-# TokenFly 历史会话同步方案（v0.1 设计稿）
+# 会话历史与同步
 
-> 状态：方案设计稿（尚未修改现有历史存储格式或 ACP 导入行为）。  
-> 适用范围：`packages/core/src/sessions.ts`、`packages/storage/src/encrypted-store.ts`、`packages/protocol/src/remote-rpc.ts`、`apps/tokenfly/src/relay-bridge.ts` 及 Android 客户端。
+本文描述当前实现，适合排查会话导入、断线恢复与历史分页。代码入口包括 [sessions.ts](../packages/core/src/sessions.ts)、[encrypted-store.ts](../packages/storage/src/encrypted-store.ts)、[remote-rpc.ts](../packages/protocol/src/remote-rpc.ts) 和 Android 的 [SessionCacheStore.kt](../android/app/src/main/java/com/tokenfly/app/SessionCacheStore.kt)。
 
----
+## 数据在哪里
 
-## 1. 背景与当前基线
+工作电脑的执行核心是 TokenFly 会话投影的权威来源；Agent 自身的原生会话由各 Agent 管理。认证中继只转发端到端密文，不提供历史消息队列。
 
-当前 TokenFly 的会话历史具备以下基础能力：
-- **Daemon 投影存储**：`EncryptedStore` 以应用层 AES-256-GCM 密文保存会话快照（`StoredSession`），重启后将中断的非终态回合标记为 `unknown`，已停止的旧会话标记为 `canAttemptResume`（配合 ACP `session/load`）。
-- **单调投影修订号**：`SessionView.revision` 在每次快照更新时递增；Android `TokenFlyViewModel.refresh()` 以 `revision` 判断是否需要重新拉取完整 `sessions.get`。
-- **能力边界**：首版中继（`apps/relay/src/authenticated.ts`）只转发不透明二进制帧，**不持久化消息或历史队列**；原生 Agent 历史（Codex CLI、OpenCode CLI、Pi Agent）各自保留在工作设备本机。
+持久化模式下，执行核心将每个会话的完整投影、Agent 会话 ID 和操作记录序列化后，以 AES-256-GCM 加密为 SQLite 快照。数据库还保留会话 ID、更新时间、删除标记等索引元数据；加密不意味着整个 SQLite 文件的每个字段都被隐藏。重启后，无法确认结果的中断回合会被标为 `unknown`，不会自动重放提示。
 
-随着多设备重连、桌面端直接在 CLI 创建会话、以及长对话产生数百 MiB 历史日志，现有“全量返回 `SessionView` + 内存缓存”的模式会在以下场景遇到瓶颈：
-1. **桌面原生历史未感知**：用户在电脑本地终端通过 `codex` / `opencode` / `pi` 启动或继续的会话，无法从手机端发现与导入。
-2. **大历史全量拉取与 OOM 风险**：单次 `sessions.get` 返回完整 `timeline`，长会话容易突破 60 KiB Noise 帧拆分重组延迟或导致移动端列表卡顿。
-3. **跨端同步缺口与僵尸会话**：手机离线期间会话发生更新、归档或删除时，缺少增量水位（cursor）和 tombstone 对账机制。
+当前实现使用加密快照和内存中的会话投影，**不是**按消息拆分的 SQLite 时间线表或持久化事件日志。长输出会受到上限约束：时间线最多保留约 2,000 项及约 1,048,576 个 JavaScript 字符长度单位，单项文本分片上限为 64 × 1024 个字符长度单位；发生截断时设置 `historyTruncated`。这些限制不是对超大原生历史无损导入的承诺。
 
----
+## 列表、增量和历史页
 
-## 2. 核心设计原则
+手机与工作电脑之间使用端到端加密 RPC。主要方法如下：
 
-1. **写入权威分离**：
-   - **Daemon** 是 TokenFly 会话投影、审批记录、操作幂等表与同步水位的唯一写入权威。
-   - **Agent（ACP Server）** 是工作设备原生执行与原生历史的权威；TokenFly **只通过标准 ACP v1 接口（`session/list`、`session/load`、`session/resume`）按需读取与导入，不直接扫描或修改 Agent 私有数据库/内部文件**。
-2. **中继零业务留存**：所有历史同步、分页和增量补齐请求均在端到端加密通道（WebRTC Direct 或认证中继）内直达 Daemon 本机，中继不参与历史补齐。
-3. **草稿与阅读进度隔离**：重取快照、重建投影或换页加载时，Android 本地分表保存的草稿（`drafts`）、阅读锚点（`readingAnchors`）、置顶（`SessionPinStore`）和展开状态不得被覆盖。
-4. **可诊断与有界降载**：保留最近可见窗口及待确认操作审计；当游标超出保留窗口时显式触发新代次（`projectionEpoch`）快照重置，不静默丢消息。
-
----
-
-## 3. 原生历史发现与按需导入（ACP 侧）
-
-针对工作设备本机已存在的 Agent 会话，Daemon 按 ACP 初始化握手返回的 `agentCapabilities.sessionCapabilities` 协商能力（不假设所有 Agent 行为一致）：
-
-| 阶段 | ACP 能力依赖 | Daemon 动作 | 失败与降级策略 |
-| --- | --- | --- | --- |
-| **列举（Discover）** | `sessionCapabilities.list` | 调用 `session/list`（可按已注册 `workspace` 过滤），分页拉取远端会话摘要（`agentSessionId`、标题、更新时间、cwd） | Agent 未声明 `list` 时仅展示 TokenFly 已记录的会话，提示“该 Agent 暂不支持列出本机外部历史” |
-| **校验（Filter）** | Daemon 已注册工作区白名单 | 仅展示位于已注册工作目录（`SessionManager.resolveWorkspace`）下的原生会话；路径逃逸或未注册目录拒绝导入 | 不向手机端暴露未注册目录路径细节 |
-| **导入（Import / Load）** | `sessionCapabilities.load` 或 `resume` | 用户点击“导入到 TokenFly”或“恢复”时，在 Daemon 事务创建对应 `SessionView`，绑定 `nativeSessionId` 与 `projectionEpoch = 1`，回放 ACP `session/load` 更新块填充历史 | 回放期间只读展示“正在同步原生历史”；若加载中断标记 `historyTruncated = true` 并可重试 |
-| **隔离（Safety）** | 不自动接管终端中正在运行的其他进程 | 对未知外部进程只做只读历史导入；仅在用户显式发送新提示时启动受控 ACP 会话 | 避免破坏用户桌面终端正在交互的进程 |
-
----
-
-## 4. 增量同步与分页数据模型
-
-### 4.1 Daemon SQLite 同步存储演进（`packages/storage`）
-
-在当前加密快照基础上，将单条大 JSON 拆分为按修订号索引的加密记录（敏感正文、工具参数与附件索引均在 SQL 参数绑定前以主密钥 AES-GCM 加密，保留最小路由/排序元数据）：
-
-- **`session_projections`**：`session_id`、`agent`、`workspace`、`native_session_id`、`title`、`status`、`archived`、`projection_epoch`（投影代次）、`revision`（当前水位）、`deleted_at`（tombstone 时间戳）。
-- **`timeline_items`**：`(session_id, projection_epoch, sequence)` 联合主键，稳定 `item_id`、`kind`、`payload_ciphertext`、`byte_size`、`is_final`。
-  - 稳定 ID 规则：优先保留 ACP 提供的 `itemId`；若 ACP 流式分片未提供稳定 ID，则由 Daemon 基于 `(agentSessionId, turnIndex, kind, localCounter)` 持久化映射生成，不随重连或重排改变。
-- **`sync_events`（有界增量日志）**：`(session_id, projection_epoch, revision)`、`event_id`、`event_type`（`item.upsert` / `session.status` / `approval.updated` / `session.deleted`）、`ciphertext`、`created_at`。
-  - 保留边界（`retained_from_revision`）：单会话保留最近 $N$ 条增量事件（默认 2,000 条或 16 MiB），超出后推进 `retained_from_revision` 并保留最新快照兜底。
-
-### 4.2 远程 RPC 契约扩展（`packages/protocol/src/remote-rpc.ts`）
-
-所有数值序列与游标在跨 Kotlin / TypeScript / SQLite 传输时统一使用**十进制字符串**（如 `"1042"`）避免精度截断：
-
-1. **`sessions.list`（增强）**
-   - 请求：`{ includeDeleted?: boolean, sinceRevision?: string, limit?: number }`
-   - 响应：`{ sessions: SessionSummary[], tombstones: Array<{ id: string, deletedAt: number }> }`
-   - 作用：重连后完成全清单对账，清除已在 Daemon 删除或清理的僵尸会话。
-2. **`sessions.sync`（快照 + 增量入口）**
-   - 请求：`{ sessionId: string, knownEpoch?: string, afterRevision?: string, pageSize?: number }`
-   - 逻辑：
-     - 若客户端未传 `afterRevision`、或 `knownEpoch !== currentEpoch`、或 `afterRevision < retainedFromRevision`：返回最新一页摘要快照（最多 **50 条** `timeline_items`，且单响应明文载荷受控在 **256 KiB** 以内）及 `hasMoreOlder: true`、`cursorBefore`、`projectionEpoch`、`revision`。
-     - 若游标在保留窗口内：仅返回 `(afterRevision, currentRevision]` 的增量事件，与本地订阅建立原子衔接，不丢不重。
-3. **`sessions.historyPage`（按需向上翻页）**
-   - 请求：`{ sessionId: string, projectionEpoch: string, beforeSequence: string, limit?: number }`
-   - 响应：`{ items: TimelineItem[], hasMore: boolean, nextBeforeSequence?: string }`
-   - 作用：用户向上滚动阅读历史时按页（默认每页 50 条）加密分块拉取，避免大历史一次性载入内存。
-4. **`agents.nativeSessions` & `sessions.importNative`**
-   - 分别封装 ACP `session/list`（仅限已注册工作区）和 `session/load` 按需导入。
-
----
-
-## 5. Android 客户端缓存与同步策略
-
-1. **本地 Room 持久化分层**：
-   - **远端投影表**（`CachedSessionEntity`、`CachedTimelineItemEntity`、`SyncCursorEntity`）：按 `(deviceId, sessionId)` 隔离存储；其中正文与工具详情以 `E2eeKeyStore` 包裹的数据密钥加密落盘，`allowBackup="false"` 禁止云备份。
-   - **本地状态表**（草稿、阅读锚点、`SessionPinStore` 置顶集合、条目折叠状态）：独立于投影代次，收到 `ResetToSnapshot`（`projectionEpoch` 变更）时只重建投影表而不清空用户草稿。
-2. **前后台恢复流程（对应需求场景与验收 R01/R09/R14）**：
-   - App 回到前台或重新上线（WebRTC Direct / Encrypted Relay）后：
-     1. 先建立订阅 / 事件流并记录当前待同步游标；
-     2. 调用 `sessions.list(includeDeleted = true)` 核对列表与 tombstone；
-     3. 对当前打开的会话优先同步未处理审批与最新增量 `sessions.sync`；
-     4. 用户上滑到达顶部占位提示时才触发 `sessions.historyPage`，并在内存列表保持窗口化渲染，避免 Compose 长列表 OOM。
-3. **多手机并发写入控制配合**：
-   - 多台已配对手机可同时只读同步同一会话的历史快照与增量事件；写操作（发送提示、审批、取消、恢复原生历史）仍受 Daemon `controllerEpoch` 单控制者租约保护，避免多端同时导入或重复回复。
-
----
-
-## 6. 分阶段实施路线与验收标准
-
-| 阶段 | 交付内容 | 验收标准（对应发布清单） |
+| 方法 | 请求要点 | 当前行为 |
 | --- | --- | --- |
-| **Phase 1：增量游标与分页落库** | `EncryptedStore` 拆表迁移（SQLite WAL）、`sessions.sync`、`sessions.historyPage`、Android Room 缓存表与 50 条/页翻页 | **R07**（570 MiB 大历史不 OOM、仅按页加载）、**R14**（切换快照与事件衔接不丢不错） |
-| **Phase 2：删除对账与恢复** | `tombstones` 清单对账、`projectionEpoch` 代次切换、Android 草稿/锚点与置顶状态保留 | **R01**（强杀进程/断网重连后草稿与位置完整恢复）、**R09**（远端删除后无僵尸会话与闪退） |
-| **Phase 3：ACP 原生历史发现与导入** | `agents.nativeSessions` + `sessions.importNative`、工作区白名单过滤、OpenCode / Codex / Pi 真实适配矩阵验证 | 工作区外原生历史不可见；导入不打断其他终端正在运行的进程；断线后状态可诊断 |
+| `sessions.list` | 可选 `sinceDeletedAt`，为毫秒时间戳数字 | 返回会话摘要、之后的删除标记、保留天数和服务器时间 |
+| `sessions.sync` | `sessionId`，可选数字类型的 `knownEpoch`、`afterRevision`、`pageSize` | 条件满足时返回 `delta`，否则返回最新窗口 `snapshot`；同时返回会话摘要、配置和审批 |
+| `sessions.historyPage` | `sessionId`、数字类型的 `projectionEpoch`、`beforeSequence`，可选 `limit` | 返回指定序号之前的一页；代次不一致时要求重新同步 |
+| `sessions.get` | `sessionId` | 返回完整当前投影，调用方应考虑载荷大小 |
+
+分页默认 50 项，允许 1–100 项。实现按文本 UTF-8 大小估算约 256 KiB 的页面上限，并允许至少返回一项；它不是对完整 JSON 序列化大小的严格上限。具体字段和参数校验以 [协议代码](../packages/protocol/src/remote-rpc.ts) 为准，版本号、修订号和游标当前都是 JSON 数字，而非十进制字符串。
+
+增量同步检查投影代次、客户端水位和仍保留的历史范围，再筛选序号较新的时间线项；如果不满足条件或增量过大，回退为最新窗口快照。增量结果不是完整审计日志，也不保证恢复已被截断的内容。
+
+默认保留最近 30 天活跃的会话。处于 `idle` 或 `failed`、无活跃回合且无待处理审批的旧会话会被清理并生成删除标记；正在运行、等待审批或结果未知的会话不会仅因时间过期而按同样条件清理。删除标记也有保留窗口，长期离线的客户端应以重新获取的会话列表和快照为准。
+
+## 原生历史发现与导入
+
+用户在桌面或手机请求同步近期会话时，执行核心会向 Agent 协商 ACP 能力：
+
+1. 对支持 `session/list` 的 Agent，按已注册工作区查询并筛选近期活跃、带可解析更新时间的原生会话。
+2. 忽略工作区之外、超过活跃窗口或缺少有效更新时间的结果；不可用的 Agent 会在发现结果中标记。
+3. 按需通过 Agent 的 `session/load` 导入；已经导入过的原生会话会被识别，避免重复创建。
+4. 批量导入每次最多尝试 30 个尚未导入的候选；批量导入的会话会停放，避免占满活跃进程槽位。
+
+能否列出、加载或恢复原生历史取决于具体 Agent 的 ACP 能力和本机认证配置；不要假定所有版本行为一致。导入通过 Agent 的协议读取，不需要直接修改其私有历史数据库。
+
+## Android 缓存与阅读位置
+
+Android 按本机或远程主机作用域保存加密缓存，缓存文件位于应用的 `noBackupFilesDir`，密钥由 Android Keystore 管理。当前缓存最多保留 100 个会话，每个会话最多序列化最近 200 个时间线项；已保存的投影可能少于工作电脑保留的完整窗口，联网后按需同步。
+
+客户端使用会话摘要和删除标记对账，对当前会话同步快照或增量，合并相同 ID 的时间线项，并在用户请求时加载更早一页。前台和网络恢复时会尝试重新连接及刷新。
+
+手机置顶、分组方式和设备别名由本地偏好存储；草稿、阅读锚点和展开状态保存在当前应用状态中，并非本文所述的持久化消息表。返回同一会话时，停留在底部会跟随最新消息；主动向上阅读时会保留当前阅读位置。不要将这些内存状态视作强制结束应用后一定可恢复的数据。
+
+设备详情中的「移除配对」保留对应主机的本地缓存和别名；「清空缓存」只清理手机上该主机的缓存、置顶与别名；「清空本机数据」重置所有本地配对、缓存和手机身份。它们不删除工作电脑上的原始会话。
+
+## 验证与限制
+
+- `npm test` 中的 [session-sync.test.ts](../tests/core/session-sync.test.ts) 覆盖保留窗口、增量、分页、删除标记和原生历史导入；其他核心测试覆盖操作去重与重启恢复。
+- Android 的 [UiRenderingTest.kt](../android/app/src/androidTest/java/com/tokenfly/app/UiRenderingTest.kt) 覆盖底部跟随、返回会话和主动阅读历史；[ConnectionRecoveryTest.kt](../android/app/src/androidTest/java/com/tokenfly/app/ConnectionRecoveryTest.kt) 覆盖配对和连接恢复。运行方式见 [开发、构建与测试](development.md)。
+- 大会话可能因上述内存和投影上限被截断；不同 Agent 的原生历史能力、网络状态和版本也会影响可恢复内容。同步机制不替代工作电脑的数据备份。

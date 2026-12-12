@@ -1,0 +1,144 @@
+# 开发、构建与测试
+
+## 环境与依赖
+
+| 组件 | 要求或位置 |
+| --- | --- |
+| 执行核心和中继 | Node.js 24+；依赖定义在仓库根目录 |
+| 桌面端 | Electron、React、electron-vite；依赖独立定义在 `apps/desktop` |
+| Android | JDK 17+、Android SDK Platform 37、项目 Gradle Wrapper；`minSdk` 26，`targetSdk` 35 |
+| OpenCode | 工作电脑自行安装 `opencode`；Codex 和 Pi 的 ACP 适配器由根目录依赖提供 |
+| 真实 Agent 请求 | 需要对应服务商登录或密钥，可能产生网络请求和费用 |
+
+从仓库根目录安装依赖：
+
+```sh
+npm ci
+npm --prefix apps/desktop ci
+```
+
+打包 macOS 时，根目录依赖必须包含当前架构的可选原生依赖，不要使用 `--omit=optional`。锁文件分别是根目录和 `apps/desktop` 下的 `package-lock.json`。
+
+## 执行核心与中继
+
+```sh
+npm run typecheck
+npm test
+npm run tokenfly -- --help
+npm run tokenfly -- doctor
+```
+
+需要测试可丢弃的本地核心时，可在临时工作目录中使用 `--ephemeral --port 0`。默认运行的本地 API 只监听回环地址；`--json-ready --no-interactive` 供桌面进程集成，并会输出含本地控制令牌的就绪事件，不应公开日志。
+
+隔离配置下的真实 ACP 初始化测试不会发送提示，但需要对应 Agent 可执行文件：
+
+```sh
+node scripts/smoke-acp.ts codex
+node scripts/smoke-acp.ts opencode
+node scripts/smoke-acp.ts pi
+```
+
+该脚本在临时目录中启动 Agent；隔离配置缺少登录状态时可能只完成初始化。脚本的 OpenCode 路径覆盖变量是 `TOKENFLY_OPENCODE_BIN`，执行核心自身使用的是 `OPENCODE_BIN`。涉及真实会话或模型请求的 [test-real-session.ts](../scripts/test-real-session.ts) 会访问实际 Agent，应先检查其参数、登录状态和费用。
+
+## 桌面端
+
+```sh
+npm --prefix apps/desktop run dev
+npm --prefix apps/desktop run typecheck
+npm --prefix apps/desktop run build
+npm --prefix apps/desktop run test:smoke
+```
+
+桌面应用启动独立的本地执行核心，默认使用 `~/.tokenfly`。未找到配置文件时，桌面启动会使用当前用户目录作为初始工作区。它也支持 `TOKENFLY_CONFIG`、`TOKENFLY_DATA_DIR`、`TOKENFLY_CORE_ENTRY` 和 `TOKENFLY_NODE_BIN` 覆盖；排查时请注意是否与 CLI 指向同一份数据，以及 [桌面和 CLI 的密钥来源差异](user-guide.md#cli-初始化与配对)。
+
+### macOS 安装包
+
+在目标架构的 macOS 机器上，使用相同架构的 Node.js 24+ 执行：
+
+```sh
+npm run typecheck
+npm --prefix apps/desktop run dist:mac
+npm --prefix apps/desktop run test:mac-package
+```
+
+默认产物在 `apps/desktop/dist/`，包括 DMG、ZIP 和解包后的 `mac-<arch>/TokenFly.app`。`test:mac-package` 默认验证当前架构的 DMG；要验证其他输出目录，可传入 DMG 路径：
+
+```sh
+npm --prefix apps/desktop run test:mac-package -- /absolute/path/to/TokenFly.dmg
+```
+
+打包脚本会检查架构，复制 Node.js、核心生产依赖、Codex/Pi 适配器和本平台原生依赖。OpenCode 不包含在包内。安装包测试在隔离目录验证内置运行时、本地会话、中继登录、扫码加密配对及核心重启恢复。没有配置 Apple 签名和公证时，不应将产物视为已完成正式分发。
+
+`dist:win` 和 `dist:linux` 是现有构建入口；当前自包含 Node.js 与核心依赖的打包步骤只针对 macOS，不能据此假设 Windows/Linux 安装包已具备相同的独立运行能力。
+
+## Android
+
+在 `android/` 目录执行；Android Studio 自带 JBR 时也可将 `JAVA_HOME` 指向该 JBR：
+
+```sh
+cd android
+./gradlew :app:assembleDebug :app:assembleRelease
+./gradlew :app:assembleDebugAndroidTest
+```
+
+产物分别位于 `app/build/outputs/apk/debug/` 和 `app/build/outputs/apk/release/`。Debug 包提供本机开发连接；Release 包不提供该入口。Debug 网络安全配置只对 `127.0.0.1` 和模拟器宿主地址 `10.0.2.2` 放行明文测试连接。
+
+安装到已授权的 USB 设备或模拟器：
+
+```sh
+adb devices -l
+adb -s DEVICE_SERIAL install -r app/build/outputs/apk/release/app-release.apk
+```
+
+`-r` 尝试保留已安装应用的数据；如果签名不一致，Android 会拒绝覆盖安装。不要为了安装而直接卸载旧应用：卸载会清除其本地数据和配对信息。
+
+Release 未配置正式签名时回退到本机 debug 签名。需要发行签名时，在构建前通过安全方式设置 `TOKENFLY_RELEASE_STORE_FILE`、`TOKENFLY_RELEASE_STORE_PASSWORD`、`TOKENFLY_RELEASE_KEY_ALIAS` 和 `TOKENFLY_RELEASE_KEY_PASSWORD`。不要提交或分享密钥库及密码；不同签名的包不能直接覆盖更新。
+
+### Android 仪器测试
+
+先启动并解锁模拟器，或连接已授权的测试手机。仅运行不依赖外部夹具的界面与紧凑布局测试：
+
+```sh
+cd android
+./gradlew :app:connectedDebugAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=com.tokenfly.app.UiRenderingTest,com.tokenfly.app.CompactLocalizationTest
+```
+
+也可以先构建测试包，再通过 ADB 执行单个测试类：
+
+```sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+adb -s DEVICE_SERIAL install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s DEVICE_SERIAL install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb -s DEVICE_SERIAL shell am instrument -w -r \
+  -e class com.tokenfly.app.UiRenderingTest \
+  com.tokenfly.app.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+以仪器输出中的 `OK (... tests)` 或测试报告为准；仅看到 ADB 进程退出并不代表全部测试通过。执行完整 Android 仪器测试前，需要为下列测试分别启动对应的**本机测试夹具**：
+
+| 测试 | 在仓库根目录启动 | 默认本机端口 |
+| --- | --- | --- |
+| `ConnectionRecoveryTest`、`RelayE2eeEndToEndTest` | `node tests/fixtures/relay-daemon-android.ts` | 8792、8793 |
+| `RelayIdentityInteropTest` | `node tests/fixtures/relay-android.ts` | 8789 |
+| `E2eePairingInteropTest` | `node tests/fixtures/e2ee-pairing-android.ts` | 18790、18791 |
+| `NoiseInteropTest` | 见 [Noise 实验](../experiments/noise-interop/README.md) | 18789 |
+
+这些夹具使用公开测试数据，只用于开发。表中大部分测试通过模拟器的 `10.0.2.2` 访问宿主机，不应将其当作公网服务；真机连接与端口转发需要按测试类的实际地址另行配置。`ConnectionRecoveryTest` 中的本机开发连接测试自行启动临时健康检查服务，不需要 `android-demo.ts`。该演示夹具可单独用于手动界面验证，默认监听本机 8787 端口。测试完成后停止夹具进程。
+
+## 图标与资源
+
+Android 使用固定版本的 [Lucide 图标](https://lucide.dev/icons/)。在 [generate-lucide-icons.mjs](../scripts/generate-lucide-icons.mjs) 中维护语义映射后，执行：
+
+```sh
+npm run icons:generate
+npm run app-icon:generate
+```
+
+前者生成 Android 图标代码及矢量资源；后者从统一路径和主题色生成应用图标资源。修改图标后检查生成文件并将相关源文件与资源一并提交，应用运行时不需要联网下载图标。
+
+## 本地化与提交
+
+Android 的默认字符串位于 `android/app/src/main/res/values/`，中文、日文和韩文分别位于 `values-zh/`、`values-ja/`、`values-ko/`；桌面翻译集中在 [i18n.ts](../apps/desktop/src/renderer/i18n.ts)。新增或修改文案时，请同步检查各语言资源、格式参数与界面空间。翻译以语义准确、自然易读为准，不必逐字对应；按钮和窄屏文本可以适当精简。
+
+涉及界面文本或排版时，运行 `UiRenderingTest`、`CompactLocalizationTest` 和相应的 `LocalizationTest`。提交前检查 `git diff --check`、生成资源和测试结果；不要把个人配置、密码、令牌、密钥库、数据库或构建产物加入提交。

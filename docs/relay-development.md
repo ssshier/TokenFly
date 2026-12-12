@@ -1,69 +1,116 @@
-# TokenFly 认证中继与部署说明
+# 认证中继与部署
 
-本文档说明 TokenFly 认证中继（[apps/relay/src/authenticated.ts](../apps/relay/src/authenticated.ts)、[apps/relay/src/authenticated-cli.ts](../apps/relay/src/authenticated-cli.ts)、[apps/relay/src/identity-store.ts](../apps/relay/src/identity-store.ts)）的协议设计、多账号管理与自托管部署方式。
+认证中继提供邮箱账号、设备登记、配对授权、Web 管理控制台和加密数据转发。实现见 [authenticated.ts](../apps/relay/src/authenticated.ts)、[authenticated-cli.ts](../apps/relay/src/authenticated-cli.ts) 和 [identity-store.ts](../apps/relay/src/identity-store.ts)。
 
-> 部署提示：公网生产环境必须通过反向代理或 TLS 隧道（如 Caddy 或 Cloudflare Tunnel）提供 `https://` 与 `wss://`，请勿将纯 HTTP/WS 端口直接暴露给公网。所有示例均使用 `relay.example.com` 等占位值。
+公网部署应通过 TLS 反向代理提供 HTTPS/WSS，不要把未加密的中继端口直接开放到公网。以下域名和邮箱均为示例。
 
----
+## 账号、令牌与设备
 
-## 1. 功能与端点概览
+- 控制台管理员负责创建、禁用或删除账号，以及管理设备；普通账号可以登录并管理自己的设备。新账号要求邮箱格式，登录时不区分大小写；密码长度为 12–1024 个字符。
+- 默认管理员邮箱为 `admin@tokenfly.local`。首次配置密码并启动后创建账号；之后修改启动环境变量中的密码**不会**覆盖已有账号密码，请通过控制台修改或重置。
+- 旧版本默认管理员名为 `admin` 时，升级会尝试迁移到配置的管理员邮箱，保留账号 ID、原密码和设备归属。使用已有数据前应先备份。
+- `TOKENFLY_RELAY_ADMIN_TOKEN` 是**服务端**的 64 位十六进制管理注册令牌。Compose 模板要求配置它；本机执行核心、桌面应用和 Android 手机正常配对使用账号会话及短期配对凭据，不需要该令牌。
+- 工作电脑登录邮箱账号后，可申请最长 5 分钟有效的一次性扫码注册凭据；手机成功证明路由公钥后，凭据被消费，设备归属到该账号。中继重启会使尚未使用的扫码凭据失效。
+- 中继登记的主机/客户端设备 ID、角色和路由端点与端到端加密身份相关但并不相同。控制台可查看和撤销设备；工作电脑的配对列表也有独立的手机授权与撤销操作。
 
-默认监听端口为 `8789`（仅开发测试中继 `npm run relay` 为 `8788`）。认证中继在一个 TypeScript 进程内提供以下能力：
+## 本机开发启动
 
-| 路径 | 用途 |
-| --- | --- |
-| `GET /healthz` | 健康检查（返回 `{"status":"ok"}`，不泄露端点或账号名单） |
-| `GET /` | 内置单页 Web 管理控制台（含 CSP 保护，支持管理员与普通账号登录） |
-| `POST /api/v1/auth/login`、`logout`、`GET /api/v1/auth/me` | 账号会话认证（含单 IP 速率限制与防暴力破解保护） |
-| `GET/POST /api/v1/account/enrollment-tokens`、`DELETE .../revoke` | 签发与撤销 64 位十六进制一次性/有次数限制的端点注册令牌 |
-| `GET/POST /api/v1/admin/accounts`、`PATCH .../disable`、`.../role`、`DELETE .../sessions` | `admin` 账号管理、角色控制（RBAC）与级联撤销 |
-| `POST /v1/registrations/challenge`、`complete` | 端点登记 P-256 路由公钥（支持全局注册令牌或账号级 Enrollment Token） |
-| `POST /v1/pairing-enrollments` | 管理员令牌签发短期、单次有效的扫码注册凭据 |
-| `POST /v1/connections/challenge` | 请求绑定房间与角色（`a` / `b`）的短期连接挑战 |
-| `GET /v1/rooms/{roomId}/{role}` | 升级为 WebSocket 并执行密文二进制帧转发 |
-| `POST /v1/endpoints/{endpointId}/revoke` | 立即吊销已登记端点并持久化撤销状态 |
-
----
-
-## 2. 启动与配置参数
-
-### CLI 与环境变量
+在仓库根目录安装依赖并启动：
 
 ```sh
-npm run relay:authenticated -- \
-  --host 0.0.0.0 \
-  --port 8789 \
-  --public-url https://relay.example.com \
-  --data-dir /data/relay \
-  --trusted-proxy-ips 127.0.0.1,172.18.0.1
+npm ci
+export TOKENFLY_RELAY_ADMIN_ACCOUNT=admin@tokenfly.local
+# 通过安全方式在环境中设置至少 12 位的 TOKENFLY_RELAY_ADMIN_PASSWORD。
+npm run relay:authenticated -- --host 127.0.0.1 --port 8789 --data-dir /absolute/path/to/relay-data
 ```
 
-主要环境变量（参见 [deploy/.env.example](../deploy/.env.example)）：
+访问 `http://127.0.0.1:8789/` 登录控制台，`/healthz` 可用于健康检查。未设置服务端管理令牌时，进程会生成一个临时令牌并输出到日志；重启后会变化，请勿公开该日志。省略数据目录时，账号和设备仅保存在内存中。
 
-| 变量 | 说明 |
+## Docker Compose 部署
+
+[deploy/compose.yaml](../deploy/compose.yaml) 提供认证中继与 Caddy 模板。中继数据存于 `relay_data` 卷，Caddy 数据存于独立的卷。
+
+1. 将中继域名解析到服务器，准备好可用的 80/443 端口。
+2. 首次部署时复制 [deploy/.env.example](../deploy/.env.example) 到 `deploy/.env`，设置域名、管理员邮箱、管理员密码和随机管理令牌。示例中的密码和令牌留空，未填写时 Compose 会拒绝启动；可用 `openssl rand -hex 32` 生成服务端令牌。**升级已有服务时不要覆盖已有 `.env`、卷或密码。**
+3. 在 `deploy/` 目录启动并检查：
+
+```sh
+cd deploy
+docker compose config -q
+docker compose up -d --build
+docker compose ps
+curl --fail --show-error https://relay.example.com/healthz
+```
+
+通过 `https://relay.example.com/` 登录管理控制台，创建普通邮箱账号供工作电脑使用。修改示例域名为自己的实际域名；不要把真实 `.env`、数据库或密钥提交到仓库。
+
+### 可信代理
+
+`TOKENFLY_RELAY_PUBLIC_URL` 指定对外地址并启用 Host/Origin 校验。Compose 模板用 `TOKENFLY_DOMAIN` 构造该地址。TLS 由其他反向代理或隧道终止时，确保它可转发 WebSocket，并将中继仅暴露在受控内网。
+
+`TOKENFLY_RELAY_TRUSTED_PROXY_IPS` 接受逗号分隔的**精确 IP 地址**，只信任直接连接中继的代理。中继从可信代理读取 `CF-Connecting-IP` 或 `X-Forwarded-For` 来计算客户端限流；未信任时使用直接连接方 IP，多个用户可能共享同一限额。Caddy 与中继位于不同容器时，`127.0.0.1` 通常不是 Caddy 的容器 IP；应检查实际网络并在地址变化后更新配置。只有当代理可靠地清除或覆盖来自不可信客户端的转发头时才信任它，避免客户端伪造来源 IP。
+
+## 配置项
+
+| 环境变量 | 作用 |
 | --- | --- |
-| `TOKENFLY_RELAY_HOST` / `PORT` | 监听地址与端口（容器部署通常为 `0.0.0.0:8789`） |
-| `TOKENFLY_RELAY_PUBLIC_URL` | 对外公开访问地址（如 `https://relay.example.com`），启用后校验请求 `Host` 与 `Origin` |
-| `TOKENFLY_RELAY_DATA_DIR` | SQLite（`relay.sqlite`）持久化目录；省略则仅存内存 |
-| `TOKENFLY_RELAY_ADMIN_TOKEN` | 64 位十六进制全局管理注册令牌（可用 `openssl rand -hex 32` 生成） |
-| `TOKENFLY_RELAY_ADMIN_ACCOUNT` / `PASSWORD` | 首次启动时创建的控制台管理员邮箱与密码（默认邮箱 `admin@tokenfly.local`，密码至少 12 位） |
-| `TOKENFLY_RELAY_TRUSTED_PROXY_IPS` | 可信反向代理 IP 列表；用于安全解析 `CF-Connecting-IP` 或末尾 `X-Forwarded-For` 做单 IP 限流 |
-| `TOKENFLY_RELAY_MAX_CLIENTS` | 允许同时在线的 WebSocket 连接上限（默认 `100`） |
+| `TOKENFLY_RELAY_HOST` / `TOKENFLY_RELAY_PORT` | 监听地址与端口；CLI 默认 `127.0.0.1:8789` |
+| `TOKENFLY_RELAY_PUBLIC_URL` | 公网 HTTPS 地址和 Host/Origin 校验基准 |
+| `TOKENFLY_RELAY_DATA_DIR` | 包含 `relay.sqlite` 的持久化目录；不设置则使用内存 |
+| `TOKENFLY_RELAY_ADMIN_ACCOUNT` / `TOKENFLY_RELAY_ADMIN_PASSWORD` | 初始化管理员邮箱和密码 |
+| `TOKENFLY_RELAY_ADMIN_TOKEN` | 服务端 64 位十六进制管理注册令牌 |
+| `TOKENFLY_RELAY_TRUSTED_PROXY_IPS` | 可信直接代理 IP，逗号分隔 |
+| `TOKENFLY_RELAY_MAX_CLIENTS` | 并发 WebSocket 客户端上限 |
+| `TOKENFLY_RELAY_MAX_CHALLENGES` | 同时保留的认证挑战上限 |
 
-### Docker Compose 自托管
+完整启动参数见 [authenticated-cli.ts](../apps/relay/src/authenticated-cli.ts)。`npm run relay` 启动的是仅供开发的另一种中继，不是本指南的账号认证服务。
 
-新增账号使用邮箱登录，邮箱不区分大小写。升级时，旧的默认管理员 `admin` 会迁移到配置的邮箱，并保留已有密码与设备绑定。
+## 备份与升级
 
-仓库 [deploy/](../deploy/) 目录提供完整模板：
-1. 复制 [deploy/.env.example](../deploy/.env.example) 为 `deploy/.env` 并填入随机高熵密钥与密码。
-2. 若由 Caddy 自动签发证书：直接运行 `cd deploy && docker compose up -d --build`。
-3. 若由已有面板反代或 Cloudflare Tunnel 终止 TLS：将容器端口 `8789` 仅映射至本机或内网网桥，在 `TOKENFLY_RELAY_PUBLIC_URL` 填写公网域名并将网关内网 IP 加入 `TOKENFLY_RELAY_TRUSTED_PROXY_IPS`。
+中继 SQLite 使用 WAL。为获得一致的文件备份，先停止写入，再复制整个数据目录（包括可能存在的 WAL 文件）。下面的示例在 `deploy/` 目录执行，会短暂中断中继连接：
 
----
+```sh
+umask 077
+backup_dir=$(mktemp -d "${TMPDIR:-/tmp}/tokenfly-relay-backup.XXXXXXXX")
+docker compose stop relay
+docker compose cp relay:/data/relay "$backup_dir/data"
+cp -p .env "$backup_dir/env"
+chmod 600 "$backup_dir/env"
+docker compose start relay
+```
 
-## 3. 认证与安全边界
+确认备份完整后，将其存放到受保护的持久位置；临时目录可能被系统清理。`env` 包含密码和令牌。若复制失败，应先恢复原服务并检查备份。Caddy 的证书和配置卷如需迁移，应另外按部署环境备份。
 
-- **路由身份与端到端加密分离**：中继使用 ECDSA P-256/SHA-256 校验端点路由请求头（`X-TokenFly-Endpoint`、`X-TokenFly-Challenge`、`X-TokenFly-Signature`），共享签名格式定义于 [packages/protocol/src/relay-auth.ts](../packages/protocol/src/relay-auth.ts)。每个挑战为一次性、默认 30 秒过期，同时结合单调时钟与墙钟校验。
-- **扫码注册凭据**：Daemon 通过管理员令牌签发最多 5 分钟有效的单次注册凭据；中继只在内存中保存其哈希，注册公钥证明成功后立即消费。该凭据不具备管理权限，也不同于端到端配对密钥；中继重启后需要重新生成二维码。
-- **不持有业务解密密钥**：手机与 Daemon 在打通房间后会执行完整的 `Noise_XX_25519_ChaChaPoly_SHA256` 握手并核验固定公钥。即使中继被攻陷或替换路由公钥，攻击者也无法解密业务载荷或伪造通过设备授权的指令。
-- **内存转发与背压保护**：中继只处理有界内存中的二进制转发帧，不将业务消息写入 SQLite 或持久化队列；接收端缓冲超限时会以专用关闭码 `4008`（慢消费）或 `4012`（计划停机重启）触发客户端主动退避重连，无消息静默丢弃。
+升级前保留旧镜像和数据备份，然后在新代码的 `deploy/` 目录执行：
+
+```sh
+docker compose up -d --build --no-deps relay
+docker compose ps
+curl --fail --show-error https://relay.example.com/healthz
+```
+
+再验证管理员与普通账号登录、原设备列表和工作电脑连接。数据库会按当前程序迁移；旧镜像不一定能读取新版本数据库。若必须回滚，请评估迁移后的新增数据，再配套恢复升级前的数据备份；恢复旧备份会丢失备份之后的变更。
+
+## HTTP 与 WebSocket 接口
+
+控制台使用 Cookie 或 Bearer 会话；账号和管理员接口受角色及归属校验。下表列出当前路由，具体请求字段以实现为准：
+
+| 方法和路径 | 用途 |
+| --- | --- |
+| `GET /healthz`、`/health`、`/ready` | 健康检查 |
+| `GET /`、`/app.js`、`/app.css` | 管理控制台与静态资源 |
+| `POST /api/v1/auth/login`、`POST /api/v1/auth/logout`、`POST /api/v1/auth/password`；`GET /api/v1/auth/me` | 登录、退出、修改密码和当前账号 |
+| `GET /api/v1/account/endpoints` | 查看本账号设备 |
+| `POST /api/v1/account/enrollment-tokens` | 签发有有效期和使用次数限制的账号级注册令牌 |
+| `POST /api/v1/account/endpoints/:id/revoke` | 撤销本账号设备 |
+| `GET/POST /api/v1/admin/accounts`；`PATCH/DELETE /api/v1/admin/accounts/:id` | 管理员管理账号、角色、密码和禁用状态 |
+| `GET /api/v1/admin/endpoints`；`POST /api/v1/admin/endpoints/:id/revoke` | 管理员查看和撤销设备；列表还返回活跃房间数 |
+| `POST /v1/pairing-enrollments` | 由已登录账号或服务端管理员令牌申请短期扫码注册凭据 |
+| `POST /v1/registrations/challenge`、`/v1/registrations/complete` | 使用账号会话、注册令牌或扫码凭据登记 P-256 路由身份 |
+| `POST /v1/connections/challenge` | 获取绑定端点、房间与角色的连接挑战 |
+| `GET /v1/rooms/:roomId/:role` | 经签名验证后升级为 WebSocket，转发二进制密文 |
+| `POST /v1/endpoints/:id/revoke` | 服务端管理员或设备所属账号撤销端点 |
+
+## 安全边界
+
+中继保存账号、密码哈希、设备公钥与路由元数据，不保存端到端私钥，也不持久化业务消息队列。路由证明使用 P-256 签名；工作电脑与手机另行通过 Noise XX 协商端到端密钥。中继仍可观察账号、设备、连接时间、流量大小等元数据，也可能拒绝或中断服务。更多限制见 [安全与数据](security.md)。
