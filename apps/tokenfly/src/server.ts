@@ -186,7 +186,7 @@ export function createDevServer(
 
     const reply = (status: number, body: unknown) => json(response, status, body, corsOrigin);
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
-    const agentOptionsMatch = /^\/api\/agents\/([^/]+)\/options$/.exec(url.pathname);
+    const agentOptionsMatch = /^\/api\/agents\/([^/]+)\/(options|skills)$/.exec(url.pathname);
     const pairingActionMatch = /^\/api\/pairing\/([^/]+)\/(accept|reject)$/.exec(url.pathname);
     const revokeClientMatch = /^\/api\/clients\/([^/]+)\/revoke$/.exec(url.pathname);
 
@@ -268,8 +268,14 @@ export function createDevServer(
       } else if (request.method === 'GET' && agentOptionsMatch) {
         const agent = agentOptionsMatch[1];
         if (!isAgentKind(agent)) throw new Error('Unsupported agent');
-        const options = await manager.probeAgentOptions(agent, url.searchParams.get('workspace') ?? undefined, url.searchParams.get('refresh') === '1');
-        reply(200, { options });
+        const workspace = url.searchParams.get('workspace') ?? undefined;
+        const refresh = url.searchParams.get('refresh') === '1';
+        if (agentOptionsMatch[2] === 'skills') {
+          const sessionId = url.searchParams.get('sessionId') ?? undefined;
+          reply(200, { skills: await manager.listAgentSkills(agent, workspace, sessionId, refresh) });
+        } else {
+          reply(200, { options: await manager.probeAgentOptions(agent, workspace, refresh) });
+        }
       } else if (request.method === 'GET' && url.pathname === '/api/sessions') {
         const sinceDeletedAt = Number(url.searchParams.get('sinceDeletedAt') ?? '0');
         reply(200, manager.getSyncList(Number.isFinite(sinceDeletedAt) && sinceDeletedAt > 0 ? sinceDeletedAt : 0));

@@ -199,7 +199,7 @@ internal object SessionJsonParser {
         }
         val rawAgents = value.optJSONArray("agents")
         val agents = if (rawAgents == null) listOf("opencode", "codex") else
-            List(rawAgents.length()) { rawAgents.optString(it) }.filter { it in setOf("opencode", "codex", "pi") }.distinct()
+            List(rawAgents.length()) { rawAgents.optString(it) }.filter { it in AGENT_IDS }.distinct()
         val deviceName = value.optString("deviceName").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
         val caps = value.optJSONObject("capabilities")
         val supportsWebRtc = caps?.optBoolean("webrtc", false) == true

@@ -2,7 +2,7 @@
 :root,
 [data-theme='light'] {
   --bg-canvas: #f7f7f8;
-  --bg-sidebar: #f2f3f5;
+  --bg-sidebar: #f4f4f5;
   --bg-raised: #ffffff;
   --bg-dialog: #ffffff;
   --bg-hover: #e7e9ed;
@@ -46,8 +46,8 @@
   --radius-md: 12px;
   --radius-lg: 22px;
   --radius-pill: 999px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --font-sans: system-ui, sans-serif;
+  --font-mono: ui-monospace, monospace;
 
   /* Streamdown theme tokens */
   --primary: var(--accent);
@@ -170,20 +170,28 @@ button {
   -webkit-app-region: no-drag;
 }
 
-.sidebar-brand-row {
+.sidebar-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 2px 14px 10px;
+  gap: 4px;
+  padding: 2px 12px 10px;
 }
 
-.brand-title {
-  font-size: 15.5px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.sidebar-actions .nav-item {
+  flex: 1;
+  height: 34px;
+  font-weight: 550;
+  padding: 0 9px;
+}
+
+.sidebar-actions kbd {
+  margin-left: auto;
+  font: 11px var(--font-sans);
+  color: var(--text-muted);
+}
+
+.sidebar-actions .icon-btn.active {
+  background: var(--bg-active);
   color: var(--text-primary);
 }
 
@@ -197,14 +205,14 @@ button {
 .sidebar-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 0 8px 12px;
+  padding: 0 10px 12px;
 }
 
 .sidebar-search {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin: 0 6px 8px;
+  margin: 0 12px 6px;
   padding: 6px 11px;
   background: var(--bg-raised);
   border: 1px solid var(--border-light);
@@ -385,7 +393,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: 26px;
+  height: 29px;
   padding: 0 8px 0 20px;
   border-radius: 8px;
   font-size: 12px;
@@ -405,16 +413,12 @@ button {
   display: block;
 }
 
-.agent-glyph.agent-codex {
-  color: #0f766e;
+[data-theme='dark'] .agent-glyph.monochrome {
+  filter: invert(1);
 }
 
-.agent-glyph.agent-opencode {
-  color: #2563eb;
-}
-
-.agent-glyph.agent-pi {
-  color: #7c3aed;
+.group-mode-btn .agent-glyph {
+  margin-right: 4px;
 }
 
 .session-row {
@@ -433,7 +437,8 @@ button {
 }
 
 .session-row.nested-row {
-  padding-left: 34px;
+  padding-left: 39px;
+  color: var(--text-secondary);
 }
 
 .session-row.pinned-row {
@@ -446,6 +451,7 @@ button {
 
 .session-row.active {
   background: var(--bg-active);
+  color: var(--text-primary);
   font-weight: 550;
 }
 
@@ -498,8 +504,7 @@ button {
 .project-header svg,
 .subgroup-header svg,
 .tf-pill-control svg,
-.tf-context-pill svg,
-.locale-select-wrap svg {
+.tf-context-pill svg {
   display: block;
   flex-shrink: 0;
 }
@@ -524,78 +529,91 @@ button {
 }
 
 .sidebar-footer {
-  padding: 10px 12px;
+  margin: 0 10px;
+  padding: 7px 0;
   border-top: 1px solid var(--border-light);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
 }
 
-.sidebar-device-info {
+.sidebar-settings {
   display: flex;
   align-items: center;
   gap: 7px;
-  min-width: 0;
-  flex: 1;
+  width: 100%;
+  padding: 7px 8px;
+  color: var(--text-muted);
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+.sidebar-settings:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .sidebar-device-name {
+  flex: 1;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  line-height: 1;
 }
 
-.sidebar-footer-controls {
+.resumable-dot, .paired-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.pairing-shortcut { position: relative; }
+.paired-dot {
+  position: absolute;
+  right: 2px;
+  top: 2px;
+  background: var(--status-running);
+}
+
+.settings-modal > * { flex-shrink: 0; }
+
+.settings-select {
+  position: relative;
   display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  width: 144px;
+  max-width: 55%;
 }
 
-.locale-select-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  line-height: 1;
-}
-
-.locale-select {
+.settings-select select {
   appearance: none;
-  -webkit-appearance: none;
-  border: none;
-  background: transparent;
-  outline: none;
-  padding: 0;
-  margin: 0;
-  font-size: 11.5px;
-  line-height: 1;
-  color: var(--text-secondary);
+  width: 100%;
+  min-width: 0;
+  padding: 6px 34px 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-raised);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
   cursor: pointer;
 }
 
-.avatar-badge {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(135deg, #0fa596, #079ddf);
-  color: #ffffff;
-  font-size: 10px;
-  font-weight: 650;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
+.settings-select > svg {
+  position: absolute;
+  inset-inline-end: 10px;
+  align-self: center;
+  color: var(--text-muted);
+  pointer-events: none;
 }
+
+.settings-select select:enabled:hover { border-color: var(--text-faint); }
+.settings-select select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.settings-import:hover { background: var(--bg-hover); }
 
 /* Android-style Status Icons & Breathing Connection Capsule */
 .status-icon {
@@ -666,23 +684,6 @@ button {
 .tf-connection-pill.connecting .tf-halo-ring,
 .tf-connection-pill.connecting .tf-halo-dot {
   background: var(--status-warning);
-}
-
-.pill-count {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  height: 20px;
-  padding: 0 6px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  flex-shrink: 0;
 }
 
 /* Main Area */
@@ -967,6 +968,7 @@ button {
 }
 
 .composer-toolbar {
+  --control-size: 32px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1000,8 +1002,10 @@ button {
   flex-shrink: 0;
 }
 
-.composer-plus-btn {
+.icon-btn.composer-plus-btn {
   position: relative;
+  width: var(--control-size);
+  height: var(--control-size);
 }
 
 .composer-plus-btn.open {
@@ -1176,7 +1180,15 @@ button {
   font-weight: 600;
 }
 
-/* Android Option Pill Controls */
+.composer-toolbar-group > .tf-pill-control {
+  height: var(--control-size);
+}
+
+.composer-toolbar-group > .tf-pill-control .inline-select {
+  field-sizing: content;
+  height: 100%;
+}
+
 .tf-pill-control {
   display: inline-flex;
   align-items: center;
@@ -1195,6 +1207,77 @@ button {
   flex-shrink: 0;
   transition: border-color 120ms ease, background 120ms ease;
 }
+
+.permission-trigger {
+  anchor-name: --permission-trigger;
+  white-space: nowrap;
+}
+
+.permission-trigger.compact {
+  width: var(--control-size);
+  padding: 0;
+  justify-content: center;
+}
+
+.permission-trigger:has(+ :popover-open) {
+  border-color: var(--border-strong);
+}
+
+.permission-menu {
+  position: fixed;
+  position-anchor: --permission-trigger;
+  inset: auto;
+  left: clamp(10px, anchor(left), 100vw - 366px);
+  bottom: calc(anchor(top) + 8px);
+  width: min(356px, 100vw - 20px);
+  max-height: calc(anchor(top) - 20px);
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  background: var(--bg-dialog);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: 0 8px 32px rgb(0 0 0 / 14%), 0 2px 6px rgb(0 0 0 / 5%);
+}
+
+.permission-question {
+  padding: 6px 10px 5px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.permission-choice {
+  display: grid;
+  grid-template-columns: 18px 1fr 16px;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  width: 100%;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: left;
+  border-radius: 10px;
+}
+
+.permission-choice small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.permission-choice[aria-checked=true] { font-weight: 600; }
+.permission-choice:hover, .permission-choice:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+
+.permission-choice.danger, .permission-choice.danger small { color: var(--approval-text); }
+.permission-choice.danger:hover, .permission-choice.danger:focus-visible { background: var(--approval-bg); }
 
 .tf-pill-control.model-pill {
   flex: 0 1 auto;
@@ -1255,8 +1338,9 @@ button {
 }
 
 .send-btn {
-  width: 32px;
-  height: 32px;
+  flex-shrink: 0;
+  width: var(--control-size);
+  height: var(--control-size);
   border-radius: var(--radius-pill);
   background: var(--primary-action);
   color: var(--on-primary-action);
@@ -2227,6 +2311,45 @@ button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.skill-picker {
+  max-height: min(340px, 48vh);
+  overflow: hidden;
+  padding: 8px;
+}
+.skill-heading, .skill-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 9px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 550;
+}
+.skill-heading button { margin-left: auto; }
+.skill-search {
+  border-radius: 9px;
+  background: var(--bg-activity);
+  padding: 7px 10px;
+  margin: 0 2px 4px;
+}
+.skill-search input {
+  flex: 1;
+  outline: none;
+  border: 0;
+  background: transparent;
+  font-size: 13px;
+  font-weight: 400;
+}
+.skill-status { padding: 10px; color: var(--text-muted); font-size: 13px; }
+.skill-results { min-height: 0; overflow: auto; }
+.skill-results .composer-autocomplete-key {
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-results [aria-selected=true] { background: var(--bg-active); }
 
 /* Force Stop Button */
 .stop-btn-group {

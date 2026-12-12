@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { basename, delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SkillCatalog, type AgentSkill } from './agent-skills.ts';
+import { enrichAgentPath, extraCliBinDirs, resolveExternalAgentCommand } from './agent-cli.ts';
 import { AcpClient, type PermissionRequest } from '../../acp-client/src/client.ts';
 import { RequestError } from '@agentclientprotocol/sdk';
 import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
@@ -142,6 +143,7 @@ type LiveApproval = { public: Approval; requestId: string | number };
 type LiveSession = {
   view: SessionView;
   client?: AcpClient;
+  skills?: SkillCatalog;
   agentSessionId: string;
   minRetainedRevision: number;
   creationOperationId?: string;
@@ -221,59 +223,16 @@ function resolveDefaultPiCommand(env: NodeJS.ProcessEnv): { command: string; arg
   }
 }
 
-function extraCliBinDirs(source: NodeJS.ProcessEnv): string[] {
-  if (process.platform === 'win32') return [];
-  const home = source.HOME || homedir();
-  return [
-    join(home, '.opencode', 'bin'),
-    join(home, '.local', 'bin'),
-    join(home, '.bun', 'bin'),
-    join(home, '.cargo', 'bin'),
-    join(home, '.npm-global', 'bin'),
-    '/opt/homebrew/bin',
-    '/usr/local/bin',
-  ];
-}
-
-function resolveDefaultOpencodeCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
-  const override = env.OPENCODE_BIN?.trim();
-  if (override) return { command: override, args: ['acp'] };
-  const binName = process.platform === 'win32' ? 'opencode.exe' : 'opencode';
-  const pathDirs = (env.PATH ?? '').split(delimiter).filter(Boolean);
-  const candidates = [...new Set([...pathDirs, ...extraCliBinDirs(env)])];
-  for (const dir of candidates) {
-    const candidate = join(dir, binName);
-    if (existsSync(candidate)) {
-      return { command: candidate, args: ['acp'] };
-    }
-  }
-  return { command: 'opencode', args: ['acp'] };
-}
-
-function enrichAgentPath(currentPath: string | undefined, source: NodeJS.ProcessEnv): string | undefined {
-  if (process.platform === 'win32') return currentPath;
-  const existing = (currentPath ?? '').split(delimiter).filter(Boolean);
-  const seen = new Set(existing);
-  const merged = [...existing];
-  for (const dir of extraCliBinDirs(source)) {
-    if (!seen.has(dir) && existsSync(dir)) {
-      merged.push(dir);
-      seen.add(dir);
-    }
-  }
-  return merged.length > 0 ? merged.join(delimiter) : currentPath;
-}
-
 function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter = currentPlatform): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
-  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|ELECTRON_RUN_AS_NODE)$/i;
+  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|OMP_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|ELECTRON_RUN_AS_NODE)$/i;
   const platformKeys = new Set(platform.getExtraAgentEnvKeys().map((key) => key.toUpperCase()));
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined && !key.startsWith('TOKENFLY_') && (allowed.test(key) || platformKeys.has(key.toUpperCase()))) {
       result[key] = value;
     }
   }
-  const enrichedPath = enrichAgentPath(result.PATH, source);
+  const enrichedPath = enrichAgentPath(source);
   if (enrichedPath !== undefined) result.PATH = enrichedPath;
   if (!result.CODEX_PATH) {
     const systemCodex = resolveSystemCodexBinary(result);
@@ -389,6 +348,8 @@ export class SessionManager {
   private readonly registeredWorkspaces = new Set<string>();
   private readonly sessions = new Map<string, LiveSession>();
   private readonly creations = new Map<string, { agent: AgentKind; workspace: string; result: Promise<SessionView> }>();
+  private readonly pendingProbes = new Map<string, Promise<SessionConfigOption[]>>();
+  private readonly skillProbes = new Map<string, Promise<AgentSkill[]>>();
   private readonly agentOptionsCache = new Map<string, SessionConfigOption[]>();
   private readonly nativeDiscoveryCache = new Map<string, { at: number; result: NativeDiscoveryResult }>();
   private readonly commands: Record<AgentKind, { command: string; args: string[] }>;
@@ -417,8 +378,9 @@ export class SessionManager {
     const rawEnv = options.env ?? process.env;
     this.commands = {
       codex: options.commands?.codex ?? resolveDefaultCodexCommand(rawEnv),
-      opencode: options.commands?.opencode ?? resolveDefaultOpencodeCommand(rawEnv),
+      opencode: options.commands?.opencode ?? resolveExternalAgentCommand('opencode', rawEnv),
       pi: options.commands?.pi ?? resolveDefaultPiCommand(rawEnv),
+      omp: options.commands?.omp ?? resolveExternalAgentCommand('omp', rawEnv),
     };
     this.env = agentEnvironment(rawEnv);
     this.maxSessions = options.maxSessions ?? 2;
@@ -493,6 +455,10 @@ export class SessionManager {
     }
     const removed = this.registeredWorkspaces.delete(candidate) || this.registeredWorkspaces.delete(expanded);
     if (!removed) throw new Error('Workspace is not registered');
+    for (const agent of AGENT_IDS) {
+      this.skillProbes.delete(agent + ':' + candidate);
+      this.agentOptionsCache.delete(agent + ':' + candidate);
+    }
     this.nativeDiscoveryCache.clear();
     this.store?.saveRegisteredWorkspaces?.([...this.registeredWorkspaces]);
     return this.listWorkspaces();
@@ -1328,6 +1294,24 @@ export class SessionManager {
     return this.copy(session.view);
   }
 
+  async listAgentSkills(agent: AgentKind, workspace?: string, sessionId?: string, refresh = false): Promise<AgentSkill[]> {
+    if (!isAgentKind(agent)) throw new Error('Unsupported agent');
+    const target = this.resolveWorkspace(workspace);
+    if (sessionId) {
+      const live = this.require(sessionId);
+      if (live.view.agent !== agent || live.view.workspace !== target) throw new Error('Session does not match agent and workspace');
+      return live.skills?.list(live.agentSessionId) ?? [];
+    }
+    const key = agent + ':' + target;
+    if (this.pendingProbes.has(key)) await this.pendingProbes.get(key);
+    else if (refresh || !this.skillProbes.has(key)) {
+      const live = [...this.sessions.values()].find((s) => s.client && s.view.agent === agent && s.view.workspace === target);
+      if (!refresh && live?.skills) return live.skills.list(live.agentSessionId);
+      await this.probeAgentOptions(agent, target, true);
+    }
+    return structuredClone(await this.skillProbes.get(key) ?? []);
+  }
+
   async probeAgentOptions(agent: AgentKind, workspace?: string, forceRefresh = false): Promise<SessionConfigOption[]> {
     if (!isAgentKind(agent)) throw new Error('Unsupported agent');
     const targetWorkspace = this.resolveWorkspace(workspace);
@@ -1340,17 +1324,37 @@ export class SessionManager {
       const cached = this.agentOptionsCache.get(cacheKey);
       if (cached) return structuredClone(cached);
     }
+    // Opening the skill picker while the model list loads must not spawn a second agent.
+    const pending = this.pendingProbes.get(cacheKey);
+    if (pending) return structuredClone(await pending);
+    const probe = this.probeAgent(agent, targetWorkspace, cacheKey);
+    this.pendingProbes.set(cacheKey, probe);
+    try {
+      return await probe;
+    } finally {
+      this.pendingProbes.delete(cacheKey);
+    }
+  }
+
+  private async probeAgent(agent: AgentKind, targetWorkspace: string, cacheKey: string): Promise<SessionConfigOption[]> {
     const config = this.commands[agent];
     const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.env });
+    const catalog = new SkillCatalog(client, agent);
+    let collecting = false;
     try {
       const init = asObject(await client.initialize());
       if (init?.protocolVersion !== 1) throw new Error('Agent does not support ACP v1');
       const created = asObject(await client.request('session/new', { cwd: targetWorkspace, mcpServers: [] }, 20_000));
       const options = parseConfigOptions(created);
       this.agentOptionsCache.set(cacheKey, structuredClone(options));
+      if (typeof created?.sessionId === 'string') {
+        // Return model options immediately while the same probe receives delayed commands.
+        this.skillProbes.set(cacheKey, catalog.list(created.sessionId).finally(() => client.close()));
+        collecting = true;
+      }
       return options;
     } finally {
-      client.close();
+      if (!collecting) client.close();
     }
   }
 
@@ -1395,6 +1399,7 @@ export class SessionManager {
     const config = this.commands[session.view.agent];
     const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.env });
     session.client = client;
+    session.skills = new SkillCatalog(client, session.view.agent);
     client.on('update', (params: unknown) => this.onUpdate(session, params));
     client.on('permission', (permission: PermissionRequest) => this.onPermission(session, permission));
     client.on('closed', () => {

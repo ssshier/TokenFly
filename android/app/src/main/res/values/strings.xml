@@ -299,8 +299,8 @@
     <string name="ui_pair_a_new_work_pc_28514a" formatted="false">Pair device</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">Pair Add Scan QR code New device PC QR code</string>
     <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">Sync history</string>
-    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · Workspace</string>
-    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">sync history external session opencode codex pi import 30 days</string>
+    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · OMP · Workspace</string>
+    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">sync history external session opencode codex pi omp import 30 days</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">Appearance</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">Appearance Theme Dark Light Follow System Night</string>
     <string name="ui_current_topic_f2d1bb">Current theme: %1$s</string>

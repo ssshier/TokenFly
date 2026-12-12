@@ -299,8 +299,8 @@
     <string name="ui_pair_a_new_work_pc_28514a" formatted="false">PC を接続</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">ペア追加 QR コードをスキャン 新しいデバイス PC QR コード</string>
     <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">履歴を同期</string>
-    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · コーデックス · Pi · ワークスペース</string>
-    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同期履歴 外部セッション opencode codex pi import 30 日間</string>
+    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · コーデックス · Pi · OMP · ワークスペース</string>
+    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同期履歴 外部セッション opencode codex pi omp import 30 日間</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">外観</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">登場テーマ Dark Light フォローシステム Night</string>
     <string name="ui_current_topic_f2d1bb">現在のトピック: %1$s</string>

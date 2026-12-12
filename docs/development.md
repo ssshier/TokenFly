@@ -7,7 +7,7 @@
 | 执行核心和中继 | Node.js 24+；依赖定义在仓库根目录 |
 | 桌面端 | Electron、React、electron-vite；依赖独立定义在 `apps/desktop` |
 | Android | JDK 17+、Android SDK Platform 37、项目 Gradle Wrapper；`minSdk` 26，`targetSdk` 35 |
-| OpenCode | 工作电脑自行安装 `opencode`；Codex 和 Pi 的 ACP 适配器由根目录依赖提供 |
+| Agent | Codex 和 Pi 的 ACP 适配器由根目录依赖提供。OpenCode 和 OMP 分别调用本机的 `opencode acp` 和 `omp acp`。 |
 | 真实 Agent 请求 | 需要对应服务商登录或密钥，可能产生网络请求和费用 |
 
 从仓库根目录安装依赖：
@@ -36,9 +36,10 @@ npm run tokenfly -- doctor
 node scripts/smoke-acp.ts codex
 node scripts/smoke-acp.ts opencode
 node scripts/smoke-acp.ts pi
+node scripts/smoke-acp.ts omp
 ```
 
-该脚本在临时目录中启动 Agent；隔离配置缺少登录状态时可能只完成初始化。脚本的 OpenCode 路径覆盖变量是 `TOKENFLY_OPENCODE_BIN`，执行核心自身使用的是 `OPENCODE_BIN`。涉及真实会话或模型请求的 [test-real-session.ts](../scripts/test-real-session.ts) 会访问实际 Agent，应先检查其参数、登录状态和费用。
+该脚本在临时目录中启动 Agent；隔离配置缺少登录状态时可能只完成初始化。执行核心和测试脚本支持通过 `OPENCODE_BIN` 和 `OMP_BIN` 指定 CLI 路径。测试脚本还会优先读取 `TOKENFLY_OPENCODE_BIN`。涉及真实会话或模型请求的 [test-real-session.ts](../scripts/test-real-session.ts) 会访问实际 Agent，应先检查其参数、登录状态和费用。
 
 ## 桌面端
 
@@ -67,7 +68,7 @@ npm --prefix apps/desktop run test:mac-package
 npm --prefix apps/desktop run test:mac-package -- /absolute/path/to/TokenFly.dmg
 ```
 
-打包脚本会检查架构，复制精简后的核心生产依赖、Codex/Pi 适配器和本平台原生依赖，并复用 Electron 内置的 Node.js 运行时。安装包不包含 Codex 或 OpenCode 可执行文件，使用时需在工作电脑自行安装。Electron 的加密实现缺少 ChaCha20-Poly1305 时，Noise 协议使用兼容实现，保持手机协议不变。安装包测试在隔离目录验证内置运行时、本地会话、中继登录、扫码加密配对及核心重启恢复。没有配置 Apple 签名和公证时，不应将产物视为已完成正式分发。
+打包脚本会检查架构，复制精简后的核心生产依赖、Codex/Pi 适配器和本平台原生依赖，并复用 Electron 内置的 Node.js 运行时。安装包不包含 Codex、OpenCode 或 OMP 可执行文件，使用时需在工作电脑自行安装。Electron 的加密实现缺少 ChaCha20-Poly1305 时，Noise 协议使用兼容实现，保持手机协议不变。安装包测试在隔离目录验证内置运行时、本地会话、中继登录、扫码加密配对及核心重启恢复。没有配置 Apple 签名和公证时，不应将产物视为已完成正式分发。
 
 `dist:win` 和 `dist:linux` 是现有构建入口；当前核心依赖的自包含打包步骤只针对 macOS，不能据此假设 Windows/Linux 安装包已具备相同的独立运行能力。
 
@@ -128,7 +129,9 @@ adb -s DEVICE_SERIAL shell am instrument -w -r \
 
 ## 图标与资源
 
-Android 使用固定版本的 [Lucide 图标](https://lucide.dev/icons/)。在 [generate-lucide-icons.mjs](../scripts/generate-lucide-icons.mjs) 中维护语义映射后，执行：
+Agent 品牌图标来自 [Magpie](https://github.com/yetone/magpie/tree/main/site/public/icons)。桌面端使用 `apps/desktop/src/renderer/assets/agents/` 中的 SVG，Android 使用 `res/drawable/agent_*.xml` 中的对应矢量资源。更换图标时同步更新两端，保留 Codex 的渐变和其他图标的主题色适配。
+
+Android 通用控件使用固定版本的 [Lucide 图标](https://lucide.dev/icons/)。在 [generate-lucide-icons.mjs](../scripts/generate-lucide-icons.mjs) 中维护语义映射后，执行：
 
 ```sh
 npm run icons:generate

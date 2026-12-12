@@ -60,6 +60,20 @@ input.on('line', (line) => {
   } else if (message.method === 'session/new') {
     if (process.argv[2] === 'die-on-new') process.exit(1);
     else send({ id: message.id, result: { sessionId: 'fixture-session', configOptions } });
+    if (process.argv[2] === 'skills') {
+      setTimeout(() => send({
+        method: 'session/update',
+        params: { sessionId: 'fixture-session', update: {
+          sessionUpdate: 'available_commands_update',
+          availableCommands: [
+            { name: 'skill:inspect', description: 'Inspect the selected module' },
+            { name: 'skill:style', description: 'Review visual details' },
+            { name: '$design', description: 'Create a design' },
+            { name: 'compact', description: 'Compact history' },
+          ],
+        } },
+      }), 35);
+    }
   } else if (message.method === 'session/set_config_option') {
     const { configId, value } = message.params ?? {};
     if (configId === 'model' && process.argv[2]?.startsWith('legacy-model')) {

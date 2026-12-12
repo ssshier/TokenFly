@@ -282,12 +282,12 @@ async function runRealAgentSession(agent: AgentKind): Promise<void> {
 }
 
 const target = process.argv[2];
-if (target !== 'codex' && target !== 'opencode' && target !== 'all') {
-  console.error('Usage: node scripts/test-real-session.ts codex|opencode|all');
+if (target !== 'codex' && target !== 'opencode' && target !== 'omp' && target !== 'all') {
+  console.error('Usage: node scripts/test-real-session.ts codex|opencode|omp|all');
   process.exit(2);
 }
 
-const targets: AgentKind[] = target === 'all' ? ['codex', 'opencode'] : [target];
+const targets: AgentKind[] = target === 'all' ? ['codex', 'opencode', 'omp'] : [target];
 for (const agent of targets) {
   await runRealAgentSession(agent);
 }

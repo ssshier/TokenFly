@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { enrichAgentPath, resolveExternalAgentCommand } from '../../../packages/core/src/agent-cli.ts';
 import { currentPlatform, type PlatformAdapter } from '../../../packages/platform/src/index.ts';
 import {
   resolveConfigPath,
@@ -151,12 +152,17 @@ export async function runDoctor(options: {
     detail: piBin ? 'bundled @openma/pi-acp ready' : 'package not found',
   });
 
-  const opencodeVersion = await checkBinary('opencode', ['--version'], options.env);
-  checks.push({
-    name: 'agent:opencode',
-    status: opencodeVersion ? 'ok' : 'warn',
-    detail: opencodeVersion ?? 'opencode CLI not found in PATH (optional)',
-  });
+  const source = options.env ?? process.env;
+  const env = { ...source, PATH: enrichAgentPath(source) };
+  for (const agent of ['opencode', 'omp'] as const) {
+    const { command } = resolveExternalAgentCommand(agent, env);
+    const version = await checkBinary(command, ['--version'], env);
+    checks.push({
+      name: 'agent:' + agent,
+      status: version ? 'ok' : 'warn',
+      detail: version ?? agent + ' CLI not found or failed to start (optional)',
+    });
+  }
 
   return {
     ok: checks.every((c) => c.status !== 'fail'),

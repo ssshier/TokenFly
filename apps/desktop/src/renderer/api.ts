@@ -206,6 +206,15 @@ export class TokenFlyApiClient {
     });
   }
 
+  listSkills(agent: AgentKind, workspace: string, sessionId: string | null, refresh: boolean) {
+    const query = new URLSearchParams({ workspace });
+    if (sessionId) query.set('sessionId', sessionId);
+    if (refresh) query.set('refresh', '1');
+    return this.request<{ skills: Array<{ name: string; invocation: string; description: string }> }>(
+      `/api/agents/${agent}/skills?${query}`,
+    );
+  }
+
   probeAgentOptions(agent: AgentKind, workspace: string) {
     return this.request<{ options: SessionConfigOption[] }>(
       `/api/agents/${agent}/options?workspace=${encodeURIComponent(workspace)}`,

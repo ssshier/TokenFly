@@ -548,6 +548,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            if (currentAgentFilter != null) AgentIcon(currentAgentFilter)
                             Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
                         }
@@ -563,9 +564,10 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 } else null,
                                 onClick = { selectedAgentFilter = null; showAgentMenu = false },
                             )
-                            listOf("codex", "opencode", "pi").filter { it in state.availableAgents || state.sessions.any { s -> s.agent == it } }.forEach { agentId ->
+                            AGENT_IDS.filter { it in state.availableAgents || state.sessions.any { s -> s.agent == it } }.forEach { agentId ->
                                 TokenFlyPopupRow(
                                     title = agentLabel(agentId),
+                                    leading = { AgentIcon(agentId) },
                                     trailing = if (selectedAgentFilter == agentId) {
                                         { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
                                     } else null,
@@ -876,7 +878,7 @@ private fun SessionGroupHeader(
             FolderGlyph(colors.ink, Modifier.size(20.dp))
             Spacer(Modifier.width(12.dp))
         } else if (group.agent != null) {
-            AgentAvatar(group.agent)
+            AgentIcon(group.agent, Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
         }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -930,14 +932,8 @@ private fun SessionSubgroupHeader(
         if (isWorkspace) {
             FolderGlyph(colors.ink, Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
-        } else {
-            Box(
-                Modifier
-                    .width(3.dp)
-                    .height(14.dp)
-                    .clip(CircleShape)
-                    .background(colors.statusAccentText),
-            )
+        } else if (subgroup.agent != null) {
+            AgentIcon(subgroup.agent)
             Spacer(Modifier.width(10.dp))
         }
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -1382,7 +1378,7 @@ private fun NewSessionDialog(
         }
     }
     val availableAgents = remember(state.availableAgents) {
-        listOf("opencode", "codex", "pi").filter { it in state.availableAgents }
+        NEW_SESSION_AGENTS.filter { it in state.availableAgents }
     }
     var selectedAgent by remember(initialAgent) {
         mutableStateOf(initialAgent?.takeIf { it in availableAgents } ?: availableAgents.firstOrNull().orEmpty())
@@ -1458,6 +1454,7 @@ private fun NewSessionDialog(
                     availableAgents.forEach { id ->
                         TokenFlyOptionPill(
                             label = agentLabel(id),
+                            leading = { tint -> AgentIcon(id, Modifier.size(16.dp), tint) },
                             selected = selectedAgent == id,
                             onClick = { selectedAgent = id },
                         )
@@ -1694,7 +1691,7 @@ internal fun NativeHistorySyncDialog(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AgentAvatar(candidate.agent)
+                        AgentIcon(candidate.agent, Modifier.size(22.dp))
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(candidate.title, color = colors.ink, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1736,22 +1733,5 @@ internal fun formatRelativeTimestamp(timestampMs: Long, nowMs: Long = System.cur
         diff < hour -> plural(R.plurals.minutes_ago, (diff / minute).toInt(), diff / minute)
         diff < day -> plural(R.plurals.hours_ago, (diff / hour).toInt(), diff / hour)
         else -> plural(R.plurals.days_ago, (diff / day).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(), diff / day)
-    }
-}
-
-@Composable
-internal fun AgentAvatar(agent: String) {
-    val colors = LocalTokenFlyColors.current
-    val badge = when (agent) { "codex" -> "CX"; "opencode" -> "OC"; "pi" -> "PI"; else -> "AG" }
-    val tint = if (agent == "codex") colors.statusAccentText else colors.ink
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(colors.subtle)
-            .border(1.dp, colors.border, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(badge, color = tint, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
     }
 }

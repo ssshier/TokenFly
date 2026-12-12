@@ -1,12 +1,17 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy, Folder, FolderPlus, Trash2, X } from 'lucide-react';
-import { agentDisplayName, t, type ResolvedLocale } from '../i18n';
+import { useEffect, useState, type ComponentProps } from 'react';
+import { Check, ChevronDown, ChevronRight, Coffee, Copy, Folder, FolderPlus, Globe, History, Power, Trash2, X } from 'lucide-react';
+import { agentDisplayName, LOCALE_OPTIONS, t, type LocalePreference, type ResolvedLocale } from '../i18n';
 import type { AgentKind, RelayStatus } from '../types';
-import { AgentIcon } from './StatusGlyphs';
+import { AgentIcon, ThemeModeIcon, type ThemeMode } from './StatusGlyphs';
 
 interface SettingsModalProps {
   open: boolean;
   locale: ResolvedLocale;
+  localePref: LocalePreference;
+  themeMode: ThemeMode;
+  onLocaleChange: (value: LocalePreference) => void;
+  onThemeChange: (value: ThemeMode) => void;
+  onImport: () => void;
   deviceName: string;
   corePort: number | null;
   workspaces: string[];
@@ -20,9 +25,23 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
+function SettingsSelect(props: ComponentProps<'select'>) {
+  return (
+    <span className="settings-select">
+      <select {...props} />
+      <ChevronDown size={14} aria-hidden="true" />
+    </span>
+  );
+}
+
 export function SettingsModal({
   open,
   locale,
+  localePref,
+  themeMode,
+  onLocaleChange,
+  onThemeChange,
+  onImport,
   deviceName,
   corePort,
   workspaces,
@@ -76,7 +95,7 @@ export function SettingsModal({
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-card modal-card-wide" onClick={(e) => e.stopPropagation()}>
+      <div className="modal-card modal-card-wide settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="pairing-modal-header">
           <div className="pairing-modal-title">{t(locale, 'settingsTitle')}</div>
           <button className="icon-btn" onClick={onClose}><X size={16} /></button>
@@ -85,8 +104,23 @@ export function SettingsModal({
         <div className="pairing-section">
           <div className="pairing-section-title">{t(locale, 'systemSection')}</div>
           <div className="pairing-device-list">
+            <label className="pairing-device-row">
+              <span className="pairing-device-info"><Globe size={15} />{t(locale, 'languageLabel')}</span>
+              <SettingsSelect className="locale-select" value={localePref} onChange={(e) => onLocaleChange(e.target.value as LocalePreference)}>
+                {LOCALE_OPTIONS.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+              </SettingsSelect>
+            </label>
+            <label className="pairing-device-row">
+              <span className="pairing-device-info"><ThemeModeIcon mode={themeMode} size={15} />{t(locale, 'themeLabel')}</span>
+              <SettingsSelect className="theme-select" value={themeMode} onChange={(e) => onThemeChange(e.target.value as ThemeMode)}>
+                <option value="system">{t(locale, 'themeSystem')}</option>
+                <option value="light">{t(locale, 'themeLight')}</option>
+                <option value="dark">{t(locale, 'themeDark')}</option>
+              </SettingsSelect>
+            </label>
             <div className="pairing-device-row">
               <div className="pairing-device-info">
+                <Power size={15} />
                 <span className="pairing-device-name">{t(locale, 'launchAtLogin')}</span>
               </div>
               <button
@@ -99,6 +133,7 @@ export function SettingsModal({
             </div>
             <div className="pairing-device-row">
               <div className="pairing-device-info">
+                <Coffee size={15} />
                 <span className="pairing-device-name">{t(locale, 'keepAwakeLabel')}</span>
               </div>
               <button
@@ -121,6 +156,10 @@ export function SettingsModal({
             </button>
           </div>
           <div className="pairing-device-list">
+            <button className="pairing-device-row settings-import" onClick={onImport}>
+              <span className="pairing-device-info"><History size={15} />{t(locale, 'importCliNav')}</span>
+              <ChevronRight size={14} />
+            </button>
             {workspaces.map((ws) => {
               const isDefault = ws === defaultWorkspace && workspaces.length === 1;
               return (

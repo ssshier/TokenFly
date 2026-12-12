@@ -212,8 +212,11 @@ try {
   };
 
   await waitFor(`document.querySelector('.tf-context-pill')?.textContent?.includes('workspace')`, 'installed core startup');
+  await evaluate(`document.querySelector('.sidebar-settings').click()`);
+  await waitFor(`Boolean(document.querySelector('.settings-modal .locale-select'))`, 'settings');
   await evaluate(`(() => { const select = document.querySelector('.locale-select'); select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`Boolean(document.querySelector('button[title="Send"]'))`, 'English locale');
+  await evaluate(`document.querySelector('.settings-modal .pairing-modal-header button').click()`);
   let connection = await evaluate('window.tokenflyDesktop.getCoreConnection()');
   assert.equal(connection.workspace, workspace);
   const pidForPort = (port) => {
@@ -225,7 +228,7 @@ try {
   };
   corePid = pidForPort(connection.port);
 
-  await click('Code Review');
+  await evaluate(`document.querySelector('button[title="Code Review"]').click()`);
   await click('Files');
   await waitFor(`[...document.querySelectorAll('.inspector button')].some((item) => item.textContent.trim() === 'smoke.txt')`, 'workspace file');
   await click('smoke.txt');
@@ -244,7 +247,7 @@ try {
   await waitFor(`document.body.innerText.includes('packaged session') && document.body.innerText.includes('你好，完成。')`, 'session and fake agent response');
   console.log('Installed app started its bundled core, browsed files and ran an isolated agent session.');
 
-  await click('Mobile & Pairing');
+  await evaluate(`document.querySelector('.pairing-shortcut').click()`);
   await waitFor(`Boolean(document.querySelector('.relay-login-form'))`, 'disconnected relay form');
   await evaluate(`(() => {
     const inputs = document.querySelectorAll('.relay-login-form input.relay-input');

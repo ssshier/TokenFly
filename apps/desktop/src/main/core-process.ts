@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { app, safeStorage } from 'electron';
+import { enrichAgentPath } from '../../../../packages/core/src/agent-cli';
 
 export interface CoreReadyInfo {
   port: number;
@@ -106,21 +107,7 @@ export class TokenFlyCoreManager {
     }
 
     const storageKey = resolveSafeStorageKey(dataDir);
-    const extraPaths = process.platform === 'win32'
-      ? []
-      : [
-          join(homedir(), '.opencode', 'bin'),
-          join(homedir(), '.local', 'bin'),
-          join(homedir(), '.bun', 'bin'),
-          join(homedir(), '.cargo', 'bin'),
-          join(homedir(), '.npm-global', 'bin'),
-          '/opt/homebrew/bin',
-          '/usr/local/bin',
-        ].filter((dir) => existsSync(dir));
-    const currentPath = process.env.PATH ?? '';
-    const mergedPath = extraPaths.length > 0
-      ? [...new Set([...currentPath.split(':').filter(Boolean), ...extraPaths])].join(':')
-      : currentPath;
+    const mergedPath = enrichAgentPath(process.env);
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...(runtime.runAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),

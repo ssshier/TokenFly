@@ -23,9 +23,10 @@ import {
 const workspaceDir = mkdtempSync(join(tmpdir(), 'tokenfly-android-e2ee-'));
 writeFileSync(join(workspaceDir, 'README.txt'), 'hello from remote workspace', 'utf8');
 const fakeAgent = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
+const command = { command: process.execPath, args: [fakeAgent] };
 const manager = new SessionManager({
   workspace: workspaceDir,
-  commands: { codex: { command: process.execPath, args: [fakeAgent] } },
+  commands: { codex: command, omp: command },
 });
 
 const adminToken = 'e'.repeat(64);

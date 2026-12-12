@@ -15,6 +15,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -193,12 +194,21 @@ class UiRenderingTest {
         composeRule.onNodeWithText("完整访问权限").assertIsDisplayed()
         composeRule.onNodeWithText("自动允许全部工具权限（风险较高）").assertIsDisplayed()
         composeRule.onNodeWithText("默认权限").performClick()
+        composeRule.onNodeWithText("OMP").performScrollTo().performClick().assertIsSelected()
         composeRule.onNodeWithText("Pi Agent").performScrollTo().performClick()
         composeRule.onNodeWithText("Pi 使用工作设备权限", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("取消").performClick()
         composeRule.onNodeWithContentDescription("打开导航").performClick()
         composeRule.onNodeWithText("设置").performClick()
         composeRule.runOnIdle { assertTrue(model.state.value.settingsOpen) }
+    }
+
+    @Test fun recognizesOmpSeparatelyFromPi() {
+        val info = SessionJsonParser.parseDeviceInfo(
+            JSONObject().put("workspace", "/tmp/demo").put("agents", JSONArray(listOf("pi", "omp", "omp", "unknown"))),
+        )
+        assertEquals(listOf("pi", "omp"), info.agents)
+        assertEquals("OMP", agentLabel("omp"))
     }
 
     @Test fun groupsSessionsAndPersistsPinsPerDevice() {

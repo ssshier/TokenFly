@@ -8,7 +8,6 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Coffee,
   Copy,
   Download,
   ExternalLink,
@@ -17,8 +16,6 @@ import {
   FolderPlus,
   GitCompare,
   GitFork,
-  Globe,
-  History,
   Image,
   Laptop,
   Loader2,
@@ -27,6 +24,7 @@ import {
   PanelLeft,
   PanelRight,
   Paperclip,
+  Puzzle,
   Pencil,
   Pin,
   PinOff,
@@ -42,26 +40,26 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AGENT_IDS } from '../../../../packages/protocol/src/agents';
 import tokenflyLogo from './assets/tokenfly-icon.svg';
 import { TokenFlyApiClient } from './api';
 import { DiffViewer } from './components/DiffViewer';
 import { MarkdownMessage } from './components/MarkdownMessage';
 import { NativeImportModal } from './components/NativeImportModal';
+import { SkillPicker } from './components/SkillPicker';
+import { PermissionPicker } from './components/PermissionPicker';
 import { SettingsModal } from './components/SettingsModal';
 import {
   AgentIcon,
   ConfigOptionIcon,
   ConnectionBadge,
-  PermissionModeIcon,
   SessionStatusIcon,
-  ThemeModeIcon,
   type ThemeMode,
 } from './components/StatusGlyphs';
 import { TimelineMinimap, type MinimapEntry } from './components/TimelineMinimap';
 import {
   agentDisplayName,
   getSavedLocale,
-  LOCALE_OPTIONS,
   resolveLocale,
   saveLocale,
   t,
@@ -94,7 +92,7 @@ const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 const THEME_STORAGE_KEY = 'tokenfly.desktop.theme';
 const GROUP_BY_STORAGE_KEY = 'tokenfly.desktop.groupBy';
-const AGENT_ORDER: Record<string, number> = { codex: 0, opencode: 1, pi: 2 };
+const AGENT_ORDER = Object.fromEntries(AGENT_IDS.map((id, index) => [id, index]));
 
 function getSavedTheme(): ThemeMode {
   try {
@@ -230,7 +228,7 @@ export function App() {
   const [mentionEntries, setMentionEntries] = useState<WorkspaceEntry[]>([]);
 
   // Composer & New Session Options
-  const [availableAgents, setAvailableAgents] = useState<AgentKind[]>(['codex', 'opencode', 'pi']);
+  const [availableAgents, setAvailableAgents] = useState<AgentKind[]>([...AGENT_IDS]);
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
@@ -242,6 +240,9 @@ export function App() {
   const [loadingNewOptions, setLoadingNewOptions] = useState(false);
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const selectedSkill = useRef<string | null>(null);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+  const [skillsDismissed, setSkillsDismissed] = useState(false);
   const [plusMenuOpen, setPlusMenuOpen] = useState(false);
   const [toolbarWidth, setToolbarWidth] = useState(720);
 
@@ -302,10 +303,6 @@ export function App() {
     saveLocale(localePref);
     document.documentElement.lang = locale;
   }, [localePref, locale]);
-
-  const cycleThemeMode = () => {
-    setThemeMode((prev) => (prev === 'system' ? 'light' : prev === 'light' ? 'dark' : 'system'));
-  };
 
   useEffect(() => {
     const el = composerToolbarRef.current;
@@ -847,11 +844,21 @@ export function App() {
     [sessions, selectedId],
   );
 
+  const composerAgent = activeSession?.agent ?? newAgent;
+  const skillQuery = /^(?:\$|\/skill:)([^\s]*)$/.exec(draft)?.[1];
+  const showSkills = skillsOpen || (!skillsDismissed && skillQuery !== undefined);
+  useEffect(() => {
+    selectedSkill.current = null;
+    setSkillsOpen(false);
+    setSkillsDismissed(true);
+  }, [selectedId, composerAgent, activeWorkspace]);
+
   const slashSuggestions = useMemo(() => {
     if (!draft.startsWith('/') || draft.includes(' ') || draft.includes('\n')) return [];
     const q = draft.toLowerCase();
-    return SLASH_COMMANDS.filter((item) => item.cmd.startsWith(q));
-  }, [draft]);
+    const commands = [...SLASH_COMMANDS, { cmd: '/skills', prompt: t(locale, 'skillsTitle') }];
+    return commands.filter((item) => item.cmd.startsWith(q));
+  }, [draft, locale]);
 
   const mentionSuggestions = useMemo(() => {
     if (slashSuggestions.length > 0) return [];
@@ -872,6 +879,11 @@ export function App() {
   }, []);
 
   const handleSelectSlashCommand = useCallback((item: { cmd: string; prompt: string }) => {
+    if (item.cmd === '/skills') {
+      setDraft('');
+      setSkillsOpen(true);
+      return;
+    }
     setDraft(`${item.prompt} `);
     setTimeout(() => composerTextareaRef.current?.focus(), 0);
   }, []);
@@ -1028,12 +1040,17 @@ export function App() {
   }, [client, activeSession, navigateToSession, refreshSessions]);
 
   const handleSend = async () => {
-    if (!client || (!draft.trim() && attachments.length === 0) || sending) return;
+    if (!client || (!draft.trim() && attachments.length === 0) || sending || isReadOnly) return;
+    if (draft.trim() === '/skills') {
+      setDraft('');
+      setSkillsOpen(true);
+      return;
+    }
     setSending(true);
     setErrorBanner(null);
     const rawText = draft.trim();
     const matchedSlash = SLASH_COMMANDS.find((item) => item.cmd === rawText.toLowerCase());
-    const text = matchedSlash ? matchedSlash.prompt : rawText;
+    const text = matchedSlash && selectedSkill.current !== rawText ? matchedSlash.prompt : rawText;
     const payloadAttachments = attachments.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
     const sentAttachmentIds = new Set(attachments.map((attachment) => attachment.id));
     try {
@@ -1205,16 +1222,19 @@ export function App() {
   const showInlineSecondary = inlineSecondaryCandidates.length > 0
     && (activeSession ? toolbarWidth >= 580 : toolbarWidth >= 680);
   const inlineSecondaryOptions = showInlineSecondary ? inlineSecondaryCandidates.slice(0, 1) : [];
-  const hasCollapsedControls = !showPermissionInline
-    || (!activeSession && workspaces.length > 0 && !showWorkspaceInline)
+  const hasCollapsedControls = (!activeSession && workspaces.length > 0 && !showWorkspaceInline)
     || (!activeSession && !showNewAgentInline)
     || (Boolean(activeSession) && !showActiveAgentInline)
     || inlineSecondaryOptions.length < secondaryConfigOptions.length;
   const handlePermissionChange = (mode: PermissionMode) => {
-    setNewPermission(mode);
-    if (client && activeSession) {
-      void client.setPermissionMode(activeSession.id, mode).then((r) => setActiveSession(r.session));
+    if (!activeSession) {
+      setNewPermission(mode);
+      return;
     }
+    if (!client) return;
+    void client.setPermissionMode(activeSession.id, mode)
+      .then(({ session }) => setActiveSession((current) => current?.id === session.id ? session : current))
+      .catch((error) => setErrorBanner(error.message));
   };
   const handleConfigOptionChange = (optionId: string, nextVal: string) => {
     if (activeSession) {
@@ -1237,12 +1257,6 @@ export function App() {
         }
   ));
 
-  const themeTitle = themeMode === 'system'
-    ? t(locale, 'themeSystem')
-    : themeMode === 'light'
-      ? t(locale, 'themeLight')
-      : t(locale, 'themeDark');
-
   return (
     <div className="app-shell">
       {/* Left Sidebar */}
@@ -1254,13 +1268,20 @@ export function App() {
             </button>
           </div>
 
-          <div className="sidebar-brand-row">
-            <div className="brand-title">
-              <img src={tokenflyLogo} alt="TokenFly" className="brand-logo" />
-              <span>TokenFly</span>
-            </div>
-            <button className="icon-btn" title={t(locale, 'searchSessions')} onClick={() => setSearchOpen((v) => !v)}>
-              <Search size={15} />
+          <div className="sidebar-actions">
+            <button className="nav-item" onClick={() => startNewChatIn()}>
+              <SquarePen size={16} />
+              <span>{t(locale, 'newChat')}</span>
+              <kbd>{window.tokenflyDesktop?.platform === 'darwin' ? '⌘N' : 'Ctrl N'}</kbd>
+            </button>
+            <button className={`icon-btn ${searchOpen ? 'active' : ''}`} title={t(locale, 'searchSessions')}
+              onClick={() => { setSearchOpen(!searchOpen); setSearchQuery(''); }}>
+              <Search size={16} />
+            </button>
+            <button className={`icon-btn ${inspectorOpen && inspectorTab === 'changes' ? 'active' : ''}`}
+              title={t(locale, 'codeReview')}
+              onClick={() => { setInspectorOpen(!inspectorOpen || inspectorTab !== 'changes'); setInspectorTab('changes'); }}>
+              <GitCompare size={16} />
             </button>
           </div>
 
@@ -1271,6 +1292,7 @@ export function App() {
                 ref={searchInputRef}
                 autoFocus
                 placeholder={t(locale, 'searchPlaceholder')}
+                onKeyDown={(e) => { if (e.key === 'Escape') { setSearchOpen(false); setSearchQuery(''); } }}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
               />
@@ -1278,29 +1300,6 @@ export function App() {
           )}
 
           <div className="sidebar-scroll">
-            <button
-              className={`nav-item ${selectedId === null ? 'active' : ''}`}
-              onClick={() => navigateToSession(null)}
-            >
-              <SquarePen size={15} />
-              <span>{t(locale, 'newChat')}</span>
-            </button>
-            <button className="nav-item" onClick={() => { setInspectorOpen(true); setInspectorTab('changes'); }}>
-              <GitCompare size={15} />
-              <span>{t(locale, 'codeReview')}</span>
-            </button>
-            <button className="nav-item" onClick={() => setNativeImportOpen(true)}>
-              <History size={15} />
-              <span>{t(locale, 'importCliNav')}</span>
-            </button>
-            <button className="nav-item" onClick={() => void handleOpenPairing()}>
-              <Smartphone size={15} />
-              <span>{t(locale, 'mobilePairing')}</span>
-              {relayStatus.connectedClients > 0 && (
-                <span className="pill-count">{relayStatus.connectedClients}</span>
-              )}
-            </button>
-
             {pinnedSessions.length > 0 && (
               <div className="pinned-section">
                 <div className="section-label">
@@ -1335,7 +1334,7 @@ export function App() {
                       <span className="session-row-title">{s.title}</span>
                     )}
                     <span className="session-status-indicator">
-                      <SessionStatusIcon status={s.status} locale={locale} />
+                      <SessionStatusIcon resumable={s.canAttemptResume} status={s.status} locale={locale} />
                     </span>
                     <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
                       <button
@@ -1468,7 +1467,7 @@ export function App() {
                               <span className="session-row-title">{s.title}</span>
                             )}
                             <span className="session-status-indicator">
-                              <SessionStatusIcon status={s.status} locale={locale} />
+                              <SessionStatusIcon resumable={s.canAttemptResume} status={s.status} locale={locale} />
                             </span>
                             <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
                               <button
@@ -1537,45 +1536,12 @@ export function App() {
           </div>
 
           <div className="sidebar-footer">
-            <div className="sidebar-device-info">
-              <span className="avatar-badge">{deviceName.slice(0, 2).toUpperCase()}</span>
-              <span className="sidebar-device-name">{deviceName}</span>
-            </div>
-            <div className="sidebar-footer-controls">
-              <div className="locale-select-wrap" title={t(locale, 'languageLabel')}>
-                <Globe size={12} />
-                <select
-                  className="locale-select"
-                  value={localePref}
-                  onChange={(e) => setLocalePref(e.target.value as LocalePreference)}
-                >
-                  {LOCALE_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>{opt.label}</option>
-                  ))}
-                </select>
-                <ChevronDown size={11} className="pill-chevron" />
-              </div>
-              <button className="icon-btn small" title={themeTitle} onClick={cycleThemeMode}>
-                <ThemeModeIcon mode={themeMode} size={13} />
-              </button>
-              <button
-                className="icon-btn small"
-                title={keepAwake ? t(locale, 'keepAwakeOn') : t(locale, 'keepAwakeOff')}
-                style={{ color: keepAwake ? 'var(--status-warning)' : 'var(--text-muted)' }}
-                onClick={() => {
-                  void window.tokenflyDesktop?.toggleKeepAwake().then(setKeepAwake);
-                }}
-              >
-                <Coffee size={13} />
-              </button>
-              <button
-                className="icon-btn small"
-                title={t(locale, 'settingsTitle')}
-                onClick={() => setSettingsOpen(true)}
-              >
-                <Settings size={13} />
-              </button>
-            </div>
+            <button className="sidebar-settings" title={t(locale, 'settingsTitle')} onClick={() => setSettingsOpen(true)}>
+              <img src={tokenflyLogo} alt="" className="brand-logo" />
+              <span className="sidebar-device-name" title={deviceName}>{deviceName}</span>
+              <Settings size={15} />
+              <span>{t(locale, 'settingsLabel')}</span>
+            </button>
           </div>
         </aside>
       )}
@@ -1653,8 +1619,9 @@ export function App() {
 
           <div className="topbar-right">
             <ConnectionBadge connected={Boolean(client)} locale={locale} />
-            <button className="icon-btn" title={t(locale, 'mobilePairing')} onClick={() => void handleOpenPairing()}>
+            <button className="icon-btn pairing-shortcut" title={t(locale, 'mobilePairing')} onClick={() => void handleOpenPairing()}>
               <QrCode size={16} />
+              {relayStatus.connectedClients > 0 && <span className="paired-dot" />}
             </button>
             <button
               className="icon-btn"
@@ -1877,7 +1844,22 @@ export function App() {
 
             {/* Floating Composer with Android-style Option Pills */}
             <div className="composer-wrap">
-              {(slashSuggestions.length > 0 || mentionSuggestions.length > 0) && (
+              {showSkills && client && activeWorkspace && (
+                <SkillPicker
+                  key={JSON.stringify([selectedId, composerAgent, activeWorkspace])}
+                  agent={composerAgent} workspace={activeWorkspace} sessionId={selectedId}
+                  client={client} locale={locale} query={skillsOpen ? undefined : skillQuery}
+                  textarea={composerTextareaRef}
+                  onDismiss={() => { setSkillsOpen(false); setSkillsDismissed(true); }}
+                  onSelect={(invocation) => {
+                    selectedSkill.current = invocation;
+                    setDraft(invocation + ' ' + (skillQuery === undefined ? draft : ''));
+                    setSkillsOpen(false);
+                    composerTextareaRef.current?.focus();
+                  }}
+                />
+              )}
+              {!showSkills && (slashSuggestions.length > 0 || mentionSuggestions.length > 0) && (
                 <div className="composer-autocomplete">
                   <div className="composer-autocomplete-hint">
                     {slashSuggestions.length > 0 ? t(locale, 'slashHint') : t(locale, 'mentionHint')}
@@ -1967,9 +1949,14 @@ export function App() {
                     agent: agentDisplayName(activeSession?.agent ?? newAgent),
                   })}
                   value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
+                  onChange={(e) => {
+                    if (!e.target.value.startsWith(selectedSkill.current ?? '')) selectedSkill.current = null;
+                    setSkillsDismissed(false);
+                    setDraft(e.target.value);
+                  }}
                   onPaste={handlePaste}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return;
                     if (e.key === 'Tab' && slashSuggestions.length > 0) {
                       e.preventDefault();
                       handleSelectSlashCommand(slashSuggestions[0]);
@@ -2037,6 +2024,16 @@ export function App() {
                             </span>
                           </button>
 
+                          <button type="button" className="composer-menu-item skills-button"
+                            disabled={!client || !activeWorkspace || isReadOnly}
+                            onClick={() => { setPlusMenuOpen(false); setSkillsOpen(true); }}>
+                            <span className="composer-menu-item-icon"><Puzzle size={15} /></span>
+                            <span className="composer-menu-item-text">
+                              <span className="composer-menu-item-title">{t(locale, 'skillsTitle')}</span>
+                              <span className="composer-menu-item-sub">{agentDisplayName(composerAgent)} · /skills</span>
+                            </span>
+                          </button>
+
                           {activeWorkspace && (
                             <>
                               <div className="composer-menu-divider" />
@@ -2062,28 +2059,6 @@ export function App() {
 
                           <div className="composer-menu-divider" />
                           <div className="composer-menu-section">{t(locale, 'modelsAndConfigs')}</div>
-
-                          {!showPermissionInline && (
-                            <div className="composer-menu-config-row">
-                              <span className="composer-menu-config-label">
-                                <PermissionModeIcon mode={currentPermission} size={14} />
-                                <span>{t(locale, 'permissionLabel')}</span>
-                              </span>
-                              <span className={`tf-pill-control ${currentPermission === 'full_access' ? 'danger-mode' : ''}`}>
-                                <select
-                                  className="inline-select"
-                                  value={currentPermission}
-                                  onChange={(e) => handlePermissionChange(e.target.value as PermissionMode)}
-                                >
-                                  <option value="default">{t(locale, 'permDefault')}</option>
-                                  <option value="auto_approve">{t(locale, 'permAutoApprove')}</option>
-                                  <option value="read_only">{t(locale, 'permReadOnly')}</option>
-                                  <option value="full_access">{t(locale, 'permFullAccess')}</option>
-                                </select>
-                                <ChevronDown size={12} className="pill-chevron" />
-                              </span>
-                            </div>
-                          )}
 
                           {!activeSession && workspaces.length > 0 && !showWorkspaceInline && (
                             <div className="composer-menu-config-row">
@@ -2164,22 +2139,11 @@ export function App() {
                       )}
                     </div>
 
-                    {showPermissionInline && (
-                      <span className={`tf-pill-control ${currentPermission === 'full_access' ? 'danger-mode' : ''}`}>
-                        <PermissionModeIcon mode={currentPermission} size={13} />
-                        <select
-                          className="inline-select"
-                          value={currentPermission}
-                          onChange={(e) => handlePermissionChange(e.target.value as PermissionMode)}
-                        >
-                          <option value="default">{t(locale, 'permDefault')}</option>
-                          <option value="auto_approve">{t(locale, 'permAutoApprove')}</option>
-                          <option value="read_only">{t(locale, 'permReadOnly')}</option>
-                          <option value="full_access">{t(locale, 'permFullAccess')}</option>
-                        </select>
-                        <ChevronDown size={12} className="pill-chevron" />
-                      </span>
-                    )}
+                    <PermissionPicker
+                      key={selectedId ?? 'new'}
+                      value={currentPermission} compact={!showPermissionInline}
+                      locale={locale} onChange={handlePermissionChange}
+                    />
 
                     {showWorkspaceInline && (
                       <span className="tf-pill-control">
@@ -2731,6 +2695,11 @@ export function App() {
 
       <SettingsModal
         open={settingsOpen}
+        themeMode={themeMode}
+        localePref={localePref}
+        onLocaleChange={setLocalePref}
+        onThemeChange={setThemeMode}
+        onImport={() => { setSettingsOpen(false); setNativeImportOpen(true); }}
         locale={locale}
         deviceName={deviceName}
         corePort={corePort}

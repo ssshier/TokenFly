@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveExternalAgentCommand } from '../../packages/core/src/agent-cli.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 
 const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
@@ -235,6 +236,31 @@ test('autoParkIdle frees the oldest idle slot and allows retrying pre-dispatch f
   await assert.rejects(manager.create('codex'), /已达到同时运行会话上限/);
   manager.cancel(second.id);
   manager.cancel(third.id);
+});
+
+test('OMP resolves an explicit binary or a Bun CLI from a minimal GUI PATH', { skip: process.platform === 'win32' }, async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'tokenfly-omp-'));
+  const bin = join(home, '.bun', 'bin');
+  const runtime = join(home, '.local', 'share', 'mise', 'installs', 'bun', 'latest', 'bin');
+  await mkdir(bin, { recursive: true });
+  await mkdir(runtime, { recursive: true });
+  const env = { HOME: home, PATH: '/usr/bin:/bin', OMP_TEST: 'passed' };
+  t.after(async () => { await rm(home, { recursive: true, force: true }); });
+  assert.deepEqual(resolveExternalAgentCommand('omp', { ...env, OMP_BIN: '/custom/omp' }), {
+    command: '/custom/omp', args: ['acp'],
+  });
+  await writeFile(join(bin, 'omp'), '#!/usr/bin/env bun\n', { mode: 0o755 });
+  await writeFile(join(runtime, 'bun'), [
+    '#!/bin/sh',
+    '[ "$2" = "acp" ] && [ "$OMP_TEST" = "passed" ] || exit 1',
+    'exec ' + JSON.stringify(process.execPath) + ' ' + JSON.stringify(fixture),
+  ].join('\n'), { mode: 0o755 });
+  const manager = new SessionManager({ workspace: home, env });
+  t.after(() => manager.close());
+  const session = await manager.create('omp');
+  manager.prompt(session.id, 'operation_omp', 'hello');
+  await until(() => manager.get(session.id).status === 'idle');
+  assert.equal(manager.get(session.id).timeline.find((item) => item.kind === 'assistant')?.text, '你好，完成。');
 });
 
 test('default codex and pi commands resolve workspace adapters without relying on PATH', async (t) => {

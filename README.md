@@ -4,7 +4,7 @@ TokenFly 让你在桌面或 Android 设备上使用工作电脑里的 Coding Age
 
 ## 能做什么
 
-- 在同一界面创建和管理 Codex CLI、OpenCode、Pi Agent 会话，查看流式回复、思考过程、工具调用和权限请求。
+- 在同一界面创建和管理 Codex CLI、OpenCode、Pi Agent 和 OMP（Oh My Pi）会话，查看流式回复、思考过程、工具调用和权限请求。
 - 扫码连接 Android，浏览工作区与 Git 变更、发送附件、管理配对设备；支持 0-RTT 中继鉴权、主机单连接多房间复用、Trickle ICE 直连升级与休眠/断线快速恢复。
 - 按 Agent 或目录分组会话，置顶、归档、同步近期原生会话，并按需加载较早的历史。
 - 桌面端渲染 Markdown 和代码高亮，支持复制代码、查看工作区文件、深浅主题，以及与移动端对齐的 `+` 操作菜单和单行自适应输入工具栏。
@@ -24,7 +24,7 @@ Agent 在工作电脑的系统用户权限下执行任务；TokenFly 的工作�
 
 桌面端首次启动会启动本机执行核心；没有保存中继账号时，本地使用不需要连接中继。中继管理员令牌属于服务端配置，工作电脑和手机不需要填写。配对、重连与故障排查见 [使用与配置](docs/user-guide.md)。
 
-macOS 安装包不内置 Codex 或 OpenCode 可执行文件；使用前请在工作电脑安装相应 Agent 并完成登录或配置凭据。
+macOS 安装包不内置 Codex、OpenCode 或 OMP 可执行文件。使用前请在工作电脑安装相应 Agent 并完成登录或配置凭据。
 
 ### 从源码运行桌面端
 
@@ -38,7 +38,7 @@ npm --prefix apps/desktop ci
 npm --prefix apps/desktop run dev
 ```
 
-Codex 和 Pi 的适配器由项目依赖提供；OpenCode 需自行安装。使用具体模型前，还需在工作电脑配置对应 Agent 的登录或服务商凭据。
+Codex 和 Pi 的适配器由项目依赖提供。OpenCode 和 [OMP](https://github.com/can1357/oh-my-pi) 使用本机安装的 CLI。使用具体模型前，还需在工作电脑配置对应 Agent 的登录或服务商凭据。
 
 ### 使用 CLI
 
@@ -80,6 +80,7 @@ macOS 安装包、Android 签名、模拟器仪器测试及测试专用中继的
 | 文档 | 内容 |
 | --- | --- |
 | [使用与配置](docs/user-guide.md) | 桌面、CLI、手机配对、工作区、常见问题 |
+| [桌面端设计规范](docs/design-guidelines.md) | 字体与主题、选择框留白、侧栏、输入区、弹出菜单和验收方法 |
 | [开发、构建与测试](docs/development.md) | 环境要求、各平台构建、签名、自动化与图标 |
 | [认证中继与部署](docs/relay-development.md) | 账号、接口、Docker Compose、反向代理和升级备份 |
 | [会话历史与同步](docs/session-history-sync.md) | 当前同步协议、缓存、导入和实现边界 |

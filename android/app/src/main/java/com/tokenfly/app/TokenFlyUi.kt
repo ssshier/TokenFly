@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -164,7 +165,25 @@ internal fun agentLabel(agent: String): String = when (agent) {
     "codex" -> "Codex CLI"
     "opencode" -> "OpenCode"
     "pi" -> "Pi Agent"
+    "omp" -> "OMP"
     else -> agent
+}
+
+@Composable
+internal fun AgentIcon(agent: String, modifier: Modifier = Modifier.size(18.dp), tint: Color = LocalTokenFlyColors.current.ink) {
+    val resource = when (agent) {
+        "codex" -> R.drawable.agent_codex
+        "opencode" -> R.drawable.agent_opencode
+        "pi" -> R.drawable.agent_pi
+        "omp" -> R.drawable.agent_omp
+        else -> R.drawable.lucide_bot
+    }
+    Icon(
+        painter = painterResource(resource),
+        contentDescription = null,
+        modifier = modifier,
+        tint = if (agent == "codex") Color.Unspecified else tint,
+    )
 }
 
 internal fun sessionStatusLabel(session: Session): String =
@@ -320,24 +339,28 @@ internal fun TokenFlyOptionPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    leading: (@Composable (Color) -> Unit)? = null,
 ) {
     val colors = LocalTokenFlyColors.current
-    Box(
+    val contentColor = when {
+        !enabled -> colors.faint
+        selected -> colors.onPrimaryAction
+        else -> colors.inkSoft
+    }
+    Row(
         modifier = modifier
             .clip(CircleShape)
             .background(if (selected) colors.primaryAction else colors.subtle)
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { this.selected = selected }
             .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        leading?.invoke(contentColor)
         Text(
             text = label,
-            color = when {
-                !enabled -> colors.faint
-                selected -> colors.onPrimaryAction
-                else -> colors.inkSoft
-            },
+            color = contentColor,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

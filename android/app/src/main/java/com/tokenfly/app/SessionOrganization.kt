@@ -28,7 +28,9 @@ internal data class SessionGroup(
     val sessions: List<Session> = emptyList(),
 )
 
-private val AGENT_ORDER = mapOf("codex" to 0, "opencode" to 1, "pi" to 2)
+internal val AGENT_IDS = listOf("codex", "opencode", "pi", "omp")
+internal val NEW_SESSION_AGENTS = AGENT_IDS.sortedBy { it != "opencode" }
+private val AGENT_ORDER = AGENT_IDS.withIndex().associate { it.value to it.index }
 
 internal fun workspaceShortTitle(path: String): String =
     path.trimEnd('/', '\\').substringAfterLast('/').substringAfterLast('\\').ifBlank { tr(R.string.ui_default_working_directory_3d80c4) }

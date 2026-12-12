@@ -18,7 +18,12 @@ test('supports registered multi-workspace selection and runtime model/thinking c
   const manager = new SessionManager({
     workspace: wsA,
     workspaces: [wsB],
-    commands: { codex: { command: process.execPath, args: [fixture] }, pi: { command: process.execPath, args: [fixture] } },
+    maxSessions: 3,
+    commands: {
+      codex: { command: process.execPath, args: [fixture] },
+      pi: { command: process.execPath, args: [fixture] },
+      omp: { command: process.execPath, args: [fixture] },
+    },
   });
   t.after(() => {
     manager.close();
@@ -45,6 +50,12 @@ test('supports registered multi-workspace selection and runtime model/thinking c
   const pi = await call('sessions.create', { agent: 'pi', operationId: 'op_create_pi_01', workspace: wsA });
   assert.equal(pi.ok, true);
   assert.equal((pi.result as { session: { agent: string } }).session.agent, 'pi');
+
+  assert.ok((hello.result as { agents: string[] }).agents.includes('omp'));
+  assert.equal((await call('agents.options', { agent: 'omp', workspace: wsA })).ok, true);
+  const omp = await call('sessions.create', { agent: 'omp', operationId: 'op_create_omp_01', workspace: wsA });
+  assert.equal(omp.ok, true);
+  assert.equal((omp.result as { session: { agent: string } }).session.agent, 'omp');
 
   const probed = await call('agents.options', { agent: 'codex', workspace: wsB });
   assert.equal(probed.ok, true);

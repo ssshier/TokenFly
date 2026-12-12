@@ -165,6 +165,7 @@ export function NativeImportModal({
                 className={`group-mode-btn ${agentFilter === agent ? 'active' : ''}`}
                 onClick={() => setAgentFilter(agent)}
               >
+                <AgentIcon agent={agent} size={12} />
                 {agentDisplayName(agent)}
               </button>
             ))}

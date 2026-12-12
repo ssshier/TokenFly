@@ -178,6 +178,7 @@ test('discovers and imports only native sessions active within 30 days in regist
       opencode: { command: process.execPath, args: [fixture, 'support-list'] },
       codex: { command: process.execPath, args: [fixture] },
       pi: { command: process.execPath, args: [fixture] },
+      omp: { command: process.execPath, args: [fixture] },
     },
   });
   t.after(() => manager.close());
@@ -248,6 +249,7 @@ test('supports one-click batch import of recent native sessions without exceedin
       opencode: { command: process.execPath, args: [fixture, 'support-list'] },
       codex: { command: process.execPath, args: [fixture, 'support-list'] },
       pi: { command: process.execPath, args: [fixture] },
+      omp: { command: process.execPath, args: [fixture] },
     },
   });
   t.after(() => manager.close());

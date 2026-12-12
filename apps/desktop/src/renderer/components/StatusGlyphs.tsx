@@ -1,7 +1,5 @@
 import {
   AlertTriangle,
-  Check,
-  Code2,
   Cpu,
   Hand,
   Lock,
@@ -9,11 +7,14 @@ import {
   Moon,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Sun,
-  Terminal,
   X,
 } from 'lucide-react';
+import { isAgentKind } from '../../../../../packages/protocol/src/agents';
+import codex from '../assets/agents/codex-color.svg';
+import opencode from '../assets/agents/opencode.svg';
+import pi from '../assets/agents/pi.svg';
+import omp from '../assets/agents/omp.svg';
 import { t, type ResolvedLocale } from '../i18n';
 import type { AgentKind, PermissionMode, SessionSummary } from '../types';
 
@@ -50,9 +51,11 @@ export function RunningStatusGlyph({ size = 15, title }: { size?: number; title?
  */
 export function SessionStatusIcon({
   status,
+  resumable,
   locale,
 }: {
   status: SessionSummary['status'];
+  resumable?: boolean;
   locale: ResolvedLocale;
 }) {
   if (status === 'starting' || status === 'dispatching' || status === 'running') {
@@ -75,6 +78,9 @@ export function SessionStatusIcon({
       </span>
     );
   }
+  if (status === 'failed' && resumable) {
+    return <span className="resumable-dot" title={t(locale, 'resumeSession')} />;
+  }
   if (status === 'failed' || status === 'unknown') {
     const label = status === 'failed' ? t(locale, 'statusFailed') : t(locale, 'statusUnknown');
     return (
@@ -91,12 +97,7 @@ export function SessionStatusIcon({
       </span>
     );
   }
-  const idleLabel = t(locale, 'statusIdle');
-  return (
-    <span className="status-icon muted" title={idleLabel}>
-      <Check size={14} />
-    </span>
-  );
+  return null;
 }
 
 /**
@@ -151,20 +152,20 @@ export function ThemeModeIcon({ mode, size = 14 }: { mode: ThemeMode; size?: num
   }
 }
 
-/**
- * Distinct agent glyph matching Android agent categories.
- */
-export function AgentIcon({ agent, size = 13 }: { agent: AgentKind | string; size?: number }) {
-  switch (agent) {
-    case 'codex':
-      return <Terminal size={size} className="agent-glyph agent-codex" />;
-    case 'opencode':
-      return <Code2 size={size} className="agent-glyph agent-opencode" />;
-    case 'pi':
-      return <Sparkles size={size} className="agent-glyph agent-pi" />;
-    default:
-      return <Cpu size={size} className="agent-glyph" />;
-  }
+const agentLogos: Record<AgentKind, string> = { codex, opencode, pi, omp };
+
+export function AgentIcon({ agent, size = 13 }: { agent: string; size?: number }) {
+  if (!isAgentKind(agent)) return <Cpu size={size} className="agent-glyph" />;
+  return (
+    <img
+      className={agent === 'codex' ? 'agent-glyph' : 'agent-glyph monochrome'}
+      src={agentLogos[agent]}
+      width={size}
+      height={size}
+      alt=""
+      draggable={false}
+    />
+  );
 }
 
 export function ConfigOptionIcon({ category, id, size = 13 }: { category?: string; id: string; size?: number }) {

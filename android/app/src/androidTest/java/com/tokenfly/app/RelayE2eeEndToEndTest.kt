@@ -147,6 +147,8 @@ class RelayE2eeEndToEndTest {
             pinned = pairJob.await()
 
             assertEquals("hello from remote workspace", client.file("README.txt"))
+            assertTrue("omp" in client.deviceInfo().agents)
+            assertTrue(client.agentOptions("omp").any { it.id == "model" })
             val created = client.create("codex", "android_create_$operationSuffix")
             createdSessionId = created.id
             assertEquals("idle", created.status)

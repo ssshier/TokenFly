@@ -1,4 +1,5 @@
-export type AgentKind = 'codex' | 'opencode' | 'pi';
+import type { AgentKind } from '../../../../packages/protocol/src/agents';
+export type { AgentKind };
 export type SessionStatus =
   | 'starting'
   | 'idle'

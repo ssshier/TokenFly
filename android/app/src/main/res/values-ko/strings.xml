@@ -299,8 +299,8 @@
     <string name="ui_pair_a_new_work_pc_28514a" formatted="false">PC 페어링</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">페어링 추가 QR 코드 스캔 새 장치 PC QR 코드</string>
     <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">기록 동기화</string>
-    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · 작업 공간</string>
-    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">동기화 기록 외부 세션 opencode codex pi 가져오기 30일</string>
+    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · OMP · 작업 공간</string>
+    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">동기화 기록 외부 세션 opencode codex pi omp 가져오기 30일</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">테마</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">외관 테마 어두운 빛 따르기 시스템 밤</string>
     <string name="ui_current_topic_f2d1bb">현재 주제: %1$s</string>

@@ -299,8 +299,8 @@
     <string name="ui_pair_a_new_work_pc_28514a" formatted="false">配对新设备</string>
     <string name="ui_pair_add_scan_qr_code_new_device_pc_qr_efd51c" formatted="false">配对 添加 扫码 新设备 pc 二维码</string>
     <string name="ui_synchronize_external_sessions_in_the_l_f28772" formatted="false">同步历史会话</string>
-    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · 工作区</string>
-    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同步 历史 外部 会话 opencode codex pi 导入 30天</string>
+    <string name="ui_opencode_codex_pi_workspace_ccd882" formatted="false">OpenCode · Codex · Pi · OMP · 工作区</string>
+    <string name="ui_sync_history_external_session_opencode_d2cfe2" formatted="false">同步 历史 外部 会话 opencode codex pi omp 导入 30天</string>
     <string name="ui_appearance_theme_d32fff" formatted="false">外观</string>
     <string name="ui_appearance_theme_dark_light_follow_sys_294fd1" formatted="false">外观 主题 深色 浅色 跟随系统 夜间</string>
     <string name="ui_current_topic_f2d1bb">当前主题：%1$s</string>
