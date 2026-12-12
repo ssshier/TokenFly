@@ -847,6 +847,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           deviceId: challenge.deviceId,
           deviceRole: challenge.deviceRole,
           label: challenge.label,
+          allowReactivate: Boolean(challenge.pairingGrantHash || regAuth.kind === 'server_admin'),
         });
         if (challenge.pairingGrantHash) {
           pairingGrants.delete(challenge.pairingGrantHash);

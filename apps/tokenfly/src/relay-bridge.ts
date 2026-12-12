@@ -6,6 +6,7 @@ import WebSocket from 'ws';
 import type { AgentKind, PermissionMode, PromptAttachment, SessionManager } from '../../../packages/core/src/sessions.ts';
 import { AGENT_IDS } from '../../../packages/protocol/src/agents.ts';
 import {
+  PairingConfirmationError,
   PairingManager,
   encodePairingQrUri,
   type DaemonE2eeSession,
@@ -867,8 +868,13 @@ export class DaemonRelayBridge {
 
       if (result.pendingPairing) {
         if (entry.autoApprove && result.pendingPairing.inviteId === entry.inviteId) {
-          this.confirmPairing(entry, result.pendingPairing);
-          this.onLog?.('Device paired successfully.');
+          try {
+            this.confirmPairing(entry, result.pendingPairing);
+            this.onLog?.('Device paired successfully.');
+          } catch (error) {
+            this.onLog?.(`Pairing confirmation failed on room ${entry.roomId}: ${error instanceof Error ? error.message : 'Pairing rejected'}`);
+          }
+          return;
         } else if (entry.autoApprove) {
           this.sendRoomFrames(entry, result.pendingPairing.reject('Pairing invite does not match this room'));
           this.resetRoomOnError(entry, 'Pairing invite mismatch');
@@ -1034,6 +1040,28 @@ export class DaemonRelayBridge {
     direct.peer?.close();
   }
 
+  private confirmPairing(entry: RoomEntry, pending: PendingPairing): PairedClientRecord {
+    const previousRoomId = this.pairing.listClients().find((client) => client.clientId === pending.clientId)?.roomId;
+    try {
+      const { record, outgoing } = pending.confirm();
+      if (previousRoomId && previousRoomId !== record.roomId && previousRoomId !== entry.roomId) {
+        this.closeRoom(previousRoomId);
+      }
+      if (this.isRoomTransportOpen(entry)) {
+        this.sendRoomFrames(entry, outgoing);
+      }
+      // Start listening on the newly paired client's dedicated reconnect room immediately.
+      this.ensureRoom(record.roomId, 'reconnect');
+      return record;
+    } catch (error) {
+      if (error instanceof PairingConfirmationError && error.outgoing.length > 0 && this.isRoomTransportOpen(entry)) {
+        this.sendRoomFrames(entry, error.outgoing);
+      }
+      this.resetRoomOnError(entry, error instanceof Error ? error.message : 'Pairing confirmation failed');
+      throw error;
+    }
+  }
+
   private registerPendingPairing(entry: RoomEntry, pending: PendingPairing): void {
     const hostPending: HostPendingPairing = {
       pendingId: pending.pendingId,
@@ -1044,13 +1072,7 @@ export class DaemonRelayBridge {
       expiresAt: pending.expiresAt,
       accept: () => {
         this.pendingApprovals.delete(pending.pendingId);
-        const { record, outgoing } = pending.confirm();
-        if (this.isRoomTransportOpen(entry)) {
-          this.sendRoomFrames(entry, outgoing);
-        }
-        // Start listening on the newly paired client's dedicated reconnect room immediately.
-        this.ensureRoom(record.roomId, 'reconnect');
-        return record;
+        return this.confirmPairing(entry, pending);
       },
       reject: (reason?: string) => {
         this.pendingApprovals.delete(pending.pendingId);

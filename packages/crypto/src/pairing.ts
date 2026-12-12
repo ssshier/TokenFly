@@ -99,6 +99,16 @@ export interface PendingPairing {
   reject(reason?: string): Buffer[];
 }
 
+export class PairingConfirmationError extends Error {
+  readonly outgoing: Buffer[];
+
+  constructor(message: string, outgoing: Buffer[] = []) {
+    super(message);
+    this.name = 'PairingConfirmationError';
+    this.outgoing = outgoing;
+  }
+}
+
 export interface PairingStoreOptions {
   directory?: string;
   now?: () => number;
@@ -788,8 +798,17 @@ export class DaemonE2eeSession {
       });
       return { record, outgoing };
     } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Pairing confirmation failed';
+      let outgoing: Buffer[] = [];
+      if (this.transport) {
+        try {
+          outgoing = this.sealControl({ type: 'pair_rejected', reason });
+        } catch {
+          outgoing = [];
+        }
+      }
       this.close();
-      throw error;
+      throw new PairingConfirmationError(reason, outgoing);
     }
   }
 

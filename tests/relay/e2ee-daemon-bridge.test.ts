@@ -455,3 +455,125 @@ test('runs full ACP session, workspace read, reconnect, and revocation over E2EE
   await assert.rejects(rejectedClient.waitForAuthorized());
   rejectedClient.close();
 });
+
+test('re-pairs a revoked phone via one-scan QR while keeping old room invalid and surfacing key-mismatch errors', async (t) => {
+  const workspaceDir = await mkdtemp(join(tmpdir(), 'tokenfly-repair-ws-'));
+  const manager = new SessionManager({ workspace: workspaceDir });
+  const adminToken = 'd'.repeat(64);
+  const relay = createAuthenticatedDevelopmentRelay({ adminToken });
+  relay.server.listen(0, '127.0.0.1');
+  await once(relay.server, 'listening');
+  const addr = relay.server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  const relayUrl = `http://127.0.0.1:${addr.port}`;
+
+  const daemonIdentity = loadOrCreateDaemonIdentity({ allowEphemeral: true });
+  const pairingStore = new PairingStore();
+  const pairing = new PairingManager({ deviceId: daemonIdentity.deviceId, keyPair: daemonIdentity.keyPair, store: pairingStore });
+  const daemonRouting = RelayRoutingIdentity.temporary();
+  const daemonRelayClient = new AuthenticatedDevelopmentRelayClient(relayUrl, relay.relayId, daemonRouting);
+  await daemonRelayClient.register(adminToken);
+
+  const bridge = new DaemonRelayBridge({
+    manager,
+    pairing,
+    relayClient: daemonRelayClient,
+    reconnectBaseMs: 25,
+  });
+  bridge.start();
+
+  t.after(async () => {
+    bridge.close();
+    pairing.close();
+    pairingStore.close();
+    manager.close();
+    await relay.close();
+    await rm(workspaceDir, { recursive: true, force: true });
+  });
+
+  const clientRouting = RelayRoutingIdentity.temporary();
+  const clientRelay = new AuthenticatedDevelopmentRelayClient(relayUrl, relay.relayId, clientRouting);
+  const clientKeys = generateX25519KeyPair();
+  const clientId = randomBytes(16).toString('hex');
+
+  // 1. Initial one-scan pairing succeeds via auto-approve confirmPairing().
+  const firstInvite = await bridge.createOneScanPairingInvite(adminToken);
+  assert.ok(firstInvite.qr.enrollmentToken);
+  await clientRelay.register(firstInvite.qr.enrollmentToken);
+  const firstE2ee = new ClientE2eeSession({
+    mode: 'pairing',
+    qr: firstInvite.qr,
+    clientKeyPair: clientKeys,
+    clientId,
+    clientName: 'Pixel 9',
+    routingEndpointId: clientRouting.endpointId,
+  });
+  const firstClient = new TestRemoteRpcClient(await clientRelay.connect(firstInvite.qr.roomId, 'b'), firstE2ee);
+  await firstClient.waitForAuthorized();
+  const firstRoomId = firstE2ee.getRoomId()!;
+  const pinnedDaemonKey = firstE2ee.getDaemonPublicKey()!;
+  firstClient.close();
+
+  // 2. Revoke BOTH Daemon pairing AND Relay routing endpoint.
+  assert.equal(bridge.revokeClient(clientId).revoked, true);
+  await daemonRelayClient.revokeEndpoint(adminToken, clientRouting.endpointId);
+
+  // 3. Re-pair the SAME phone identity using a fresh one-scan QR invite.
+  const secondInvite = await bridge.createOneScanPairingInvite(adminToken);
+  assert.ok(secondInvite.qr.enrollmentToken);
+  await clientRelay.register(secondInvite.qr.enrollmentToken);
+  const secondE2ee = new ClientE2eeSession({
+    mode: 'pairing',
+    qr: secondInvite.qr,
+    clientKeyPair: clientKeys,
+    clientId,
+    clientName: 'Pixel 9',
+    routingEndpointId: clientRouting.endpointId,
+  });
+  const secondClient = new TestRemoteRpcClient(await clientRelay.connect(secondInvite.qr.roomId, 'b'), secondE2ee);
+  await secondClient.waitForAuthorized();
+  const secondRoomId = secondE2ee.getRoomId()!;
+  assert.notEqual(secondRoomId, firstRoomId);
+  secondClient.close();
+
+  // 4. Reconnect works on the new room, while the old room remains permanently invalid.
+  const newReconnectE2ee = new ClientE2eeSession({
+    mode: 'reconnect',
+    deviceId: daemonIdentity.deviceId,
+    pinnedDaemonPublicKey: pinnedDaemonKey,
+    clientKeyPair: clientKeys,
+  });
+  const newReconnect = new TestRemoteRpcClient(await clientRelay.connect(secondRoomId, 'b'), newReconnectE2ee);
+  await newReconnect.waitForAuthorized();
+  const hello = await newReconnect.call<{ deviceId: string }>('system.hello');
+  assert.equal(hello.deviceId, daemonIdentity.deviceId);
+  newReconnect.close();
+
+  const oldReconnectE2ee = new ClientE2eeSession({
+    mode: 'reconnect',
+    deviceId: daemonIdentity.deviceId,
+    pinnedDaemonPublicKey: pinnedDaemonKey,
+    clientKeyPair: clientKeys,
+  });
+  const oldReconnect = new TestRemoteRpcClient(await clientRelay.connect(firstRoomId, 'b'), oldReconnectE2ee, 500);
+  await assert.rejects(oldReconnect.waitForAuthorized());
+  oldReconnect.close();
+
+  // 5. A spoofed phone with the same clientId but different E2EE key receives an explicit pair_rejected error.
+  const spoofInvite = await bridge.createOneScanPairingInvite(adminToken);
+  assert.ok(spoofInvite.qr.enrollmentToken);
+  const spoofRouting = RelayRoutingIdentity.temporary();
+  const spoofRelay = new AuthenticatedDevelopmentRelayClient(relayUrl, relay.relayId, spoofRouting);
+  await spoofRelay.register(spoofInvite.qr.enrollmentToken);
+  const spoofE2ee = new ClientE2eeSession({
+    mode: 'pairing',
+    qr: spoofInvite.qr,
+    clientKeyPair: generateX25519KeyPair(),
+    clientId,
+    clientName: 'Spoofed Phone',
+    routingEndpointId: spoofRouting.endpointId,
+  });
+  const spoofClient = new TestRemoteRpcClient(await spoofRelay.connect(spoofInvite.qr.roomId, 'b'), spoofE2ee, 2_000);
+  await assert.rejects(spoofClient.waitForAuthorized(), /different E2EE public key/i);
+  spoofClient.close();
+});

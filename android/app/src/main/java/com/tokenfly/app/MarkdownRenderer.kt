@@ -366,9 +366,10 @@ internal fun SafeMarkdownText(
             sanitized
         }
     }
-    // Retain previously parsed markdown state while re-parsing incremental streaming updates
-    // so tokens render smoothly without flashing blank between chunks.
-    val markdownState = rememberMarkdownState(safeContent, retainState = true)
+    // Parse synchronously on initial composition while retaining previous state during streaming
+    // updates so LazyColumn measures real message heights on frame 1 instead of 0dp (preventing
+    // mid-list flashes and scroll jumps when returning to a session).
+    val markdownState = rememberMarkdownState(safeContent, retainState = true, immediate = true)
 
     val mdColors = markdownColor(
         text = colors.inkSoft,

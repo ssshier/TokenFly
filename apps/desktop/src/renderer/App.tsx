@@ -1978,18 +1978,33 @@ export function App() {
                     <div style={{ display: 'flex', gap: 6 }}>
                       <button
                         className="btn-primary"
-                        onClick={() => void client.acceptPairing(p.pendingId).then(() => {
-                          setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
-                          return client.listClients().then((r) => setPairedClients(r.clients));
-                        })}
+                        onClick={() => {
+                          setRelayError(null);
+                          void client.acceptPairing(p.pendingId)
+                            .then(() => {
+                              setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
+                              return client.listClients().then((r) => setPairedClients(r.clients));
+                            })
+                            .catch((err) => {
+                              setRelayError(err instanceof Error ? err.message : 'Failed to accept pairing');
+                              void client.listPendingPairings().then((r) => setPendingPairings(r.pending)).catch(() => {});
+                            });
+                        }}
                       >
                         {t(locale, 'allow')}
                       </button>
                       <button
                         className="btn-secondary"
-                        onClick={() => void client.rejectPairing(p.pendingId).then(() => {
-                          setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
-                        })}
+                        onClick={() => {
+                          setRelayError(null);
+                          void client.rejectPairing(p.pendingId)
+                            .then(() => {
+                              setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
+                            })
+                            .catch((err) => {
+                              setRelayError(err instanceof Error ? err.message : 'Failed to reject pairing');
+                            });
+                        }}
                       >
                         {t(locale, 'reject')}
                       </button>
@@ -2008,7 +2023,14 @@ export function App() {
                     {!c.revokedAt && (
                       <button
                         className="btn-secondary"
-                        onClick={() => void client.revokeClient(c.clientId).then(() => client.listClients().then((r) => setPairedClients(r.clients)))}
+                        onClick={() => {
+                          setRelayError(null);
+                          void client.revokeClient(c.clientId)
+                            .then(() => client.listClients().then((r) => setPairedClients(r.clients)))
+                            .catch((err) => {
+                              setRelayError(err instanceof Error ? err.message : 'Failed to revoke device');
+                            });
+                        }}
                       >
                         {t(locale, 'revoke')}
                       </button>

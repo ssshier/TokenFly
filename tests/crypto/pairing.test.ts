@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   ClientE2eeSession,
+  PairingConfirmationError,
   PairingManager,
   PairingStore,
   encodeCompactPairingQrUri,
@@ -259,5 +260,82 @@ test('aborts before message 3 when daemon fingerprint or pinned key mismatches',
 
   realManager.close();
   rogueManager.close();
+  store.close();
+});
+
+test('allows revoked identity to re-pair with fresh invite, rotates room, and sends pair_rejected on key mismatch', () => {
+  const daemon = loadOrCreateDaemonIdentity({ allowEphemeral: true });
+  const store = new PairingStore();
+  const manager = new PairingManager({ deviceId: daemon.deviceId, keyPair: daemon.keyPair, store });
+  const clientKeys = generateX25519KeyPair();
+  const clientId = randomBytes(16).toString('hex');
+
+  const runPairing = (qr: ReturnType<typeof manager.createInvite>['qr'], keyPair: typeof clientKeys, name: string) => {
+    const client = new ClientE2eeSession({ mode: 'pairing', qr, clientKeyPair: keyPair, clientId, clientName: name });
+    const daemonSession = manager.openSession('pairing');
+    const step2 = client.receiveFrame(daemonSession.receiveFrame(client.start()).outgoing[0]);
+    let pending: ReturnType<typeof daemonSession.getPendingPairing> = null;
+    for (const frame of step2.outgoing) {
+      const res = daemonSession.receiveFrame(frame);
+      if (res.pendingPairing) pending = res.pendingPairing;
+    }
+    assert.ok(pending);
+    return { client, daemonSession, pending };
+  };
+
+  // Initial pairing
+  const first = runPairing(manager.createInvite({ relayUrl: 'wss://relay.example.com/ws' }).qr, clientKeys, 'Pixel 9');
+  const firstConfirmed = first.pending.confirm();
+  for (const frame of firstConfirmed.outgoing) first.client.receiveFrame(frame);
+  const oldRoomId = firstConfirmed.record.roomId;
+  const pinnedDaemonKey = first.client.getDaemonPublicKey()!;
+
+  // Revoke client
+  const revoked = manager.revokeClient(clientId);
+  assert.equal(revoked.revoked, true);
+  assert.equal(first.daemonSession.getPhase(), 'closed');
+
+  // Re-pair same clientId + same E2EE public key with a fresh invite -> succeeds & rotates room
+  const second = runPairing(manager.createInvite({ relayUrl: 'wss://relay.example.com/ws' }).qr, clientKeys, 'Pixel 9 Re-paired');
+  const secondConfirmed = second.pending.confirm();
+  assert.notEqual(secondConfirmed.record.roomId, oldRoomId);
+  for (const frame of secondConfirmed.outgoing) second.client.receiveFrame(frame);
+  assert.equal(second.client.getPhase(), 'authorized');
+
+  // Old room remains permanently invalid even after re-pairing
+  const oldRoomClient = new ClientE2eeSession({ mode: 'reconnect', deviceId: daemon.deviceId, pinnedDaemonPublicKey: pinnedDaemonKey, clientKeyPair: clientKeys });
+  const oldRoomDaemon = manager.openSession('reconnect', undefined, oldRoomId);
+  const oldStep2 = oldRoomClient.receiveFrame(oldRoomDaemon.receiveFrame(oldRoomClient.start()).outgoing[0]);
+  assert.throws(() => oldRoomDaemon.receiveFrame(oldStep2.outgoing[0]), /does not match this room/i);
+
+  // New room reconnects cleanly
+  const newRoomClient = new ClientE2eeSession({ mode: 'reconnect', deviceId: daemon.deviceId, pinnedDaemonPublicKey: pinnedDaemonKey, clientKeyPair: clientKeys });
+  const newRoomDaemon = manager.openSession('reconnect', undefined, secondConfirmed.record.roomId);
+  const newStep2 = newRoomClient.receiveFrame(newRoomDaemon.receiveFrame(newRoomClient.start()).outgoing[0]);
+  const newStep3 = newRoomDaemon.receiveFrame(newStep2.outgoing[0]);
+  for (const frame of newStep3.outgoing) newRoomClient.receiveFrame(frame);
+  assert.equal(newRoomClient.getPhase(), 'authorized');
+
+  // Spoofed device with same clientId + different E2EE key -> throws PairingConfirmationError with encrypted pair_rejected
+  const spoof = runPairing(manager.createInvite({ relayUrl: 'wss://relay.example.com/ws' }).qr, generateX25519KeyPair(), 'Spoofed Phone');
+  let caught: unknown;
+  try {
+    spoof.pending.confirm();
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof PairingConfirmationError);
+  assert.match(caught.message, /different E2EE public key/i);
+  assert.ok(caught.outgoing.length > 0);
+  assert.throws(() => {
+    for (const frame of caught.outgoing) spoof.client.receiveFrame(frame);
+  }, /different E2EE public key/i);
+
+  first.client.close();
+  second.client.close();
+  oldRoomClient.close();
+  newRoomClient.close();
+  spoof.client.close();
+  manager.close();
   store.close();
 });

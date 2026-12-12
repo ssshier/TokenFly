@@ -76,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
+private var lastMeasuredBottomDockHeightPx = 0
+
 @Composable
 internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyViewModel) {
     val colors = LocalTokenFlyColors.current
@@ -100,7 +102,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         }
     }
     val userDragging by listState.interactionSource.collectIsDraggedAsState()
-    var bottomDockHeightPx by remember(session.id) { mutableIntStateOf(0) }
+    var bottomDockHeightPx by remember(session.id) { mutableIntStateOf(lastMeasuredBottomDockHeightPx) }
     var seenCount by remember(session.id) { mutableIntStateOf(session.timeline.size) }
     var followTail by remember(session.id) { mutableStateOf(savedAnchor == null) }
     var scrollingToTail by remember(session.id) { mutableStateOf(false) }
@@ -332,7 +334,10 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onSizeChanged { bottomDockHeightPx = it.height },
+                        .onSizeChanged {
+                            bottomDockHeightPx = it.height
+                            if (it.height > 0) lastMeasuredBottomDockHeightPx = it.height
+                        },
                 ) {
                     if (session.approvals.isNotEmpty()) {
                         if (keyboardVisible) {

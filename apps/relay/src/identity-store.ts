@@ -474,7 +474,7 @@ export class RelayIdentityStore {
   register(
     id: string,
     publicKey: Buffer,
-    meta: { accountId?: string; label?: string; deviceId?: string; deviceRole?: DeviceRole } = {},
+    meta: { accountId?: string; label?: string; deviceId?: string; deviceRole?: DeviceRole; allowReactivate?: boolean } = {},
   ): 'created' | 'existing' {
     if (!HEX_16.test(id) || publicKey.length !== 65 || publicKey[0] !== 4) throw new Error('Invalid endpoint');
     const cleanLabel = (meta.label ?? '').trim().slice(0, 64);
@@ -487,7 +487,9 @@ export class RelayIdentityStore {
       if (meta.accountId && existing.accountId && existing.accountId !== meta.accountId) {
         throw new Error('Endpoint owned by another account');
       }
-      const canReactivate = Boolean(meta.accountId && existing.accountId === meta.accountId);
+      const canReactivate = Boolean(
+        meta.allowReactivate || (meta.accountId && existing.accountId === meta.accountId),
+      );
       if (existing.revoked && !canReactivate) throw new Error('Endpoint unavailable');
       this.database.prepare(`
         UPDATE endpoints
