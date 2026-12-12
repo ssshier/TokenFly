@@ -4,7 +4,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { createAuthenticatedDevelopmentRelay } from '../../apps/relay/src/authenticated.ts';
-import { AuthenticatedDevelopmentRelayClient, RelayRoutingIdentity } from '../../packages/relay-client/src/client.ts';
+import { AuthenticatedDevelopmentRelayClient, AuthenticatedRelayClient, RelayRoutingIdentity } from '../../packages/relay-client/src/client.ts';
 
 test('relay clients pin the relay identity and authenticate an opaque two-endpoint exchange', async (t) => {
   const token = 'b'.repeat(64);
@@ -56,4 +56,28 @@ test('the development client rejects external URLs, wrong key types and oversize
   assert.ok(address && typeof address !== 'string');
   const client = new AuthenticatedDevelopmentRelayClient(`http://127.0.0.1:${address.port}`, 'a'.repeat(32), identity);
   await assert.rejects(client.register('b'.repeat(64)), /response too large/);
+});
+
+test('relay login refuses redirects, bounds responses and redacts reflected passwords', async (t) => {
+  let mode: 'redirect' | 'oversized' | 'reflected' = 'redirect';
+  let redirectedRequests = 0;
+  const password = 'fixture-password';
+  const server = createServer((request, response) => {
+    if (request.url !== '/api/v1/auth/login') { redirectedRequests++; response.end('{}'); return; }
+    if (mode === 'redirect') response.writeHead(307, { location: '/redirected' }).end();
+    else if (mode === 'oversized') response.end('x'.repeat(9_000));
+    else response.writeHead(401, { 'content-type': 'application/json' }).end(JSON.stringify({ error: `Rejected ${password}` }));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const root = `http://127.0.0.1:${address.port}`;
+  await assert.rejects(() => AuthenticatedRelayClient.login(root, 'alice', password));
+  assert.equal(redirectedRequests, 0);
+  mode = 'oversized';
+  await assert.rejects(() => AuthenticatedRelayClient.login(root, 'alice', password), /response too large/);
+  mode = 'reflected';
+  await assert.rejects(() => AuthenticatedRelayClient.login(root, 'alice', password), (error: Error) => !error.message.includes(password) && error.message.includes('[redacted]'));
 });

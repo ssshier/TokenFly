@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { currentPlatform, type PlatformAdapter } from '../../../packages/platform/src/index.ts';
 import { parseStorageKey } from '../../../packages/storage/src/encrypted-store.ts';
@@ -10,6 +10,16 @@ export const DEFAULT_PORT = 8787;
 export const DEFAULT_MAX_SESSIONS = 8;
 export const CONFIG_FILE_NAME = 'config.toml';
 export const STORAGE_KEY_FILE_NAME = 'storage.key';
+export const RELAY_CREDENTIALS_FILE_NAME = 'relay-credentials.json';
+
+export interface SavedRelayCredentials {
+  url: string;
+  publicUrl?: string;
+  username: string;
+  password: string;
+  relayId?: string;
+  savedAt: number;
+}
 
 export interface TokenFlyConfigFile {
   workspace?: string;
@@ -22,6 +32,8 @@ export interface TokenFlyConfigFile {
   relay?: {
     url?: string;
     publicUrl?: string;
+    username?: string;
+    password?: string;
     id?: string;
     adminToken?: string;
   };
@@ -48,6 +60,8 @@ export interface ResolvedTokenFlyConfig {
   storageKey?: string;
   relayUrl?: string;
   publicRelayUrl?: string;
+  relayUsername?: string;
+  relayPassword?: string;
   relayId?: string;
   relayAdminToken?: string;
   iceServersRaw?: string;
@@ -111,6 +125,8 @@ export function parseTokenFlyConfigToml(content: string): TokenFlyConfigFile {
       ? {
           url: asOptionalString(relayTable.url, 'relay.url'),
           publicUrl: asOptionalString(relayTable.public_url, 'relay.public_url'),
+          username: asOptionalString(relayTable.username, 'relay.username'),
+          password: asOptionalString(relayTable.password, 'relay.password'),
           id: asOptionalString(relayTable.id, 'relay.id'),
           adminToken: asOptionalString(relayTable.admin_token, 'relay.admin_token'),
         }
@@ -163,10 +179,11 @@ export function renderDefaultConfigToml(options: { workspace?: string } = {}): s
     '# storage_key = ""',
     '',
     '[relay]',
-    '# url = "http://127.0.0.1:8789"',
+    '# Relay connects on demand when pairing, unless credentials are saved here or via `tokenfly relay login`.',
+    '# url = "https://relay.example.com"',
     '# public_url = "https://relay.example.com"',
-    '# id = ""',
-    '# admin_token = ""',
+    '# username = ""',
+    '# password = ""',
     '',
     '[webrtc]',
     '# stun_urls = ["stun:stun.l.google.com:19302"]',
@@ -311,15 +328,17 @@ export function resolveTokenFlyConfig(options: {
     : expandWorkspaceInputPath(dataDirRaw ?? platform.getDefaultDataDir(options.homeDir));
 
   const storageKey = env.TOKENFLY_STORAGE_KEY?.trim() || fileConfig.storageKey;
-  const relayUrl = cliArgValue(argv, '--relay') ?? fileConfig.relay?.url;
-  const publicRelayUrl = cliArgValue(argv, '--public-relay') ?? fileConfig.relay?.publicUrl;
+  const relayUrl = cliArgValue(argv, '--relay') ?? env.TOKENFLY_RELAY_URL ?? fileConfig.relay?.url;
+  const publicRelayUrl = cliArgValue(argv, '--public-relay') ?? env.TOKENFLY_PUBLIC_RELAY_URL ?? fileConfig.relay?.publicUrl;
+  const relayUsername = cliArgValue(argv, '--relay-username') ?? env.TOKENFLY_RELAY_USERNAME ?? fileConfig.relay?.username;
+  const relayPassword = cliArgValue(argv, '--relay-password') ?? env.TOKENFLY_RELAY_PASSWORD ?? fileConfig.relay?.password;
   const relayId = cliArgValue(argv, '--relay-id') ?? fileConfig.relay?.id;
   const relayAdminToken = cliArgValue(argv, '--relay-admin-token')
     ?? env.TOKENFLY_RELAY_ADMIN_TOKEN
     ?? fileConfig.relay?.adminToken;
 
-  if ((relayUrl && !relayId) || (!relayUrl && relayId)) {
-    throw new Error('--relay / relay.url and --relay-id / relay.id must be provided together');
+  if (relayId && !relayUrl) {
+    throw new Error('--relay-id / relay.id requires --relay / relay.url');
   }
 
   const iceServersRaw = cliArgValue(argv, '--ice-servers')
@@ -348,6 +367,8 @@ export function resolveTokenFlyConfig(options: {
     storageKey,
     relayUrl,
     publicRelayUrl,
+    relayUsername,
+    relayPassword,
     relayId,
     relayAdminToken,
     iceServersRaw,
@@ -374,6 +395,8 @@ export function redactResolvedConfig(config: ResolvedTokenFlyConfig): Record<str
       ? {
           url: config.relayUrl,
           publicUrl: config.publicRelayUrl ?? null,
+          username: config.relayUsername ?? null,
+          password: config.relayPassword ? '[redacted]' : null,
           id: config.relayId ?? null,
           adminToken: config.relayAdminToken ? '[redacted]' : null,
         }
@@ -387,4 +410,60 @@ export function redactResolvedConfig(config: ResolvedTokenFlyConfig): Record<str
       turnTtlSeconds: config.iceEnv.TOKENFLY_TURN_TTL_SECONDS ? Number(config.iceEnv.TOKENFLY_TURN_TTL_SECONDS) : 300,
     },
   };
+}
+
+export function getRelayCredentialsPath(dataDir: string): string {
+  return join(dataDir, RELAY_CREDENTIALS_FILE_NAME);
+}
+
+export function loadSavedRelayCredentials(dataDir?: string): SavedRelayCredentials | undefined {
+  if (!dataDir) return undefined;
+  const filePath = getRelayCredentialsPath(dataDir);
+  if (!existsSync(filePath)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>;
+    if (
+      typeof raw.url === 'string' && raw.url.trim() &&
+      typeof raw.username === 'string' && raw.username.trim() &&
+      typeof raw.password === 'string' && raw.password
+    ) {
+      return {
+        url: raw.url.trim(),
+        ...(typeof raw.publicUrl === 'string' && raw.publicUrl.trim() ? { publicUrl: raw.publicUrl.trim() } : {}),
+        username: raw.username.trim(),
+        password: raw.password,
+        ...(typeof raw.relayId === 'string' && raw.relayId.trim() ? { relayId: raw.relayId.trim() } : {}),
+        savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
+      };
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function saveRelayCredentials(dataDir: string, creds: SavedRelayCredentials): string {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const filePath = getRelayCredentialsPath(dataDir);
+  const temporaryPath = join(dataDir, `.${RELAY_CREDENTIALS_FILE_NAME}.${randomBytes(12).toString('hex')}.tmp`);
+  const fd = openSync(temporaryPath, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, `${JSON.stringify(creds, null, 2)}\n`, 'utf8');
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temporaryPath, filePath);
+  } finally {
+    if (existsSync(temporaryPath)) unlinkSync(temporaryPath);
+  }
+  return filePath;
+}
+
+export function clearSavedRelayCredentials(dataDir?: string): boolean {
+  if (!dataDir) return false;
+  const filePath = getRelayCredentialsPath(dataDir);
+  if (!existsSync(filePath)) return false;
+  unlinkSync(filePath);
+  return true;
 }

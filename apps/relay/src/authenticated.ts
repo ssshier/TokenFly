@@ -86,8 +86,15 @@ function validRequest(
   const rawHost = request.headers.host ?? '';
   const host = (rawHost.startsWith('[') ? rawHost.slice(0, rawHost.indexOf(']') + 1) : rawHost.split(':')[0] ?? '').toLowerCase();
   const origin = request.headers.origin;
-  if (request.headers['sec-fetch-site'] === 'cross-site') return { ok: false };
-  if (origin && origin !== allowedOrigin) return { ok: false };
+  const topLevelConsoleNavigation = request.method === 'GET'
+    && (request.url === '/' || request.url === '/index.html')
+    && request.headers['sec-fetch-mode'] === 'navigate'
+    && request.headers['sec-fetch-dest'] === 'document';
+  if (request.headers['sec-fetch-site'] === 'cross-site' && !topLevelConsoleNavigation) return { ok: false };
+  if (origin) {
+    const sameLocalOrigin = !allowedOrigin && origin.toLowerCase() === `http://${rawHost.toLowerCase()}`;
+    if (origin !== allowedOrigin && !sameLocalOrigin) return { ok: false };
+  }
   const resolvedIp = resolveClientIp(request, trustedProxyIps);
   if (resolvedIp === null) return { ok: false };
   if (!allowedHosts) {
@@ -255,7 +262,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     );
   }
   const challenges = new Map<string, Challenge>();
-  const pairingGrants = new Map<string, { start: number; wallStart: number; deadline: number; wallDeadline: number }>();
+  const pairingGrants = new Map<string, { start: number; wallStart: number; deadline: number; wallDeadline: number; accountId?: string }>();
   const rooms = new Map<string, Room>();
   const droppedRooms = new Map<string, number>();
   const clients = new Map<WebSocket, string>();
@@ -346,7 +353,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     | { kind: 'server_admin' }
     | { kind: 'session'; accountId: string }
     | { kind: 'enrollment'; accountId: string; rawToken: string }
-    | { kind: 'pairing'; grantHash: string }
+    | { kind: 'pairing'; grantHash: string; accountId?: string }
     | undefined {
     const token = bearerOrCookieToken(request);
     if (!token) return undefined;
@@ -355,7 +362,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       const grantHash = createHash('sha256').update(token, 'utf8').digest('hex');
       const grant = pairingGrants.get(grantHash);
       if (grant && pairingGrantIsValid(grant)) {
-        return { kind: 'pairing', grantHash };
+        return { kind: 'pairing', grantHash, ...(grant.accountId ? { accountId: grant.accountId } : {}) };
       }
       pairingGrants.delete(grantHash);
     }
@@ -523,7 +530,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
             id: e.id, accountId: e.accountId, ownerUsername: e.ownerUsername, label: e.label,
             revoked: e.revoked, online: !e.revoked && online.has(e.id), createdAt: e.createdAt, lastSeenAt: e.lastSeenAt,
           }));
-          json(response, 200, { items });
+          json(response, 200, { items, activeRooms: rooms.size });
           return;
         }
         const adminRevokeMatch = /^\/api\/v1\/admin\/endpoints\/([0-9a-f]{32})\/revoke$/.exec(url.pathname);
@@ -540,7 +547,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
 
       if (request.method !== 'POST') { json(response, 404, { error: 'Not found' }); return; }
       if (url.pathname === '/v1/pairing-enrollments') {
-        if (!isAdmin(request)) { json(response, 401, { error: 'Unauthorized' }); return; }
+        const session = identities.authenticateSession(bearerOrCookieToken(request));
+        if (!session && !isAdmin(request)) { json(response, 401, { error: 'Unauthorized' }); return; }
         const body = await bodyObject(request);
         const grantTtl = body.ttlMs;
         if (typeof grantTtl !== 'number' || !Number.isSafeInteger(grantTtl) || grantTtl < 1_000 || grantTtl > MAX_PAIRING_GRANT_TTL_MS) {
@@ -554,7 +562,13 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         if (pairingGrants.size >= MAX_PAIRING_GRANTS) { json(response, 503, { error: 'Pairing enrollment capacity reached' }); return; }
         const pairingToken = randomBytes(16).toString('hex');
         const grantHash = createHash('sha256').update(pairingToken, 'utf8').digest('hex');
-        pairingGrants.set(grantHash, { start: now, wallStart: wall, deadline: now + grantTtl, wallDeadline: wall + grantTtl });
+        pairingGrants.set(grantHash, {
+          start: now,
+          wallStart: wall,
+          deadline: now + grantTtl,
+          wallDeadline: wall + grantTtl,
+          ...(session ? { accountId: session.account.id } : {}),
+        });
         json(response, 201, { relayId: identities.relayId, pairingToken, expiresInMs: grantTtl });
       } else if (url.pathname === '/v1/registrations/challenge') {
         const regAuth = resolveRegistrationAuth(request);
@@ -565,7 +579,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           purpose: 'register',
           endpointId: body.endpointId,
           publicKey: body.publicKey,
-          ...(regAuth.kind === 'session' || regAuth.kind === 'enrollment' ? { accountId: regAuth.accountId } : {}),
+          ...((regAuth.kind === 'session' || regAuth.kind === 'enrollment' || (regAuth.kind === 'pairing' && regAuth.accountId)) ? { accountId: regAuth.accountId } : {}),
           ...(regAuth.kind === 'enrollment' ? { enrollmentToken: regAuth.rawToken } : {}),
           ...(regAuth.kind === 'pairing' ? { pairingGrantHash: regAuth.grantHash } : {}),
           ...(typeof body.label === 'string' ? { label: body.label } : {}),
@@ -619,9 +633,19 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       } else {
         const revoke = /^\/v1\/endpoints\/([0-9a-f]{32})\/revoke$/.exec(url.pathname);
         if (!revoke) { json(response, 404, { error: 'Not found' }); return; }
-        if (!isAdmin(request)) { json(response, 401, { error: 'Unauthorized' }); return; }
         const endpointId = revoke[1];
-        if (!identities.revoke(endpointId)) { json(response, 404, { error: 'Not found' }); return; }
+        if (isAdmin(request)) {
+          if (!identities.revoke(endpointId)) { json(response, 404, { error: 'Not found' }); return; }
+        } else {
+          const session = identities.authenticateSession(bearerOrCookieToken(request));
+          if (!session) { json(response, 401, { error: 'Unauthorized' }); return; }
+          try {
+            if (!identities.revoke(endpointId, session.account.id)) { json(response, 404, { error: 'Not found' }); return; }
+          } catch {
+            json(response, 403, { error: 'Forbidden endpoint revocation' });
+            return;
+          }
+        }
         terminateEndpoint(endpointId);
         json(response, 200, { revoked: true });
       }

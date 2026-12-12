@@ -46,11 +46,13 @@ npm run relay:authenticated -- \
 | `TOKENFLY_RELAY_PUBLIC_URL` | 对外公开访问地址（如 `https://relay.example.com`），启用后校验请求 `Host` 与 `Origin` |
 | `TOKENFLY_RELAY_DATA_DIR` | SQLite（`relay.sqlite`）持久化目录；省略则仅存内存 |
 | `TOKENFLY_RELAY_ADMIN_TOKEN` | 64 位十六进制全局管理注册令牌（可用 `openssl rand -hex 32` 生成） |
-| `TOKENFLY_RELAY_ADMIN_ACCOUNT` / `PASSWORD` | 首次启动自动创建的 `admin` 控制台管理员账号与密码（至少 12 位） |
+| `TOKENFLY_RELAY_ADMIN_ACCOUNT` / `PASSWORD` | 首次启动时创建的控制台管理员邮箱与密码（默认邮箱 `admin@tokenfly.local`，密码至少 12 位） |
 | `TOKENFLY_RELAY_TRUSTED_PROXY_IPS` | 可信反向代理 IP 列表；用于安全解析 `CF-Connecting-IP` 或末尾 `X-Forwarded-For` 做单 IP 限流 |
 | `TOKENFLY_RELAY_MAX_CLIENTS` | 允许同时在线的 WebSocket 连接上限（默认 `100`） |
 
 ### Docker Compose 自托管
+
+新增账号使用邮箱登录，邮箱不区分大小写。升级时，旧的默认管理员 `admin` 会迁移到配置的邮箱，并保留已有密码与设备绑定。
 
 仓库 [deploy/](../deploy/) 目录提供完整模板：
 1. 复制 [deploy/.env.example](../deploy/.env.example) 为 `deploy/.env` 并填入随机高熵密钥与密码。

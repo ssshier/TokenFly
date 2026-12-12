@@ -62,12 +62,24 @@ input.on('line', (line) => {
     else send({ id: message.id, result: { sessionId: 'fixture-session', configOptions } });
   } else if (message.method === 'session/set_config_option') {
     const { configId, value } = message.params ?? {};
+    if (configId === 'model' && process.argv[2]?.startsWith('legacy-model')) {
+      send({ id: message.id, error: { code: process.argv[2] === 'legacy-model-invalid' ? -32602 : -32601, message: 'Unsupported method' } });
+      return;
+    }
     const target = configOptions.find((item) => item.id === configId);
     if (target && target.options.some((opt) => opt.value === value)) {
       target.currentValue = value;
       send({ id: message.id, result: { configOptions } });
     } else {
       send({ id: message.id, error: { code: -32602, message: 'Invalid config option' } });
+    }
+  } else if (message.method === 'session/set_model') {
+    const model = configOptions.find((item) => item.id === 'model');
+    if (model.options.some((option) => option.value === message.params?.modelId)) {
+      model.currentValue = message.params.modelId;
+      send({ id: message.id, result: {} });
+    } else {
+      send({ id: message.id, error: { code: -32602, message: 'Invalid model' } });
     }
   } else if (message.method === 'session/prompt') {
     promptId = message.id;
@@ -76,6 +88,14 @@ input.on('line', (line) => {
       process.exit(1);
     } else if (activeText === 'auth') {
       send({ id: promptId, error: { code: -32000, message: 'Authentication required' } });
+    } else if (activeText === 'markdown') {
+      const text = '# Fixture heading\n\n| Name | Value |\n| --- | --- |\n| example | 42 |\n\n`src/file.ts`\n\n```ts\nconst answer = 42;\n```';
+      send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
+      send({ id: promptId, result: { stopReason: 'end_turn' } });
+    } else if (activeText === 'steps') {
+      send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Fixture thought' } } } });
+      send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'tool_call', toolCallId: 'fixture-tool', title: 'Fixture tool', kind: 'read', status: 'completed' } } });
+      send({ id: promptId, result: { stopReason: 'end_turn' } });
     } else if (activeText === 'approval') {
       send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '正在检查' } } } });
       send({ id: 'permission-1', method: 'session/request_permission', params: { sessionId: 'fixture-session', toolCall: { toolCallId: 'tool-1', title: '读取文件', kind: 'read' }, options: [{ optionId: 'allow', name: '仅本次允许', kind: 'allow_once' }, { optionId: 'deny', name: '拒绝', kind: 'reject_once' }] } });
@@ -87,7 +107,9 @@ input.on('line', (line) => {
       }
       send({ id: promptId, result: { stopReason: 'end_turn' } });
     } else {
-      const text = activeText === 'envcheck' ? (process.env.TOKENFLY_DATA_KEY ?? 'not-forwarded') : '你好，完成。';
+      const text = activeText === 'envcheck' ? (process.env.TOKENFLY_DATA_KEY ?? 'not-forwarded')
+        : activeText === 'provider-env' ? JSON.stringify({ anthropic: process.env.ANTHROPIC_API_KEY, openaiBase: process.env.OPENAI_BASE_URL, awsRegion: process.env.AWS_REGION, privateToken: process.env.TOKENFLY_RELAY_ADMIN_TOKEN ?? null })
+          : activeText === 'modelcheck' ? configOptions[0].currentValue : '你好，完成。';
       const frame = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })}\n`);
       const split = frame.indexOf(Buffer.from('你')) + 1;
       if (split > 0) { process.stdout.write(frame.subarray(0, split)); process.stdout.write(frame.subarray(split)); }

@@ -1,0 +1,41 @@
+appId: com.tokenfly.desktop
+productName: TokenFly
+directories:
+  output: dist
+  buildResources: build
+beforePack: scripts/prepare-pack.cjs
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: ../tokenfly
+    to: tokenfly-core/apps/tokenfly
+  - from: ../../packages
+    to: tokenfly-core/packages
+  - from: ../../package.json
+    to: tokenfly-core/package.json
+mac:
+  icon: build/icon.png
+  category: public.app-category.developer-tools
+  extraResources:
+    - from: .packaging/core/node_modules
+      to: tokenfly-core/node_modules
+    - from: .packaging/core/bin/node
+      to: tokenfly-core/bin/node
+  target:
+    - dmg
+    - zip
+  hardenedRuntime: true
+win:
+  icon: build/icon.png
+  target:
+    - nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+linux:
+  icon: build/icon.png
+  category: Development
+  target:
+    - AppImage
+    - deb

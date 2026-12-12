@@ -4,6 +4,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { DatabaseSync } from 'node:sqlite';
 
 export type AccountRole = 'admin' | 'user';
+export const DEFAULT_RELAY_ADMIN_EMAIL = 'admin@tokenfly.local';
 
 export interface RelayEndpoint {
   id: string;
@@ -40,7 +41,9 @@ export interface EnrollmentTokenRecord {
 
 const HEX_16 = /^[0-9a-f]{32}$/;
 const HEX_32 = /^[0-9a-f]{64}$/;
-const USERNAME_REGEX = /^[A-Za-z0-9_.@+-]{2,128}$/;
+const LEGACY_USERNAME_REGEX = /^[a-z0-9_.@+-]{2,128}$/;
+const EMAIL_LOCAL_PART = /^[a-z0-9_+-]+(?:\.[a-z0-9_+-]+)*$/;
+const EMAIL_DOMAIN_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 const MAX_SESSIONS = 512;
 const MAX_ENROLLMENT_TOKENS = 512;
@@ -162,13 +165,20 @@ export class RelayIdentityStore {
   }
 
   ensureAdminAccount(usernameRaw: string, password: string, displayName = '管理员'): RelayAccount {
-    const username = normalizeUsername(usernameRaw);
+    const username = normalizeAccountEmail(usernameRaw);
     const existing = this.getAccountByUsername(username);
     if (existing) {
       if (existing.role !== 'admin') {
         throw new Error(`Account "${username}" already exists with non-admin role`);
       }
       return existing;
+    }
+    const legacy = this.getAccountByUsername('admin');
+    if (legacy?.role === 'admin') {
+      // Preserve the original account ID, password, and device ownership during upgrade.
+      this.database.prepare('UPDATE accounts SET username = ?, updated_at = ? WHERE id = ?')
+        .run(username, Date.now(), legacy.id);
+      return this.getAccountById(legacy.id)!;
     }
     return this.createAccount({ username, password, displayName, role: 'admin' });
   }
@@ -179,7 +189,7 @@ export class RelayIdentityStore {
     displayName?: string;
     role?: AccountRole;
   }): RelayAccount {
-    const username = normalizeUsername(input.username);
+    const username = normalizeAccountEmail(input.username);
     validatePasswordStrength(input.password);
     const role: AccountRole = input.role === 'admin' ? 'admin' : 'user';
     const displayName = (input.displayName ?? username).trim().slice(0, 64) || username;
@@ -197,7 +207,7 @@ export class RelayIdentityStore {
 
   authenticateAccount(usernameRaw: string, password: string): RelayAccount | undefined {
     const username = usernameRaw.trim().toLowerCase();
-    if (!USERNAME_REGEX.test(username) || !password || password.length > 1024) return undefined;
+    if ((!LEGACY_USERNAME_REGEX.test(username) && !isAccountEmail(username)) || !password || password.length > 1024) return undefined;
     const row = this.database.prepare(
       'SELECT id, password_salt, password_hash, disabled FROM accounts WHERE lower(username) = ?',
     ).get(username) as { id: string; password_salt: string; password_hash: string; disabled: number } | undefined;
@@ -524,10 +534,18 @@ export class RelayIdentityStore {
   close(): void { this.database.close(); }
 }
 
-function normalizeUsername(raw: string): string {
+function isAccountEmail(value: string): boolean {
+  if (value.length > 254) return false;
+  const [local, domain, extra] = value.split('@');
+  if (!domain || extra !== undefined || local.length > 64 || !EMAIL_LOCAL_PART.test(local)) return false;
+  const labels = domain.split('.');
+  return labels.length > 1 && labels.every((label) => EMAIL_DOMAIN_LABEL.test(label));
+}
+
+function normalizeAccountEmail(raw: string): string {
   const clean = raw.trim().toLowerCase();
-  if (!USERNAME_REGEX.test(clean)) {
-    throw new Error('Invalid username (2-128 chars: letters, digits, ._@+-)');
+  if (!isAccountEmail(clean)) {
+    throw new Error('Invalid email address');
   }
   return clean;
 }

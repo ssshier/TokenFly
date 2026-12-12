@@ -2,14 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { get as httpGet } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createAuthenticatedDevelopmentRelay } from '../../apps/relay/src/authenticated.ts';
+import { DEFAULT_RELAY_ADMIN_EMAIL, RelayIdentityStore } from '../../apps/relay/src/identity-store.ts';
 import { AuthenticatedRelayClient, RelayRoutingIdentity } from '../../packages/relay-client/src/client.ts';
 
 const serverToken = 'e'.repeat(64);
 const adminUser = 'admin@tokenfly.dev';
 const adminPass = 'CorrectHorseBatteryStaple123!';
+const aliceEmail = 'alice+relay@example.com';
 
 async function startServer(t: import('node:test').TestContext, dataDir?: string) {
   const relay = createAuthenticatedDevelopmentRelay({
@@ -36,7 +40,16 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   const csp = home.headers.get('content-security-policy') ?? '';
   assert.match(csp, /script-src 'self'/);
   assert.equal(csp.includes('unsafe-inline'), false);
-  assert.match(await home.text(), /TokenFly Relay/);
+  const consoleHtml = await home.text();
+  assert.match(consoleHtml, /TokenFly Relay/);
+  assert.match(consoleHtml, /href="\/app\.css"/);
+  assert.match(consoleHtml, /src="\/app\.js"/);
+  const navigationStatus = await new Promise<number | undefined>((resolve, reject) => {
+    const request = httpGet(`${root}/`, { headers: { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' } }, (response) => { response.resume(); resolve(response.statusCode); });
+    request.on('error', reject);
+  });
+  assert.equal(navigationStatus, 200);
+  assert.equal((await fetch(`${root}/api/v1/auth/me`, { headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
   assert.equal((await fetch(`${root}/app.js`)).status, 200);
   assert.equal((await fetch(`${root}/app.css`)).status, 200);
 
@@ -50,7 +63,7 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
 
   const loginRes = await fetch(`${root}/api/v1/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: root },
     body: JSON.stringify({ username: adminUser, password: adminPass }),
   });
   assert.equal(loginRes.status, 200);
@@ -60,6 +73,12 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   assert.match(setCookie, /tokenfly_session=/);
   assert.match(setCookie, /HttpOnly/i);
   const adminBearer = `Bearer ${loginBody.token}`;
+  const foreignOrigin = await fetch(`${root}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: 'https://elsewhere.example' },
+    body: JSON.stringify({ username: adminUser, password: adminPass }),
+  });
+  assert.equal(foreignOrigin.status, 403);
 
   // Cannot delete active self or disable sole active admin.
   const disableSoleAdmin = await fetch(`${root}/api/v1/admin/accounts/${loginBody.account.id}`, {
@@ -71,13 +90,30 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
 
   // Admin creates a standard user account.
   const alicePass = 'AliceSecurePassword123!';
+  for (const username of ['alice', 'alice@example', 'alice@@example.com', 'alice..test@example.com', 'alice@-example.com']) {
+    const invalidEmail = await fetch(`${root}/api/v1/admin/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: adminBearer },
+      body: JSON.stringify({ username, password: alicePass }),
+    });
+    assert.equal(invalidEmail.status, 400);
+    assert.deepEqual(await invalidEmail.json(), { error: 'Invalid email address' });
+  }
   const createAlice = await fetch(`${root}/api/v1/admin/accounts`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: adminBearer },
-    body: JSON.stringify({ username: 'alice', displayName: 'Alice Dev', password: alicePass, role: 'user' }),
+    body: JSON.stringify({ username: ` ${aliceEmail.toUpperCase()} `, displayName: 'Alice Dev', password: alicePass, role: 'user' }),
   });
   assert.equal(createAlice.status, 201);
-  const aliceId = ((await createAlice.json()) as { account: { id: string; role: string } }).account.id;
+  const createdAlice = (await createAlice.json()) as { account: { id: string; username: string } };
+  assert.equal(createdAlice.account.username, aliceEmail);
+  const aliceId = createdAlice.account.id;
+  const duplicateEmail = await fetch(`${root}/api/v1/admin/accounts`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: adminBearer },
+    body: JSON.stringify({ username: aliceEmail, password: alicePass }),
+  });
+  assert.equal(duplicateEmail.status, 400);
 
   // Verify plaintext password is never written to SQLite.
   const dbBytes = await readFile(join(dir, 'relay.sqlite'));
@@ -88,7 +124,7 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   const aliceLogin = await fetch(`${root}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alice', password: alicePass }),
+    body: JSON.stringify({ username: aliceEmail.toUpperCase(), password: alicePass }),
   });
   assert.equal(aliceLogin.status, 200);
   const aliceToken = ((await aliceLogin.json()) as { token: string }).token;
@@ -139,8 +175,9 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   daemonWs.on('error', () => {});
   await once(daemonWs, 'open');
 
-  const adminEndpoints = await (await fetch(`${root}/api/v1/admin/endpoints`, { headers: { authorization: adminBearer } })).json() as { items: Array<{ id: string; online: boolean }> };
+  const adminEndpoints = await (await fetch(`${root}/api/v1/admin/endpoints`, { headers: { authorization: adminBearer } })).json() as { items: Array<{ id: string; online: boolean }>; activeRooms: number };
   assert.equal(adminEndpoints.items.find((e) => e.id === aliceDaemon.endpointId)?.online, true);
+  assert.equal(adminEndpoints.activeRooms, 1);
 
   const wsClosed = once(daemonWs, 'close');
   const disableAlice = await fetch(`${root}/api/v1/admin/accounts/${aliceId}`, {
@@ -161,6 +198,38 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   assert.equal(delAlice.status, 200);
   const listAfter = await (await fetch(`${root}/api/v1/admin/accounts`, { headers: { authorization: adminBearer } })).json() as { items: Array<{ id: string }> };
   assert.equal(listAfter.items.length, 1);
+});
+
+test('upgrading the legacy default admin preserves its password, session and device ownership', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'tokenfly-relay-admin-email-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const initial = new RelayIdentityStore(directory);
+  const legacyAdmin = initial.ensureAdminAccount(DEFAULT_RELAY_ADMIN_EMAIL, adminPass);
+  const legacyMember = initial.createAccount({ username: aliceEmail, password: adminPass });
+  const token = initial.createSession(legacyAdmin.id).token;
+  const device = RelayRoutingIdentity.temporary();
+  initial.register(device.endpointId, Buffer.from(device.publicKey, 'hex'), { accountId: legacyAdmin.id });
+  const relayId = initial.relayId;
+  initial.close();
+
+  const database = new DatabaseSync(join(directory, 'relay.sqlite'));
+  const rename = database.prepare('UPDATE accounts SET username = ? WHERE id = ?');
+  rename.run('admin', legacyAdmin.id);
+  rename.run('alice', legacyMember.id);
+  database.close();
+
+  const upgraded = new RelayIdentityStore(directory);
+  t.after(() => upgraded.close());
+  const migrated = upgraded.ensureAdminAccount(DEFAULT_RELAY_ADMIN_EMAIL, 'different-bootstrap-password');
+  assert.equal(migrated.id, legacyAdmin.id);
+  assert.equal(upgraded.relayId, relayId);
+  assert.equal(upgraded.authenticateAccount(DEFAULT_RELAY_ADMIN_EMAIL, adminPass)?.id, legacyAdmin.id);
+  assert.equal(upgraded.authenticateAccount('admin', adminPass), undefined);
+  assert.equal(upgraded.authenticateSession(token)?.account.username, DEFAULT_RELAY_ADMIN_EMAIL);
+  assert.equal(upgraded.get(device.endpointId)?.accountId, legacyAdmin.id);
+  assert.equal(upgraded.authenticateAccount('alice', adminPass)?.id, legacyMember.id);
+  assert.equal(upgraded.ensureAdminAccount(DEFAULT_RELAY_ADMIN_EMAIL, adminPass).id, legacyAdmin.id);
+  assert.equal(upgraded.listAccounts().length, 2);
 });
 
 test('login endpoint rate-limits brute force attempts cleanly', async (t) => {

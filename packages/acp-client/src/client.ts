@@ -89,7 +89,7 @@ export class AcpClient extends EventEmitter {
       protocolVersion: 1,
       clientCapabilities: {},
       clientInfo: { name: 'tokenfly', title: 'TokenFly', version: '0.1.0' },
-    }, 15_000);
+    }, 30_000);
   }
 
   request(method: string, params: unknown, timeoutMs = 0): Promise<unknown> {

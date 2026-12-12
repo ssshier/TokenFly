@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,6 +19,7 @@ import {
   loadOrCreateDaemonIdentity,
 } from '../../packages/crypto/src/index.ts';
 import {
+  type AuthenticatedRelayClient,
   AuthenticatedDevelopmentRelayClient,
   RelayRoutingIdentity,
 } from '../../packages/relay-client/src/client.ts';
@@ -31,6 +32,40 @@ function deferred<T>() {
 }
 
 after(() => rtc.cleanup());
+
+test('closing a bridge during relay connection safely terminates the pending socket', async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), 'tokenfly-relay-close-'));
+  const manager = new SessionManager({ workspace });
+  const identity = loadOrCreateDaemonIdentity({ allowEphemeral: true });
+  const store = new PairingStore();
+  const pairing = new PairingManager({ deviceId: identity.deviceId, keyPair: identity.keyPair, store });
+  const pending = deferred<WebSocket>();
+  const relayClient = {
+    relayId: 'a'.repeat(32),
+    wsBaseUrl: 'ws://127.0.0.1:1234',
+    connect: () => pending.promise,
+  } as unknown as AuthenticatedRelayClient;
+  const bridge = new DaemonRelayBridge({ manager, pairing, relayClient });
+  t.after(async () => {
+    bridge.close();
+    pairing.close();
+    store.close();
+    manager.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+
+  const socket = new EventEmitter() as WebSocket;
+  let terminated = false;
+  socket.terminate = () => {
+    terminated = true;
+    queueMicrotask(() => socket.emit('error', new Error('Socket closed before opening')));
+  };
+  bridge.createPairingInvite();
+  bridge.close();
+  pending.resolve(socket);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(terminated, true);
+});
 
 async function withDeadline<T>(promise: Promise<T>, message: string): Promise<T> {
   let timer: NodeJS.Timeout | undefined;

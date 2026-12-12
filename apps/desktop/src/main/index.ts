@@ -1,0 +1,203 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  powerSaveBlocker,
+  shell,
+  Tray,
+} from 'electron';
+import { TokenFlyCoreManager } from './core-process';
+
+const coreManager = new TokenFlyCoreManager();
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let keepAwakeBlockerId: number | null = null;
+
+function resolveAppIconPath(): string | undefined {
+  const candidates = [
+    join(__dirname, '../../build/icon.png'),
+    join(process.resourcesPath, 'icon.png'),
+    join(process.cwd(), 'build/icon.png'),
+  ];
+  return candidates.find((p) => existsSync(p));
+}
+
+function createTrayIcon() {
+  const iconPath = resolveAppIconPath();
+  if (iconPath && process.platform !== 'darwin') {
+    return nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
+  }
+  // Monochrome TokenFly wing silhouette matching assets/tokenfly-icon.svg for macOS menu bar template icon.
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="black"><path d="M5.5 4.2l13.2 4.3c1.5.5 2.4 1.8 2.2 3.3l-1.5 7.4c-.2.9-1.2 1.2-1.8.5l-2.3-2.5-9.5-3.1c-.9-.3-1.3-1.2-1-2.1l.4-1.2 8.2 2.7.5-1.5-8.2-2.7.5-1.5 8.2 2.7.5-1.5-9.4-3.1c-.9-.3-1.3-1.2-1-2.1l.4-1.2z"/><rect x="2.2" y="6.2" width="1.8" height="1.8" rx="0.4"/><rect x="3.2" y="9.8" width="1.8" height="1.8" rx="0.4"/><rect x="4.6" y="13.2" width="1.6" height="1.6" rx="0.4"/></svg>`;
+  const image = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
+  if (process.platform === 'darwin') image.setTemplateImage(true);
+  return image;
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const conn = coreManager.getConnection();
+  const menu = Menu.buildFromTemplate([
+    {
+      label: conn ? `TokenFly 运行中 (:${conn.port})` : 'TokenFly 启动中...',
+      enabled: false,
+    },
+    { type: 'separator' },
+    {
+      label: '打开主窗口',
+      click: () => {
+        if (!mainWindow) createMainWindow();
+        mainWindow?.show();
+        mainWindow?.focus();
+      },
+    },
+    {
+      label: keepAwakeBlockerId !== null ? '✓ 防休眠已开启' : '开启防休眠（后台任务）',
+      click: () => {
+        toggleKeepAwake();
+        updateTrayMenu();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: '退出 TokenFly',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function toggleKeepAwake(force?: boolean): boolean {
+  const next = force ?? (keepAwakeBlockerId === null);
+  if (next && keepAwakeBlockerId === null) {
+    keepAwakeBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+  } else if (!next && keepAwakeBlockerId !== null) {
+    powerSaveBlocker.stop(keepAwakeBlockerId);
+    keepAwakeBlockerId = null;
+  }
+  updateTrayMenu();
+  return keepAwakeBlockerId !== null;
+}
+
+function createMainWindow(): void {
+  const isMac = process.platform === 'darwin';
+  const appIconPath = resolveAppIconPath();
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 640,
+    ...(appIconPath ? { icon: appIconPath } : {}),
+    backgroundColor: '#F7F7F8',
+    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    ...(isMac
+      ? { trafficLightPosition: { x: 14, y: 14 } }
+      : { titleBarOverlay: { color: '#F7F7F8', symbolColor: '#0D0D0D', height: 42 } }),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'));
+  }
+}
+
+function registerIpcHandlers(): void {
+  ipcMain.handle('core:get-connection', async () => {
+    try {
+      return coreManager.getConnection() ?? await coreManager.start();
+    } finally {
+      updateTrayMenu();
+    }
+  });
+
+  ipcMain.handle('dialog:pick-directory', async () => {
+    const result = await dialog.showOpenDialog(mainWindow ?? undefined as unknown as BrowserWindow, {
+      properties: ['openDirectory'],
+      title: '选择工作区目录',
+    });
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  });
+
+  ipcMain.handle('shell:open-path', async (_event, targetPath: string) => {
+    await shell.openPath(targetPath);
+  });
+
+  ipcMain.handle('power:get-keep-awake', () => keepAwakeBlockerId !== null);
+  ipcMain.handle('power:toggle-keep-awake', (_event, force?: boolean) => toggleKeepAwake(force));
+
+  ipcMain.handle('notify:send', (_event, payload: { title: string; body: string }) => {
+    if (Notification.isSupported()) {
+      new Notification({ title: payload.title, body: payload.body }).show();
+    }
+  });
+}
+
+app.whenReady().then(async () => {
+  registerIpcHandlers();
+  tray = new Tray(createTrayIcon());
+  tray.setToolTip('TokenFly');
+  tray.on('double-click', () => {
+    if (!mainWindow) createMainWindow();
+    mainWindow?.show();
+    mainWindow?.focus();
+  });
+  updateTrayMenu();
+
+  try {
+    await coreManager.start();
+    updateTrayMenu();
+  } catch (error) {
+    dialog.showErrorBox(
+      'TokenFly 启动失败',
+      error instanceof Error ? error.message : '无法启动 TokenFly 执行核心',
+    );
+  }
+
+  createMainWindow();
+
+  app.on('activate', () => {
+    if (!mainWindow) createMainWindow();
+    mainWindow?.show();
+  });
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (keepAwakeBlockerId !== null) {
+    powerSaveBlocker.stop(keepAwakeBlockerId);
+    keepAwakeBlockerId = null;
+  }
+  coreManager.stop();
+});
+
+app.on('window-all-closed', () => {
+  // Stay resident in tray so mobile clients remain connected until explicit quit.
+});

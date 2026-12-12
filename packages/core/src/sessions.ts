@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AcpClient, type PermissionRequest } from '../../acp-client/src/client.ts';
 import { RequestError } from '@agentclientprotocol/sdk';
@@ -69,6 +70,8 @@ export interface SessionView {
   approvals: Approval[];
   configOptions?: SessionConfigOption[];
   permissionMode?: PermissionMode;
+  pinned?: boolean;
+  archived?: boolean;
   error?: string;
 }
 export type SessionSummary = Pick<
@@ -85,6 +88,8 @@ export type SessionSummary = Pick<
   | 'historyTruncated'
   | 'canAttemptResume'
   | 'permissionMode'
+  | 'pinned'
+  | 'archived'
   | 'error'
 >;
 export interface SessionSyncListResult {
@@ -190,15 +195,59 @@ function resolveDefaultPiCommand(env: NodeJS.ProcessEnv): { command: string; arg
   }
 }
 
+function extraCliBinDirs(source: NodeJS.ProcessEnv): string[] {
+  if (process.platform === 'win32') return [];
+  const home = source.HOME || homedir();
+  return [
+    join(home, '.opencode', 'bin'),
+    join(home, '.local', 'bin'),
+    join(home, '.bun', 'bin'),
+    join(home, '.cargo', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+}
+
+function resolveDefaultOpencodeCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
+  const override = env.OPENCODE_BIN?.trim();
+  if (override) return { command: override, args: ['acp'] };
+  const binName = process.platform === 'win32' ? 'opencode.exe' : 'opencode';
+  const pathDirs = (env.PATH ?? '').split(delimiter).filter(Boolean);
+  const candidates = [...new Set([...pathDirs, ...extraCliBinDirs(env)])];
+  for (const dir of candidates) {
+    const candidate = join(dir, binName);
+    if (existsSync(candidate)) {
+      return { command: candidate, args: ['acp'] };
+    }
+  }
+  return { command: 'opencode', args: ['acp'] };
+}
+
+function enrichAgentPath(currentPath: string | undefined, source: NodeJS.ProcessEnv): string | undefined {
+  if (process.platform === 'win32') return currentPath;
+  const existing = (currentPath ?? '').split(delimiter).filter(Boolean);
+  const seen = new Set(existing);
+  const merged = [...existing];
+  for (const dir of extraCliBinDirs(source)) {
+    if (!seen.has(dir) && existsSync(dir)) {
+      merged.push(dir);
+      seen.add(dir);
+    }
+  }
+  return merged.length > 0 ? merged.join(delimiter) : currentPath;
+}
+
 function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter = currentPlatform): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
-  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENCODE_.+|PI_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
+  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
   const platformKeys = new Set(platform.getExtraAgentEnvKeys().map((key) => key.toUpperCase()));
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined && !key.startsWith('TOKENFLY_') && (allowed.test(key) || platformKeys.has(key.toUpperCase()))) {
       result[key] = value;
     }
   }
+  const enrichedPath = enrichAgentPath(result.PATH, source);
+  if (enrichedPath !== undefined) result.PATH = enrichedPath;
   // Additional provider variables are opt-in and are never sent to the Android client.
   for (const key of (source.TOKENFLY_FORWARD_ENV ?? '').split(',').map((value) => value.trim())) {
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !key.startsWith('TOKENFLY_') && source[key] !== undefined) {
@@ -333,7 +382,7 @@ export class SessionManager {
     const rawEnv = options.env ?? process.env;
     this.commands = {
       codex: options.commands?.codex ?? resolveDefaultCodexCommand(),
-      opencode: options.commands?.opencode ?? { command: 'opencode', args: ['acp'] },
+      opencode: options.commands?.opencode ?? resolveDefaultOpencodeCommand(rawEnv),
       pi: options.commands?.pi ?? resolveDefaultPiCommand(rawEnv),
     };
     this.env = agentEnvironment(rawEnv);
@@ -1150,6 +1199,33 @@ export class SessionManager {
     this.touch(session);
   }
 
+  updateMetadata(id: string, patch: { title?: string; pinned?: boolean; archived?: boolean }): SessionView {
+    const session = this.require(id);
+    if (this.storageFailed) throw new Error('Local storage is unavailable');
+    let changed = false;
+    if (patch.title !== undefined) {
+      const trimmed = patch.title.trim().replace(/\s+/g, ' ').slice(0, 80);
+      if (!trimmed) throw new Error('Title cannot be empty');
+      if (session.view.title !== trimmed) {
+        session.view.title = trimmed;
+        changed = true;
+      }
+    }
+    if (patch.pinned !== undefined && Boolean(session.view.pinned) !== patch.pinned) {
+      session.view.pinned = patch.pinned;
+      changed = true;
+    }
+    if (patch.archived !== undefined && Boolean(session.view.archived) !== patch.archived) {
+      session.view.archived = patch.archived;
+      changed = true;
+    }
+    if (changed) {
+      this.touch(session);
+      this.flush(session);
+    }
+    return this.copy(session.view);
+  }
+
   setPermissionMode(id: string, mode: PermissionMode): SessionView {
     if (!isPermissionMode(mode)) throw new Error('Invalid permission mode');
     const session = this.require(id);
@@ -1188,9 +1264,14 @@ export class SessionManager {
       const nextOptions = parseConfigOptions(updated);
       if (nextOptions.length > 0) return nextOptions;
     } catch (error) {
-      const legacyFallback = option.id === 'mode' && error instanceof RequestError && [-32601, -32602].includes(error.code);
-      if (!legacyFallback) throw error;
-      await client.request('session/set_mode', { sessionId: agentSessionId, modeId: value }, 20_000);
+      const isLegacyUnsupported = error instanceof RequestError && [-32601, -32602].includes(error.code);
+      if (isLegacyUnsupported && option.id === 'mode') {
+        await client.request('session/set_mode', { sessionId: agentSessionId, modeId: value }, 20_000);
+      } else if (isLegacyUnsupported && option.id === 'model') {
+        await client.request('session/set_model', { sessionId: agentSessionId, modelId: value }, 20_000);
+      } else {
+        throw error;
+      }
     }
     option.currentValue = value;
     return currentOptions;
@@ -1487,6 +1568,8 @@ export class SessionManager {
       historyTruncated: view.historyTruncated,
       canAttemptResume: view.canAttemptResume,
       permissionMode: view.permissionMode ?? 'default',
+      pinned: view.pinned === true,
+      archived: view.archived === true,
       error: view.error,
     };
   }

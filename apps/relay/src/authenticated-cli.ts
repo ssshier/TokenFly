@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { createAuthenticatedDevelopmentRelay } from './authenticated.ts';
+import { DEFAULT_RELAY_ADMIN_EMAIL } from './identity-store.ts';
 
 function argument(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -17,22 +18,25 @@ const maxChallengesRaw = argument('--max-challenges') ?? process.env.TOKENFLY_RE
 const maxClients = maxClientsRaw ? Number(maxClientsRaw) : undefined;
 const maxChallenges = maxChallengesRaw ? Number(maxChallengesRaw) : undefined;
 const providedToken = (argument('--admin-token') ?? process.env.TOKENFLY_RELAY_ADMIN_TOKEN)?.trim().toLowerCase();
-const adminAccountUser = (argument('--admin-account') ?? process.env.TOKENFLY_RELAY_ADMIN_ACCOUNT)?.trim();
+const configuredAdminAccount = (argument('--admin-account') ?? process.env.TOKENFLY_RELAY_ADMIN_ACCOUNT)?.trim();
+const adminAccountUser = !configuredAdminAccount || configuredAdminAccount.toLowerCase() === 'admin'
+  ? DEFAULT_RELAY_ADMIN_EMAIL
+  : configuredAdminAccount;
 const adminAccountPassword = argument('--admin-password') ?? process.env.TOKENFLY_RELAY_ADMIN_PASSWORD;
 
 if (!Number.isInteger(port) || port < 1 || port > 65535 || !host.trim() || (process.argv.includes('--data-dir') && !dataDir)) {
-  console.error('Usage: npm run relay:authenticated -- [--host 127.0.0.1] [--port 8789] [--data-dir /absolute/path] [--public-url https://relay.example.com] [--trusted-proxy-ips 127.0.0.1] [--admin-token <64hex>] [--admin-account admin --admin-password <min12chars>]');
+  console.error('Usage: npm run relay:authenticated -- [--host 127.0.0.1] [--port 8789] [--data-dir /absolute/path] [--public-url https://relay.example.com] [--trusted-proxy-ips 127.0.0.1] [--admin-token <64hex>] [--admin-account admin@tokenfly.local] [--admin-password <min12chars>]');
   process.exit(2);
 }
-if ((adminAccountUser && !adminAccountPassword) || (!adminAccountUser && adminAccountPassword)) {
-  console.error('--admin-account and --admin-password must be provided together');
+if (configuredAdminAccount && !adminAccountPassword) {
+  console.error('--admin-account requires --admin-password');
   process.exit(2);
 }
 
 const token = providedToken || randomBytes(32).toString('hex');
 const relay = createAuthenticatedDevelopmentRelay({
   adminToken: token,
-  ...(adminAccountUser && adminAccountPassword
+  ...(adminAccountPassword
     ? { adminAccount: { username: adminAccountUser, password: adminAccountPassword } }
     : {}),
   dataDir,
@@ -46,7 +50,7 @@ relay.server.listen(port, host, () => {
   console.log(`TokenFly authenticated relay: http://${host}:${port}${publicUrl ? ` (public: ${publicUrl})` : ''}`);
   console.log(`Relay ID: ${relay.relayId}`);
   console.log(providedToken ? 'Using configured registration token.' : `One-process registration token: ${token}`);
-  if (adminAccountUser) console.log(`Admin account ready: ${adminAccountUser.toLowerCase()} (console available at /)`);
+  if (adminAccountPassword) console.log(`Admin account ready: ${adminAccountUser.toLowerCase()} (console available at /)`);
   console.log(dataDir ? 'Endpoint public-key metadata is persisted locally.' : 'Endpoint identities are in memory only.');
   if (!publicUrl) {
     console.log('Loopback mode active; pass --public-url behind a TLS reverse proxy for public deployment.');

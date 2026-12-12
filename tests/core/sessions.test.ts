@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,6 +109,48 @@ test('does not pass TokenFly secrets to the agent process', async (t) => {
   await until(() => manager.get(session.id).status === 'idle');
   assert.equal(manager.get(session.id).timeline.find((item) => item.kind === 'assistant')?.text, 'not-forwarded');
 });
+
+test('OpenCode honors OPENCODE_BIN and forwards provider configuration without TokenFly secrets', { skip: process.platform === 'win32' }, async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'tokenfly-opencode-env-'));
+  const executable = join(directory, 'opencode');
+  await writeFile(executable, `#!${process.execPath}\n${await readFile(fixture, 'utf8')}`, { mode: 0o755 });
+  const manager = new SessionManager({
+    workspace: directory,
+    env: {
+      PATH: '/usr/bin:/bin',
+      OPENCODE_BIN: executable,
+      ANTHROPIC_API_KEY: 'fixture-anthropic',
+      OPENAI_BASE_URL: 'https://provider.example.invalid',
+      AWS_REGION: 'fixture-region',
+      TOKENFLY_RELAY_ADMIN_TOKEN: 'fixture-private-token',
+    },
+  });
+  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  const session = await manager.create('opencode');
+  manager.prompt(session.id, 'operation_provider_001', 'provider-env');
+  await until(() => manager.get(session.id).status === 'idle');
+  const answer = manager.get(session.id).timeline.find((item) => item.kind === 'assistant')?.text;
+  assert.deepEqual(JSON.parse(answer ?? '{}'), {
+    anthropic: 'fixture-anthropic',
+    openaiBase: 'https://provider.example.invalid',
+    awsRegion: 'fixture-region',
+    privateToken: null,
+  });
+});
+
+for (const mode of ['legacy-model', 'legacy-model-invalid']) {
+  test(`falls back to session/set_model for ${mode}`, async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), 'tokenfly-opencode-model-'));
+    const manager = new SessionManager({ workspace: directory, commands: { opencode: { command: process.execPath, args: [fixture, mode] } } });
+    t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+    const session = await manager.create('opencode');
+    const updated = await manager.setConfigOption(session.id, 'model', 'model-b');
+    assert.equal(updated.configOptions?.find((option) => option.id === 'model')?.currentValue, 'model-b');
+    manager.prompt(session.id, 'operation_model_001', 'modelcheck');
+    await until(() => manager.get(session.id).status === 'idle');
+    assert.equal(manager.get(session.id).timeline.find((item) => item.kind === 'assistant')?.text, 'model-b');
+  });
+}
 
 test('bounds long stream memory and discloses removed history', async (t) => {
   const manager = await setup(t);

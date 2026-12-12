@@ -391,6 +391,20 @@ export class DaemonRelayBridge {
     return [...this.pendingApprovals.values()];
   }
 
+  getStatus(): { connectedClients: number; directClients: number; pendingCount: number } {
+    let connectedClients = 0;
+    let directClients = 0;
+    for (const room of this.rooms.values()) {
+      if (room.session?.getPhase() === 'authorized' && room.socket?.readyState === WebSocket.OPEN) {
+        connectedClients += 1;
+      }
+      if (room.direct?.peer?.isOpen() && room.direct.session.getPhase() === 'authorized') {
+        directClients += 1;
+      }
+    }
+    return { connectedClients, directClients, pendingCount: this.pendingApprovals.size };
+  }
+
   revokeClient(clientId: string): { revoked: boolean; revocationEpoch: number; closedSessions: number; routingEndpointId?: string } {
     const clients = this.pairing.listClients();
     const target = clients.find((c) => c.clientId === clientId);
@@ -447,6 +461,8 @@ export class DaemonRelayBridge {
     try {
       const socket = await this.relayClient.connect(entry.roomId, 'a');
       if (this.closed || entry.closed) {
+        // Terminating a socket that has not opened emits an asynchronous error.
+        socket.once('error', () => {});
         socket.terminate();
         return;
       }

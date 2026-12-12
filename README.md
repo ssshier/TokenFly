@@ -53,7 +53,7 @@ TokenFly/
 
 ```sh
 npm ci
-export TOKENFLY_RELAY_ADMIN_ACCOUNT=admin
+export TOKENFLY_RELAY_ADMIN_ACCOUNT=admin@tokenfly.local
 export TOKENFLY_RELAY_ADMIN_PASSWORD='<至少 12 位管理员密码>'
 export TOKENFLY_RELAY_ADMIN_TOKEN='<64 位十六进制全局注册令牌>'
 
@@ -76,21 +76,21 @@ npm run tokenfly -- init
 # 诊断本机环境与 ACP Agent 可用性
 npm run tokenfly -- doctor
 
-# 按 ~/.tokenfly/config.toml 启动，或用参数临时覆盖并弹出配对二维码
-npm run tokenfly -- \
-  --workspace /path/to/default/workspace \
-  --relay https://relay.example.com \
-  --relay-id <32-hex-relay-id> \
-  --relay-admin-token <64-hex-enrollment-or-admin-token> \
-  --pair
+# 保存中继账号，之后启动时自动连接
+npm run tokenfly -- relay login https://relay.example.com \
+  --username '<邮箱>' --password '<密码>'
+
+# 启动本地核心并生成手机配对二维码
+npm run tokenfly -- start --workspace /path/to/default/workspace --pair
 ```
 
 常用子命令与参数：
-- `tokenfly [start]` / `init` / `config [show|path|validate]` / `doctor` / `clients [list|revoke]` / `workspaces [list|add|remove]`。
-- `--port 0 --json-ready --no-interactive`：供桌面端宿主（如 Tauri v2）拉起执行核心并读取一行 JSON 握手信息。
+- `tokenfly [start]` / `init` / `config [show|path|validate]` / `doctor` / `clients [list|revoke]` / `workspaces [list|add|remove]` / `relay [status|login|logout]`。
+- 中继默认按需连接；保存的账号密码存放在 `~/.tokenfly/relay-credentials.json`，文件权限为 `0600`。执行 `tokenfly relay logout` 可清除保存的凭据。
+- `--port 0 --json-ready --no-interactive`：供 Electron 桌面端拉起执行核心并读取一行 JSON 握手信息。
 - `--workspaces /p1,/p2`：启动时预置多个默认工作目录（后续也可直接在手机端自由浏览并添加 PC 目录）。
 - `--max-sessions <n>`：最大同时活跃 ACP 进程数，默认 `8`（超出时自动挂起最久未使用的空闲会话，不影响已保留历史）。
-- 运行期间可在交互终端输入 `help`、`status`、`sessions`、`pair`、`confirm <id前缀>`、`reject <id前缀>`、`clients`、`revoke <clientId>`、`workspaces`、`add-workspace <dir>`、`quit`。
+- 运行期间可在交互终端输入 `help`、`status`、`sessions`、`relay connect <url> <user> <pass> [--save]`、`relay disconnect [--clear]`、`pair`、`clients`、`revoke <clientId>`、`workspaces`、`add-workspace <dir>`、`quit`。
 - 单独执行 `tokenfly clients revoke <clientId>` 会标记设备已撤销；已有连接在下一次收发时关闭。如需主动断开，可在运行中的 TokenFly 交互终端使用 `revoke <clientId>`。
 - 环境变量过滤默认仅传递常见工具与 Agent 变量，可通过 `TOKENFLY_FORWARD_ENV=VAR1,VAR2` 显式追加（`TOKENFLY_*` 前缀变量绝不会透传给 Agent 子进程）。
 
@@ -102,6 +102,17 @@ export TOKENFLY_TURN_URLS='turns:turn.example.com:5349?transport=tcp,turn:turn.e
 export TOKENFLY_TURN_SECRET='<coturn static-auth-secret>'
 export TOKENFLY_TURN_TTL_SECONDS=300
 ```
+
+### 桌面客户端（macOS）
+
+```sh
+npm ci
+npm --prefix apps/desktop ci
+npm --prefix apps/desktop run dist:mac
+npm --prefix apps/desktop run test:mac-package
+```
+
+macOS 打包需要在目标架构机器上使用 Node.js 24 或更新版本，并安装包含可选依赖的根目录依赖。安装包包含构建时使用的 Node.js、核心依赖、Codex 和 Pi；OpenCode 仍需用户自行安装或设置 `OPENCODE_BIN`。未配置 Apple 开发者证书与公证时，生成的应用仅适合本机验证。
 
 ### 3. 构建并安装 Android 客户端
 

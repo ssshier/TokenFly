@@ -8,6 +8,31 @@ const PAIRING_TOKEN = /^[0-9a-f]{32}$/;
 const SPKI_PREFIX = Buffer.from('3059301306072a8648ce3d020106082a8648ce3d030107034200', 'hex');
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '10.0.2.2']);
 
+async function readRelayResponse(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const result = await reader.read();
+      if (result.done) break;
+      size += result.value.length;
+      if (size > 8 * 1024) throw new Error('Relay response too large');
+      chunks.push(result.value);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+function requestSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([timeout, signal]) : timeout;
+}
+
 export class RelayRoutingIdentity {
   readonly endpointId: string;
   readonly publicKey: string;
@@ -46,11 +71,86 @@ export class RelayRoutingIdentity {
 
 type Challenge = { relayId: string; challengeId: string; nonce: string };
 
+export interface RelayLoginAccount {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+}
+
+export interface RelayLoginResult {
+  token: string;
+  expiresAt: number;
+  relayId: string;
+  account: RelayLoginAccount;
+}
+
 /** Authenticated relay client supporting pinned HTTPS/WSS or loopback HTTP/WS relays. */
 export class AuthenticatedRelayClient {
   protected readonly root: URL;
   readonly relayId: string;
   readonly identity: RelayRoutingIdentity;
+
+  static async login(
+    baseUrl: string,
+    username: string,
+    password: string,
+    options?: { allowInsecureHttp?: boolean; signal?: AbortSignal },
+  ): Promise<RelayLoginResult> {
+    const url = normalizeRelayBaseUrl(baseUrl);
+    const secure = url.protocol === 'https:';
+    const loopback = url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname.toLowerCase());
+    if (
+      (!secure && !loopback && !(options?.allowInsecureHttp && url.protocol === 'http:')) ||
+      url.username || url.password || url.pathname !== '/' || url.search || url.hash
+    ) {
+      throw new Error('Relay URL must use https:// (wss://) or loopback http:// (ws://)');
+    }
+    const response = await fetch(new URL('/api/v1/auth/login', url), {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+      signal: requestSignal(10_000, options?.signal),
+    });
+    const text = await readRelayResponse(response);
+    let parsed: Record<string, unknown> = {};
+    try {
+      const value = JSON.parse(text) as unknown;
+      if (value && typeof value === 'object' && !Array.isArray(value)) parsed = value as Record<string, unknown>;
+    } catch {
+      // Fall through to status check.
+    }
+    if (!response.ok) {
+      const message = typeof parsed.error === 'string' && parsed.error
+        ? (password ? parsed.error.split(password).join('[redacted]') : parsed.error).slice(0, 200)
+        : `Relay login failed (${response.status})`;
+      throw new Error(message);
+    }
+    const token = parsed.token;
+    const relayId = parsed.relayId;
+    const expiresAt = parsed.expiresAt;
+    const account = parsed.account as Record<string, unknown> | undefined;
+    if (
+      typeof token !== 'string' || !NONCE.test(token) ||
+      typeof relayId !== 'string' || !ID.test(relayId) ||
+      typeof expiresAt !== 'number' ||
+      !account || typeof account.id !== 'string' || typeof account.username !== 'string'
+    ) {
+      throw new Error('Invalid relay login response');
+    }
+    return {
+      token,
+      expiresAt,
+      relayId,
+      account: {
+        id: account.id,
+        username: account.username,
+        displayName: typeof account.displayName === 'string' ? account.displayName : account.username,
+        role: account.role === 'admin' ? 'admin' : 'user',
+      },
+    };
+  }
 
   constructor(baseUrl: string, expectedRelayId: string, identity: RelayRoutingIdentity) {
     const url = normalizeRelayBaseUrl(baseUrl);
@@ -70,17 +170,26 @@ export class AuthenticatedRelayClient {
     return ws.toString().replace(/\/$/, '');
   }
 
-  async register(adminToken: string): Promise<void> {
-    if (!NONCE.test(adminToken) && !PAIRING_TOKEN.test(adminToken)) throw new Error('Invalid registration token');
-    const challenge = await this.challenge('/v1/registrations/challenge', { endpointId: this.identity.endpointId, publicKey: this.identity.publicKey }, adminToken);
+  async register(authToken: string, label?: string, options?: { signal?: AbortSignal }): Promise<void> {
+    if (!NONCE.test(authToken) && !PAIRING_TOKEN.test(authToken)) throw new Error('Invalid registration token');
+    const challenge = await this.challenge(
+      '/v1/registrations/challenge',
+      {
+        endpointId: this.identity.endpointId,
+        publicKey: this.identity.publicKey,
+        ...(label ? { label } : {}),
+      },
+      authToken,
+      options?.signal,
+    );
     const proof = registrationProof(this.relayId, this.identity.endpointId, this.identity.publicKey, challenge.challengeId, challenge.nonce);
-    const result = await this.post('/v1/registrations/complete', { challengeId: challenge.challengeId, signature: this.identity.sign(proof) }, adminToken);
+    const result = await this.post('/v1/registrations/complete', { challengeId: challenge.challengeId, signature: this.identity.sign(proof) }, authToken, options?.signal);
     if (result.registered !== true) throw new Error('Invalid relay registration response');
   }
 
-  async createPairingEnrollment(adminToken: string, ttlMs = 300_000): Promise<string> {
-    if (!NONCE.test(adminToken) || !Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 300_000) throw new Error('Invalid pairing enrollment request');
-    const result = await this.post('/v1/pairing-enrollments', { ttlMs }, adminToken);
+  async createPairingEnrollment(authToken: string, ttlMs = 300_000): Promise<string> {
+    if (!NONCE.test(authToken) || !Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 300_000) throw new Error('Invalid pairing enrollment request');
+    const result = await this.post('/v1/pairing-enrollments', { ttlMs }, authToken);
     if (result.relayId !== this.relayId) throw new Error('Relay identity does not match the expected identity');
     if (typeof result.pairingToken !== 'string' || !PAIRING_TOKEN.test(result.pairingToken) || result.expiresInMs !== ttlMs) {
       throw new Error('Invalid pairing enrollment response');
@@ -88,9 +197,9 @@ export class AuthenticatedRelayClient {
     return result.pairingToken;
   }
 
-  async revokeEndpoint(adminToken: string, endpointId: string): Promise<boolean> {
-    if (!NONCE.test(adminToken) || !ID.test(endpointId)) throw new Error('Invalid revoke arguments');
-    const result = await this.post(`/v1/endpoints/${endpointId}/revoke`, {}, adminToken);
+  async revokeEndpoint(authToken: string, endpointId: string): Promise<boolean> {
+    if (!NONCE.test(authToken) || !ID.test(endpointId)) throw new Error('Invalid revoke arguments');
+    const result = await this.post(`/v1/endpoints/${endpointId}/revoke`, {}, authToken);
     return result.revoked === true;
   }
 
@@ -107,8 +216,8 @@ export class AuthenticatedRelayClient {
     });
   }
 
-  private async challenge(path: string, body: Record<string, unknown>, adminToken?: string): Promise<Challenge> {
-    const value = await this.post(path, body, adminToken);
+  private async challenge(path: string, body: Record<string, unknown>, adminToken?: string, signal?: AbortSignal): Promise<Challenge> {
+    const value = await this.post(path, body, adminToken, signal);
     if (value.relayId !== this.relayId) throw new Error('Relay identity does not match the expected identity');
     if (typeof value.challengeId !== 'string' || !ID.test(value.challengeId) || typeof value.nonce !== 'string' || !NONCE.test(value.nonce) ||
         typeof value.expiresInMs !== 'number' || !Number.isSafeInteger(value.expiresInMs) || value.expiresInMs < 1 || value.expiresInMs > 300_000) {
@@ -117,9 +226,9 @@ export class AuthenticatedRelayClient {
     return { relayId: this.relayId, challengeId: value.challengeId, nonce: value.nonce };
   }
 
-  private async post(path: string, body: Record<string, unknown>, adminToken?: string): Promise<Record<string, unknown>> {
+  private async post(path: string, body: Record<string, unknown>, adminToken?: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const response = await fetch(new URL(path, this.root), {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5_000),
+      method: 'POST', redirect: 'error', signal: requestSignal(5_000, signal),
       headers: { 'content-type': 'application/json', ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}) },
       body: JSON.stringify(body),
     });
@@ -127,23 +236,7 @@ export class AuthenticatedRelayClient {
       await response.body?.cancel();
       throw new Error(`Relay request rejected (${response.status})`);
     }
-    const reader = response.body?.getReader();
-    if (!reader) throw new Error('Invalid relay response');
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    try {
-      while (true) {
-        const result = await reader.read();
-        if (result.done) break;
-        size += result.value.length;
-        if (size > 8 * 1024) throw new Error('Relay response too large');
-        chunks.push(result.value);
-      }
-    } finally {
-      await reader.cancel().catch(() => {});
-      reader.releaseLock();
-    }
-    const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const value: unknown = JSON.parse(await readRelayResponse(response));
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid relay response');
     return value as Record<string, unknown>;
   }

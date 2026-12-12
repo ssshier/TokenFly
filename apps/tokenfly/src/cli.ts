@@ -4,16 +4,20 @@ import { realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PairingStore } from '../../../packages/crypto/src/index.ts';
 import { currentPlatform } from '../../../packages/platform/src/index.ts';
+import { AuthenticatedRelayClient } from '../../../packages/relay-client/src/client.ts';
 import { EncryptedStore } from '../../../packages/storage/src/encrypted-store.ts';
 import { expandWorkspaceInputPath } from '../../../packages/workspace/src/browser.ts';
 import {
+  clearSavedRelayCredentials,
   cliArgValue,
   getDefaultConfigPath,
   initTokenFlyConfigFile,
   loadOrCreateStorageKey,
+  loadSavedRelayCredentials,
   redactResolvedConfig,
   resolveConfigPath,
   resolveTokenFlyConfig,
+  saveRelayCredentials,
 } from './config.ts';
 import { runDoctor } from './doctor.ts';
 import { startTokenFlyCore } from './runtime.ts';
@@ -37,6 +41,7 @@ Usage:
   tokenfly [start] [options]
   tokenfly init [--workspace <dir>] [--config <path>] [--force]
   tokenfly config [show|path|validate] [--config <path>] [--json]
+  tokenfly relay [status|login <url> --username <u> --password <p>|logout] [--data-dir <dir>] [--json]
   tokenfly doctor [--config <path>] [--json]
   tokenfly clients [list|revoke <clientId>] [--config <path>] [--data-dir <dir>] [--json]
   tokenfly workspaces [list|add <dir>|remove <dir>] [--config <path>] [--json]
@@ -50,12 +55,12 @@ Start Options:
   --max-sessions <1-32>       Max concurrent live sessions (default: 8)
   --data-dir <dir>            Persistent data directory (default: ${defaultDataDir})
   --ephemeral                 Run in memory only without disk persistence
-  --relay <url>               Relay server URL (requires --relay-id)
+  --relay <url>               Relay server URL (connects on demand unless credentials saved)
   --public-relay <url>        Public relay URL advertised in pairing QR
-  --relay-id <32hex>          Relay account ID
-  --relay-admin-token <64hex> Relay admin token for registration / one-scan pairing
+  --relay-username <email>    Relay account email
+  --relay-password <pass>     Relay account password
   --ice-servers <json>        Static WebRTC ICE servers JSON
-  --pair                      Generate a pairing QR immediately on startup
+  --pair                      Generate a pairing QR immediately on startup (when relay connected)
   --json-ready                Emit single-line JSON ready event on stdout (for desktop hosts)
   --no-interactive            Disable interactive stdin command console
   -h, --help                  Show this help message
@@ -248,6 +253,60 @@ if (firstArg === 'workspaces') {
   } finally {
     store.close();
   }
+}
+
+if (firstArg === 'relay') {
+  const action = rawArgs[1] && !rawArgs[1].startsWith('-') ? rawArgs[1] : 'status';
+  const resolved = resolveTokenFlyConfig({ argv: process.argv, env: process.env, platform: currentPlatform, requireWorkspace: false });
+  if (!resolved.dataDir) fail('Relay credentials require persistent storage (disable --ephemeral)', 2);
+  if (action === 'status') {
+    const saved = loadSavedRelayCredentials(resolved.dataDir);
+    if (jsonOutput) {
+      console.log(JSON.stringify({
+        saved: Boolean(saved),
+        url: saved?.url ?? null,
+        username: saved?.username ?? null,
+        relayId: saved?.relayId ?? null,
+        savedAt: saved?.savedAt ?? null,
+      }, null, 2));
+    } else if (!saved) {
+      console.log('No saved relay credentials. Relay will only connect on demand when pairing.');
+    } else {
+      console.log(`Saved relay: ${saved.url} (username=${saved.username}, relayId=${saved.relayId ?? '-'})`);
+    }
+    process.exit(0);
+  }
+  if (action === 'login' || action === 'connect') {
+    const url = (rawArgs[2] && !rawArgs[2].startsWith('-') ? rawArgs[2] : cliArgValue(process.argv, '--relay'))?.trim();
+    const username = (cliArgValue(process.argv, '--username') ?? cliArgValue(process.argv, '--relay-username'))?.trim();
+    const password = cliArgValue(process.argv, '--password') ?? cliArgValue(process.argv, '--relay-password');
+    if (!url || !username || !password) {
+      fail('Usage: tokenfly relay login <url> --username <email> --password <pass>', 2);
+    }
+    try {
+      const result = await AuthenticatedRelayClient.login(url, username, password);
+      saveRelayCredentials(resolved.dataDir, {
+        url,
+        ...(resolved.publicRelayUrl ? { publicUrl: resolved.publicRelayUrl } : {}),
+        username,
+        password,
+        relayId: result.relayId,
+        savedAt: Date.now(),
+      });
+      if (jsonOutput) console.log(JSON.stringify({ saved: true, url, username, relayId: result.relayId }));
+      else console.log(`Saved relay credentials for ${username}@${url} (relayId=${result.relayId}).`);
+      process.exit(0);
+    } catch (error) {
+      fail(error instanceof Error ? error.message : 'Relay login failed');
+    }
+  }
+  if (action === 'logout' || action === 'disconnect') {
+    const removed = clearSavedRelayCredentials(resolved.dataDir);
+    if (jsonOutput) console.log(JSON.stringify({ cleared: removed }));
+    else console.log(removed ? 'Cleared saved relay credentials.' : 'No saved relay credentials found.');
+    process.exit(0);
+  }
+  fail(`Unknown relay subcommand "${action}". Use: status | login | logout`, 2);
 }
 
 // Default command: `tokenfly [start] [options]`

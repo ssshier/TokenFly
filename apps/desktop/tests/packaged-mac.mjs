@@ -1,0 +1,345 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { access, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import net from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createAuthenticatedDevelopmentRelay } from '../../relay/src/authenticated.ts';
+import { ClientE2eeSession, generateX25519KeyPair, parsePairingQrUri } from '../../../packages/crypto/src/index.ts';
+import { AuthenticatedDevelopmentRelayClient, AuthenticatedRelayClient, RelayRoutingIdentity } from '../../../packages/relay-client/src/client.ts';
+
+if (process.platform !== 'darwin') throw new Error('This test requires macOS.');
+const desktop = fileURLToPath(new URL('../', import.meta.url));
+const fixtureAgent = fileURLToPath(new URL('../../../tests/fixtures/fake-agent.mjs', import.meta.url));
+const version = JSON.parse(await readFile(join(desktop, 'package.json'), 'utf8')).version;
+const dmg = resolve(process.argv[2] || join(desktop, 'dist', `TokenFly-${version}-${process.arch}.dmg`));
+const scratch = await realpath(await mkdtemp(join(tmpdir(), 'tokenfly-installed-test-')));
+const mount = join(scratch, 'volume');
+const app = join(scratch, 'Applications', 'TokenFly.app');
+const workspace = join(scratch, 'workspace');
+const dataDir = join(scratch, 'data');
+const binDir = join(scratch, 'test-bin');
+const config = join(scratch, 'config.toml');
+const coreDir = join(app, 'Contents', 'Resources', 'tokenfly-core');
+const node = join(coreDir, 'bin', 'node');
+const adminToken = randomBytes(32).toString('hex');
+const adminUser = 'package-admin@example.com';
+const adminPass = 'PackageAdminPassword123!';
+const relayUser = 'package-user@example.com';
+const relayPass = 'PackageUserPassword123!';
+const storageKey = randomBytes(32).toString('base64');
+const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms));
+const relay = createAuthenticatedDevelopmentRelay({ adminToken, adminAccount: { username: adminUser, password: adminPass } });
+let mounted = false;
+let appProcess;
+let corePid;
+let debugSocket;
+let pairSocket;
+let pairSession;
+let stderr = '';
+
+try {
+  await access(dmg);
+  await mkdir(mount);
+  await mkdir(workspace);
+  await mkdir(dataDir);
+  await mkdir(binDir);
+  await mkdir(dirname(app));
+  await writeFile(join(workspace, 'smoke.txt'), 'installed app workspace');
+
+  execFileSync('/usr/bin/hdiutil', ['attach', '-nobrowse', '-readonly', '-quiet', '-mountpoint', mount, dmg]);
+  mounted = true;
+  execFileSync('/usr/bin/ditto', [join(mount, 'TokenFly.app'), app]);
+  execFileSync('/usr/bin/hdiutil', ['detach', '-quiet', mount]);
+  mounted = false;
+  console.log('Mounted DMG and installed the app into an isolated directory.');
+
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^(TOKENFLY_|CODEX_|OPENCODE_|PI_|OPENAI_API_KEY$|NODE_OPTIONS$|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete env[key];
+  }
+  env.PATH = [binDir, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':');
+  for (const directory of env.PATH.split(':')) {
+    try { await access(join(directory, 'node')); throw new Error(`Unexpected node executable in test PATH: ${directory}`); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+  }
+  env.TOKENFLY_CONFIG = config;
+  env.TOKENFLY_DATA_DIR = dataDir;
+  env.TOKENFLY_STORAGE_KEY = storageKey;
+  const fakeAgent = await readFile(fixtureAgent, 'utf8');
+  await writeFile(join(binDir, 'opencode'), `#!${node}\n${fakeAgent}`, { mode: 0o755 });
+
+  const nodeVersion = execFileSync(node, ['--version'], { cwd: scratch, env, encoding: 'utf8' }).trim();
+  assert.ok(Number(nodeVersion.slice(1).split('.')[0]) >= 24);
+  const coreProbe = `
+    import { fileURLToPath } from 'node:url';
+    import { existsSync } from 'node:fs';
+    for (const name of ['ws', 'qrcode', '@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
+      if (!fileURLToPath(import.meta.resolve(name)).startsWith(process.cwd() + '/node_modules/')) throw new Error(name + ' resolved outside the bundle');
+    }
+    if (!existsSync(fileURLToPath(new URL('./bin.js', import.meta.resolve('@openma/pi-acp'))))) throw new Error('Pi ACP executable missing');
+    const rtc = await import('node-datachannel');
+    const peer = new rtc.default.PeerConnection('packaged-test', { iceServers: [] });
+    peer.close(); rtc.default.cleanup();
+  `;
+  execFileSync(node, ['--input-type=module', '-e', coreProbe], { cwd: coreDir, env });
+  const codexVersion = execFileSync(node, [join(coreDir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), '--version'], { cwd: scratch, env, encoding: 'utf8' });
+  assert.match(codexVersion, /codex-cli/);
+  const piVersion = execFileSync(node, [join(coreDir, 'node_modules', '@openma', 'pi-acp', 'dist', 'bin.js'), '--version'], { cwd: scratch, env, encoding: 'utf8' });
+  assert.match(piVersion, /pi-acp/);
+  console.log(`Bundled Node ${nodeVersion}, native WebRTC, Codex, Pi and core dependencies run without system Node.`);
+
+  relay.server.listen(0, '127.0.0.1');
+  await once(relay.server, 'listening');
+  const relayUrl = `http://127.0.0.1:${relay.server.address().port}`;
+  const admin = await AuthenticatedRelayClient.login(relayUrl, adminUser, adminPass);
+  const createdAccount = await fetch(`${relayUrl}/api/v1/admin/accounts`, {
+    method: 'POST', headers: { authorization: `Bearer ${admin.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ username: relayUser, password: relayPass, role: 'user' }),
+  });
+  assert.equal(createdAccount.status, 201);
+  await writeFile(config, `workspace = ${JSON.stringify(workspace)}\n`, { mode: 0o600 });
+
+  const debugPort = await new Promise((resolvePort, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const port = server.address().port;
+      server.close(() => resolvePort(port));
+    });
+  });
+  appProcess = spawn(join(app, 'Contents', 'MacOS', 'TokenFly'), [
+    `--remote-debugging-port=${debugPort}`,
+    `--user-data-dir=${join(scratch, 'electron')}`,
+  ], { cwd: scratch, env, stdio: ['ignore', 'ignore', 'pipe'] });
+  appProcess.stderr.on('data', (buffer) => { stderr = (stderr + String(buffer)).slice(-4000); });
+
+  let target;
+  for (let attempt = 0; attempt < 160 && !target; attempt++) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
+      target = (await response.json()).find((item) => item.type === 'page');
+    } catch { /* The app is starting. */ }
+    if (appProcess.exitCode !== null) throw new Error(`Installed app exited during startup: ${stderr}`);
+    if (!target) await delay(250);
+  }
+  assert.ok(target, `Installed app did not open a window: ${stderr}`);
+  debugSocket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolveOpen, reject) => {
+    debugSocket.addEventListener('open', resolveOpen, { once: true });
+    debugSocket.addEventListener('error', reject, { once: true });
+  });
+  let nextId = 0;
+  const pending = new Map();
+  debugSocket.addEventListener('message', (event) => {
+    const message = JSON.parse(String(event.data));
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    if (message.error) request.reject(new Error(message.error.message));
+    else request.resolve(message.result);
+  });
+  const evaluate = async (expression) => {
+    const result = await new Promise((resolveEval, reject) => {
+      const id = ++nextId;
+      pending.set(id, { resolve: resolveEval, reject });
+      debugSocket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
+    });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const waitFor = async (expression, label) => {
+    const deadline = Date.now() + 20_000;
+    while (Date.now() < deadline) {
+      if (await evaluate(expression)) return;
+      await delay(100);
+    }
+    throw new Error(`Timed out waiting for ${label}: ${await evaluate('document.body.innerText')}\n${stderr}`);
+  };
+  const click = async (text) => {
+    const found = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === ${JSON.stringify(text)}); if (!button) return false; button.click(); return true; })()`);
+    assert.ok(found, `Button not found: ${text}`);
+  };
+
+  await waitFor(`document.querySelector('.project-name')?.textContent === 'workspace'`, 'installed core startup');
+  await evaluate(`(() => { const select = document.querySelector('.locale-select'); select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`Boolean(document.querySelector('button[title="Send"]'))`, 'English locale');
+  let connection = await evaluate('window.tokenflyDesktop.getCoreConnection()');
+  assert.equal(connection.workspace, workspace);
+  const pidForPort = (port) => {
+    const pid = Number(execFileSync('/usr/sbin/lsof', ['-ti', `TCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim());
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    const command = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+    assert.ok(command.includes(node), 'core must run using the installed Node binary');
+    return pid;
+  };
+  corePid = pidForPort(connection.port);
+
+  await click('Code Review');
+  await click('Files');
+  await waitFor(`[...document.querySelectorAll('.inspector button')].some((item) => item.textContent.trim() === 'smoke.txt')`, 'workspace file');
+  await click('smoke.txt');
+  await waitFor(`document.querySelector('.inspector pre')?.textContent.includes('installed app workspace')`, 'file preview');
+  await evaluate(`(() => {
+    const select = [...document.querySelectorAll('select')].find((item) => [...item.options].some((option) => option.value === 'opencode'));
+    select.value = 'opencode'; select.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await evaluate(`(() => {
+    const input = document.querySelector('textarea');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, 'packaged session');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await delay(100);
+  await evaluate(`document.querySelector('button[title="Send"]').click()`);
+  await waitFor(`document.body.innerText.includes('packaged session') && document.body.innerText.includes('你好，完成。')`, 'session and fake agent response');
+  console.log('Installed app started its bundled core, browsed files and ran an isolated agent session.');
+
+  await click('Mobile & Pairing');
+  await waitFor(`Boolean(document.querySelector('.relay-login-form'))`, 'disconnected relay form');
+  await evaluate(`(() => {
+    const inputs = document.querySelectorAll('.relay-login-form input.relay-input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    [${JSON.stringify(relayUrl)}, ${JSON.stringify(relayUser)}, ${JSON.stringify(relayPass)}].forEach((value, index) => {
+      setter.call(inputs[index], value); inputs[index].dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const remember = document.querySelector('.relay-login-form input[type=checkbox]');
+    if (!remember.checked) remember.click();
+  })()`);
+  await click('Connect & Generate QR');
+  await waitFor(`Boolean(document.querySelector('.modal-card img[alt="Pairing QR"]'))`, 'pairing QR');
+  assert.equal((await stat(join(dataDir, 'relay-credentials.json'))).mode & 0o777, 0o600);
+  const api = async (path, options = {}) => {
+    const response = await fetch(`http://127.0.0.1:${connection.port}${path}`, {
+      ...options,
+      headers: { Authorization: `Bearer ${connection.token}`, ...(options.body ? { 'Content-Type': 'application/json' } : {}) },
+    });
+    assert.ok(response.ok, `Local API ${path}: HTTP ${response.status}`);
+    return response.json();
+  };
+  const invite = await api('/api/pairing/invite', { method: 'POST', body: '{}' });
+  const qr = parsePairingQrUri(invite.uri);
+  assert.ok(qr.enrollmentToken);
+  const routing = RelayRoutingIdentity.temporary();
+  const client = new AuthenticatedDevelopmentRelayClient(relayUrl, relay.relayId, routing);
+  await client.register(qr.enrollmentToken);
+  pairSession = new ClientE2eeSession({ mode: 'pairing', qr, clientKeyPair: generateX25519KeyPair(), clientId: randomBytes(16).toString('hex'), clientName: 'Packaged app test', routingEndpointId: routing.endpointId });
+  pairSocket = await client.connect(qr.roomId, 'b');
+  const requestId = randomUUID();
+  const remoteResult = await new Promise((resolveResult, reject) => {
+    let peerOnline = false;
+    let started = false;
+    let requested = false;
+    const timer = setTimeout(() => reject(new Error('Timed out during encrypted pairing or session sync')), 10_000);
+    const start = () => { if (!started && peerOnline && pairSocket.readyState === 1) { started = true; pairSocket.send(pairSession.start(), { binary: true }); } };
+    pairSocket.on('open', start);
+    pairSocket.on('error', (error) => { clearTimeout(timer); reject(error); });
+    pairSocket.on('message', (data, isBinary) => {
+      try {
+        if (!isBinary) {
+          const message = JSON.parse(String(data));
+          if (message.type === 'peer-online') { peerOnline = true; start(); }
+          if (message.type === 'peer-unavailable') throw new Error('Pairing peer unavailable');
+          return;
+        }
+        const result = pairSession.receiveFrame(Buffer.isBuffer(data) ? data : Buffer.from(data));
+        for (const frame of result.outgoing) pairSocket.send(frame, { binary: true });
+        if (result.authorized && !requested) {
+          requested = true;
+          const request = Buffer.from(JSON.stringify({ kind: 'request', requestId, method: 'sessions.list', params: {} }));
+          for (const frame of pairSession.sendBusinessMessage(request)) pairSocket.send(frame, { binary: true });
+        }
+        if (result.businessMessage) {
+          const message = JSON.parse(result.businessMessage.toString('utf8'));
+          if (message.requestId === requestId) { clearTimeout(timer); resolveResult(message); }
+        }
+      } catch (error) { clearTimeout(timer); reject(error); }
+    });
+  });
+  assert.equal(remoteResult.ok, true);
+  assert.ok(remoteResult.result.sessions.some((session) => session.title.includes('packaged session')));
+  assert.ok((await api('/api/clients')).clients.some((item) => item.clientName === 'Packaged app test'));
+  const user = await AuthenticatedRelayClient.login(relayUrl, relayUser, relayPass);
+  const owned = await (await fetch(`${relayUrl}/api/v1/account/endpoints`, { headers: { authorization: `Bearer ${user.token}` } })).json();
+  assert.ok(owned.items.some((item) => item.id === routing.endpointId));
+  pairSocket.close();
+  pairSocket = undefined;
+  pairSession.close();
+  pairSession = undefined;
+  console.log('Installed app generated a QR code and completed automatic encrypted pairing and session sync.');
+
+  await evaluate(`document.querySelector('.modal-backdrop').click()`);
+  await delay(500);
+  process.kill(corePid, 'SIGKILL');
+  corePid = undefined;
+  await waitFor(`Boolean(document.querySelector('.tf-connection-pill.connecting'))`, 'disconnected status');
+  await waitFor(`Boolean(document.querySelector('.tf-connection-pill.online'))`, 'core restart');
+  connection = await evaluate('window.tokenflyDesktop.getCoreConnection()');
+  corePid = pidForPort(connection.port);
+  await waitFor(`document.body.innerText.includes('packaged session') && document.body.innerText.includes('你好，完成。')`, 'restored session');
+  let status = await api('/api/relay/status');
+  for (let i = 0; i < 100 && !status.enabled; i++) { await delay(50); status = await api('/api/relay/status'); }
+  assert.equal(status.enabled, true, 'saved account should reconnect after core restart');
+  console.log('Installed app restarted the bundled core and restored the saved conversation.');
+
+  await evaluate(`window.location.assign(${JSON.stringify(relayUrl)})`);
+  await waitFor(`document.readyState === 'complete' && Boolean(document.querySelector('#login-form'))`, 'relay console');
+  await evaluate(`(() => {
+    document.querySelector('#login-username').value = ${JSON.stringify(adminUser)};
+    document.querySelector('#login-password').value = ${JSON.stringify(adminPass)};
+    document.querySelector('#login-form').requestSubmit();
+  })()`);
+  await waitFor(`!document.querySelector('#console-view').classList.contains('hidden') && Number(document.querySelector('#kpi-accounts').textContent) >= 2`, 'relay console login and statistics');
+  assert.equal(await evaluate(`document.querySelector('#relay-id-text').textContent`), relay.relayId);
+  const initialTheme = await evaluate(`document.documentElement.dataset.theme`);
+  await evaluate(`document.querySelector('#theme-toggle').click()`);
+  assert.notEqual(await evaluate(`document.documentElement.dataset.theme`), initialTheme);
+  await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.__copiedFixture = text; } } })`);
+  await evaluate(`document.querySelector('#copy-url-btn').click()`);
+  await waitFor(`window.__copiedFixture === ${JSON.stringify(relayUrl)}`, 'relay URL copy');
+  await evaluate(`document.querySelector('[data-tab="accounts"]').click()`);
+  await waitFor(`document.querySelector('#accounts-body').innerText.includes(${JSON.stringify(relayUser)})`, 'account list');
+  await evaluate(`(() => { const input = document.querySelector('#account-search'); input.value = ${JSON.stringify(relayUser)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  assert.equal(await evaluate(`document.querySelector('#accounts-body').innerText.includes(${JSON.stringify(adminUser)})`), false);
+  await evaluate(`(() => {
+    const input = document.querySelector('#account-search'); input.value = ''; input.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('#new-username').value = 'ui-fixture@example.com';
+    document.querySelector('#gen-password-btn').click();
+  })()`);
+  assert.ok(await evaluate(`document.querySelector('#new-password').value.length >= 12`));
+  await evaluate(`document.querySelector('#create-account-form').requestSubmit()`);
+  await waitFor(`document.querySelector('#created-account-banner').innerText.includes('ui-fixture')`, 'console account creation');
+  await evaluate(`document.querySelector('#created-account-banner button').click()`);
+  await waitFor(`window.__copiedFixture.includes('ui-fixture') && window.__copiedFixture.includes('Password:')`, 'copy account connection details');
+  await waitFor(`document.querySelector('#accounts-body').innerText.includes('ui-fixture')`, 'new account list');
+  await evaluate(`(() => { const row = [...document.querySelectorAll('#accounts-body tr')].find((item) => item.innerText.includes('ui-fixture')); [...row.querySelectorAll('button')].find((button) => button.textContent === '重置密码').click(); })()`);
+  await waitFor(`!document.querySelector('#reset-modal').classList.contains('hidden') && document.querySelector('#reset-password-input').value.length >= 12`, 'reset password dialog');
+  const resetPassword = await evaluate(`document.querySelector('#reset-password-input').value`);
+  await evaluate(`document.querySelector('#reset-password-form').requestSubmit()`);
+  await waitFor(`document.querySelector('#reset-modal').classList.contains('hidden')`, 'reset account password');
+  assert.equal((await AuthenticatedRelayClient.login(relayUrl, 'ui-fixture@example.com', resetPassword)).account.username, 'ui-fixture@example.com');
+  await evaluate(`document.querySelector('[data-tab="all-devices"]').click()`);
+  await evaluate(`(() => { const input = document.querySelector('#all-device-search'); input.value = ${JSON.stringify(relayUser)}; input.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+  await waitFor(`document.querySelector('#all-endpoints-body').innerText.includes(${JSON.stringify(relayUser)})`, 'device search');
+  await evaluate(`document.querySelector('[data-tab="security"]').click()`);
+  await evaluate(`(() => {
+    document.querySelector('#cur-password').value = ${JSON.stringify(adminPass)};
+    document.querySelector('#next-password').value = 'ChangedAdminPassword123!';
+    document.querySelector('#confirm-password').value = 'ChangedAdminPassword123!';
+    document.querySelector('#change-password-form').requestSubmit();
+  })()`);
+  await waitFor(`!document.querySelector('#login-view').classList.contains('hidden')`, 'self-service password change');
+  console.log('Relay console login, theme, copying, metrics, account and device search, account creation and password changes passed.');
+} finally {
+  pairSocket?.close();
+  pairSession?.close();
+  debugSocket?.close();
+  if (corePid) { try { process.kill(corePid, 'SIGTERM'); } catch { /* already stopped */ } }
+  if (appProcess && appProcess.exitCode === null) appProcess.kill();
+  await delay(500);
+  if (mounted) { try { execFileSync('/usr/bin/hdiutil', ['detach', '-quiet', mount]); } catch { /* report through hdiutil */ } }
+  await relay.close();
+  await rm(scratch, { recursive: true, force: true });
+}
