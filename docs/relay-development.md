@@ -104,7 +104,7 @@ curl --fail --show-error https://relay.example.com/healthz
 | 方法和路径 | 用途 |
 | --- | --- |
 | `GET /healthz`、`/health`、`/ready` | 健康检查 |
-| `GET /`、`/app.js`、`/app.css` | 管理控制台与静态资源 |
+| `GET /`、`/app.js`、`/app.css`、`/favicon.svg`、`/favicon.ico` | 管理控制台与静态资源（与桌面端保持一致的应用图标） |
 | `POST /api/v1/auth/login`、`POST /api/v1/auth/logout`、`POST /api/v1/auth/password`；`GET /api/v1/auth/me` | 登录、退出、修改密码和当前账号 |
 | `GET /api/v1/account/endpoints` | 查看本账号设备 |
 | `POST /api/v1/account/enrollment-tokens` | 签发有有效期和使用次数限制的账号级注册令牌 |
@@ -114,10 +114,12 @@ curl --fail --show-error https://relay.example.com/healthz
 | `GET/PUT /api/v1/admin/ice-config`；`GET /v1/ice-servers` | 管理员配置 ICE；已登记设备凭签名获取服务器及短期 TURN 凭据 |
 | `POST /v1/pairing-enrollments` | 由已登录账号或服务端管理员令牌申请短期扫码注册凭据 |
 | `POST /v1/registrations/challenge`、`/v1/registrations/complete` | 使用账号会话、注册令牌或扫码凭据登记 P-256 路由身份 |
-| `POST /v1/connections/challenge` | 获取绑定端点、房间与角色的连接挑战 |
-| `GET /v1/rooms/:roomId/:role` | 经签名验证后升级为 WebSocket，转发二进制密文 |
-| `GET /v1/host/multiplex` | 工作电脑通过一个经签名验证的 WebSocket 管理多个房间 |
+| `POST /v1/connections/challenge` | 获取绑定端点、房间与角色的连接挑战（兼容旧挑战握手） |
+| `GET /v1/rooms/:roomId/:role` | 经挑战签名或 0-RTT 时间戳+随机数签名验证后升级为 WebSocket，转发二进制密文 |
+| `GET /v1/host/multiplex` | 工作电脑通过单个经 0-RTT 签名验证的 WebSocket 复用多个房间（`join`/`leave` 控制帧 + 16 字节房间 ID 前缀二进制帧） |
 | `POST /v1/endpoints/:id/revoke` | 服务端管理员或设备所属账号撤销端点 |
+
+中继在优雅停机时以关闭码 `4012`（`SERVER_SHUTDOWN`）通知客户端跳过退避立即重连；对写入缓冲溢出的慢速连接使用关闭码 `4008`（`SLOW_CONSUMER`）断开。
 
 ## 安全边界
 

@@ -135,7 +135,7 @@ npm run icons:generate
 npm run app-icon:generate
 ```
 
-前者生成 Android 图标代码及矢量资源；后者从统一路径和主题色生成应用图标资源。修改图标后检查生成文件并将相关源文件与资源一并提交，应用运行时不需要联网下载图标。
+前者生成 Android 图标代码及矢量资源；后者从统一路径和主题色生成应用图标资源。中继 Web 控制台（`apps/relay/src/console-ui.ts`）的头部图标和 `/favicon.svg`、`/favicon.ico` 与桌面端图标保持一致。修改图标后检查生成文件并将相关源文件与资源一并提交，应用运行时不需要联网下载图标。
 
 ## 本地化与提交
 

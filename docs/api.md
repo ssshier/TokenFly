@@ -49,9 +49,9 @@ TokenFly 有三个不同的接口边界：桌面应用使用本机控制 API，�
 }
 ```
 
-响应通过同一个 `requestId` 关联请求，包含 `ok` 和 `result`，失败时包含 `error.code`、`error.message`。服务端还可推送 `session.updated` 事件。方法按功能分为：
+响应通过同一个 `requestId` 关联请求，包含 `ok` 和 `result`，失败时包含 `error.code`、`error.message`。服务端还可推送 `session.updated` 与 `transport.webrtcCandidate`（Trickle ICE 候选地址）事件。方法按功能分为：
 
-- `system.hello`、`transport.webrtcConfig`、`transport.webrtcOffer`、`transport.webrtcCandidate`：设备信息与直连候选地址协商。
+- `system.hello`、`transport.webrtcConfig`、`transport.webrtcOffer`、`transport.webrtcCandidate`：设备信息与能力声明（如 `webrtc`、`trickleIce`）、ICE 服务器获取及直连协商（`webrtcOffer` 支持 `trickle` 与 `directOnly`）。
 - `agents.options`、`workspaces.*`、`workspace.*`：Agent 配置、工作区与只读文件浏览。
 - `sessions.*`：创建、删除、恢复、配置、原生历史导入和历史同步。
 - `turns.prompt`、`turns.cancel`、`turns.forceStop`、`approvals.respond`：执行与审批。
