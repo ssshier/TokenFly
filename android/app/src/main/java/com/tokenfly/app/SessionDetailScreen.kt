@@ -52,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +103,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     var bottomDockHeightPx by remember(session.id) { mutableIntStateOf(0) }
     var seenCount by remember(session.id) { mutableIntStateOf(session.timeline.size) }
     var followTail by remember(session.id) { mutableStateOf(savedAnchor == null) }
+    var scrollingToTail by remember(session.id) { mutableStateOf(false) }
 
     DisposableEffect(session.id) {
         onDispose {
@@ -117,6 +119,12 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         }
     }
 
+    LaunchedEffect(session.id, listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling && !scrollingToTail) followTail = false
+        }
+    }
+
     LaunchedEffect(
         session.id,
         session.timeline.size,
@@ -127,20 +135,27 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         bottomDockHeightPx,
     ) {
         if (followTail && !userDragging && timelineEntries.isNotEmpty()) {
-            val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(timelineEntries.size + 1)
-            if (listState.canScrollForward) {
-                listState.scrollToItem(targetIndex)
-            }
-            val beforeFrameIndex = listState.firstVisibleItemIndex
-            androidx.compose.runtime.withFrameNanos { }
-            if (followTail && !userDragging && listState.firstVisibleItemIndex >= beforeFrameIndex && listState.canScrollForward) {
-                listState.scrollToItem(targetIndex)
-            }
             seenCount = session.timeline.size
+            snapshotFlow {
+                Triple(
+                    listState.layoutInfo.totalItemsCount,
+                    listState.canScrollForward,
+                    listState.isScrollInProgress,
+                )
+            }.collect { (count, canScrollForward, scrolling) ->
+                if (count > 0 && canScrollForward && !scrolling) {
+                    scrollingToTail = true
+                    try {
+                        listState.scrollToItem(count - 1)
+                    } finally {
+                        scrollingToTail = false
+                    }
+                }
+            }
         }
     }
-    LaunchedEffect(isAtBottom, userDragging) {
-        if (isAtBottom && listState.layoutInfo.totalItemsCount > 0) {
+    LaunchedEffect(isAtBottom, userDragging, listState.isScrollInProgress) {
+        if (isAtBottom && !listState.isScrollInProgress && listState.layoutInfo.totalItemsCount > 0) {
             followTail = true
             seenCount = session.timeline.size
         } else if (userDragging) {

@@ -122,7 +122,7 @@ internal fun FloatingComposer(
 
     @Composable
     fun ActionsButton() {
-        Box {
+        Box(contentAlignment = Alignment.Center) {
             IconButton(
                 onClick = {
                     showPermissions = false
@@ -372,7 +372,7 @@ internal fun FloatingComposer(
             modifier = Modifier.fillMaxWidth(),
             content = {
                 ActionsButton()
-                Box {
+                Box(contentAlignment = Alignment.Center) {
                     if (expanded) PermissionPickerButton()
                 }
                 DraftField(Modifier.fillMaxWidth())

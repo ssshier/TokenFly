@@ -68,6 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
+private val sessionActionSize = 40.dp
+private val sessionActionEndPadding = 6.dp
+
 private enum class HomeTab(private val labelProvider: () -> String) {
     Active({ tr(R.string.ui_recently_997a5e) }),
     Archived({ tr(R.string.ui_archived_82395d) }),
@@ -384,6 +387,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 fontWeight = FontWeight.Medium,
                             )
                             Row(
+                                modifier = Modifier.padding(end = sessionActionEndPadding),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -394,7 +398,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 }
                                 IconButton(
                                     onClick = { model.setSessionGroupBy(nextGroupBy) },
-                                    modifier = Modifier.size(40.dp).testTag("session_group_toggle").semantics {
+                                    modifier = Modifier.size(sessionActionSize).testTag("session_group_toggle").semantics {
                                         contentDescription = tr(R.string.group_switch_description, state.sessionGroupBy.label)
                                         stateDescription = state.sessionGroupBy.label
                                     },
@@ -816,7 +820,7 @@ private fun SessionRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 9.dp),
+            .padding(horizontal = sessionActionEndPadding, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -843,7 +847,7 @@ private fun SessionRow(
         }
         IconButton(
             onClick = onToggleArchive,
-            modifier = Modifier.size(36.dp).semantics { contentDescription = if (archived) tr(R.string.ui_restore_5dfea5, session.title) else tr(R.string.ui_archive_dd86ac, session.title) },
+            modifier = Modifier.size(sessionActionSize).semantics { contentDescription = if (archived) tr(R.string.ui_restore_5dfea5, session.title) else tr(R.string.ui_archive_dd86ac, session.title) },
         ) {
             ArchiveGlyph(colors.faint, restore = archived)
         }
@@ -865,7 +869,7 @@ private fun SessionGroupHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onToggle)
-            .padding(start = 2.dp, end = 4.dp, top = 10.dp, bottom = 6.dp),
+            .padding(start = 2.dp, end = sessionActionEndPadding, top = 10.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isWorkspaceHeader) {
@@ -875,27 +879,29 @@ private fun SessionGroupHeader(
             AgentAvatar(group.agent)
             Spacer(Modifier.width(10.dp))
         }
-        Text(
-            text = group.title,
-            color = colors.ink,
-            fontSize = if (isWorkspaceHeader) 16.sp else 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.width(8.dp))
-        Icon(
-            imageVector = if (collapsed) AppIcons.ChevronRight else AppIcons.ChevronDown,
-            contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
-            tint = colors.muted,
-            modifier = Modifier.size(18.dp),
-        )
-        Spacer(Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = group.title,
+                color = colors.ink,
+                fontSize = if (isWorkspaceHeader) 16.sp else 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = if (collapsed) AppIcons.ChevronRight else AppIcons.ChevronDown,
+                contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
+                tint = colors.muted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         if (onQuickNew != null) {
             IconButton(
                 onClick = onQuickNew,
                 enabled = canCreate,
-                modifier = Modifier.size(32.dp).semantics { contentDescription = tr(R.string.ui_create_a_new_session_at_3a5880, group.title) },
+                modifier = Modifier.size(sessionActionSize).semantics { contentDescription = tr(R.string.ui_create_a_new_session_at_3a5880, group.title) },
             ) {
                 ComposeBoxGlyph(if (canCreate) colors.muted else colors.faint)
             }
@@ -918,7 +924,7 @@ private fun SessionSubgroupHeader(
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onToggle)
-            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 4.dp),
+            .padding(start = 10.dp, end = sessionActionEndPadding, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isWorkspace) {
@@ -934,27 +940,29 @@ private fun SessionSubgroupHeader(
             )
             Spacer(Modifier.width(10.dp))
         }
-        Text(
-            text = "${subgroup.title} (${subgroup.sessions.size})",
-            color = colors.ink,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.width(6.dp))
-        Icon(
-            imageVector = if (collapsed) AppIcons.ChevronRight else AppIcons.ChevronDown,
-            contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
-            tint = colors.muted,
-            modifier = Modifier.size(16.dp),
-        )
-        Spacer(Modifier.weight(1f))
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "${subgroup.title} (${subgroup.sessions.size})",
+                color = colors.ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                imageVector = if (collapsed) AppIcons.ChevronRight else AppIcons.ChevronDown,
+                contentDescription = if (collapsed) tr(R.string.ui_expand_00bd39) else tr(R.string.ui_close_afd4b7),
+                tint = colors.muted,
+                modifier = Modifier.size(16.dp),
+            )
+        }
         if (isWorkspace) {
             IconButton(
                 onClick = onQuickNew,
                 enabled = canCreate,
-                modifier = Modifier.size(30.dp).semantics { contentDescription = tr(R.string.ui_create_a_new_session_at_3a5880, subgroup.title) },
+                modifier = Modifier.size(sessionActionSize).semantics { contentDescription = tr(R.string.ui_create_a_new_session_at_3a5880, subgroup.title) },
             ) {
                 ComposeBoxGlyph(if (canCreate) colors.muted else colors.faint)
             }
@@ -1026,7 +1034,6 @@ internal fun DevicesPanel(
                     .padding(16.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ConnectionBadge(state.connection, Modifier.testTag("current_connection_status"))
                     Text(
                         text = currentDeviceName(state),
                         color = colors.ink,
@@ -1034,8 +1041,9 @@ internal fun DevicesPanel(
                         fontSize = 16.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f, fill = false).testTag("current_connection_name"),
                     )
+                    ConnectionBadge(state.connection, Modifier.testTag("current_connection_status"))
                 }
                 if (state.isRemote && state.connection == ConnectionStatus.Online) {
                     Text(
@@ -1146,11 +1154,12 @@ internal fun DevicesPanel(
                         .border(1.dp, if (isCurrent) colors.statusAccent else colors.border, RoundedCornerShape(14.dp))
                         .padding(14.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (isCurrent) {
-                            ConnectionBadge(state.connection)
-                        }
-                        Column(Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
                                 text = deviceDisplayName(device.deviceId, state.deviceAliases),
                                 color = colors.ink,
@@ -1158,16 +1167,20 @@ internal fun DevicesPanel(
                                 fontSize = 14.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false).testTag("paired_device_name_${device.deviceId}"),
                             )
-                            Text(
-                                text = "${tr(R.string.device_host_id_label, device.deviceId.take(12))} · ${device.relayUrl}",
-                                color = colors.muted,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            if (isCurrent) {
+                                ConnectionBadge(state.connection, Modifier.testTag("paired_connection_status_${device.deviceId}"))
+                            }
                         }
+                        Text(
+                            text = "${tr(R.string.device_host_id_label, device.deviceId.take(12))} · ${device.relayUrl}",
+                            color = colors.muted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),

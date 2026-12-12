@@ -59,6 +59,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import kotlin.math.abs
 
 @RunWith(AndroidJUnit4::class)
 class UiRenderingTest {
@@ -125,6 +126,15 @@ class UiRenderingTest {
             historyTruncated = false,
             canAttemptResume = false,
             approvals = emptyList(),
+            configOptions = listOf(
+                SessionConfigOption(
+                    id = "model",
+                    name = "Model",
+                    category = "model",
+                    currentValue = "model-a",
+                    options = listOf(SessionConfigChoice("model-a", "Model A")),
+                ),
+            ),
             error = null,
         )
         var draft by mutableStateOf("")
@@ -147,6 +157,11 @@ class UiRenderingTest {
         }
 
         composeRule.onNodeWithTag("session_composer").performClick().assertIsFocused()
+        val addCenter = composeRule.onNodeWithTag("composer_add_button").fetchSemanticsNode().boundsInRoot.center.y
+        val permissionCenter = composeRule.onNodeWithTag("permission_picker_button").fetchSemanticsNode().boundsInRoot.center.y
+        val modelCenter = composeRule.onNodeWithText("Model A").fetchSemanticsNode().boundsInRoot.center.y
+        val sendCenter = composeRule.onNodeWithContentDescription("发送").fetchSemanticsNode().boundsInRoot.center.y
+        assertTrue("Composer controls should share a vertical center", listOf(permissionCenter, modelCenter, sendCenter).all { abs(it - addCenter) <= 1.5f })
         composeRule.onNodeWithTag("session_composer").performTextInput("hello")
         composeRule.onNodeWithTag("session_composer").assertIsFocused()
         composeRule.onNodeWithContentDescription("发送").assertIsEnabled().performClick()
@@ -297,6 +312,58 @@ class UiRenderingTest {
         composeRule.runOnIdle { timeline = timeline + TimelineItem("new-2", "assistant", "第二条新回复") }
         composeRule.onNodeWithText("第二条新回复").assertIsNotDisplayed()
         composeRule.onNodeWithText("1 条新消息").assertIsDisplayed()
+    }
+
+    @Test fun timelineRestoresBottomAfterNavigationAndKeepsItWhenViewportShrinks() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+        val model = TokenFlyViewModel(context)
+        val session = Session(
+            id = "return-to-tail",
+            agent = "codex",
+            title = "滚动位置",
+            workspace = "/tmp/demo",
+            status = "idle",
+            revision = 1L,
+            timeline = (1..24).map { TimelineItem("return-$it", "assistant", "历史消息 $it") },
+            historyTruncated = false,
+            canAttemptResume = false,
+            approvals = emptyList(),
+            error = null,
+        )
+        var showingDetail by mutableStateOf(true)
+        var height by mutableStateOf(650.dp)
+        composeRule.setContent {
+            val live by model.state.collectAsState()
+            TokenFlyTheme(ThemeMode.Light) {
+                if (showingDetail) {
+                    Box(Modifier.fillMaxWidth().height(height)) {
+                        SessionScreen(
+                            AppState(connection = ConnectionStatus.Online, readingAnchors = live.readingAnchors),
+                            session,
+                            model,
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("timeline_list").performScrollToKey("footer-spacer")
+        composeRule.onNodeWithText("历史消息 24").assertIsDisplayed()
+        composeRule.runOnIdle { showingDetail = false }
+        composeRule.runOnIdle { assertFalse(session.id in model.state.value.readingAnchors) }
+        composeRule.runOnIdle { showingDetail = true }
+        composeRule.onNodeWithText("历史消息 24").assertIsDisplayed()
+        composeRule.runOnIdle { height = 360.dp }
+        composeRule.onNodeWithText("历史消息 24").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("回到底部").assertDoesNotExist()
+
+        // An intentional scroll into history should still be restored on return.
+        composeRule.onNodeWithTag("timeline_list").performTouchInput { swipeDown(); swipeDown() }
+        composeRule.onNodeWithContentDescription("回到底部").assertIsDisplayed()
+        composeRule.runOnIdle { showingDetail = false }
+        composeRule.runOnIdle { assertTrue(session.id in model.state.value.readingAnchors) }
+        composeRule.runOnIdle { showingDetail = true }
+        composeRule.onNodeWithContentDescription("回到底部").assertIsDisplayed()
     }
 
     @Test fun sanitizesControlSequencesAndParsesLongCodeBlocksSafely() {
@@ -542,6 +609,11 @@ class UiRenderingTest {
         composeRule.onNodeWithTag("session_group_toggle").assertIsDisplayed()
         composeRule.onNodeWithText("Codex CLI").assertIsDisplayed()
         composeRule.onNodeWithText("ws-alpha (1)").assertIsDisplayed()
+        val actionColumn = composeRule.onNodeWithTag("session_group_toggle").fetchSemanticsNode().boundsInRoot.center.x
+        val groupAction = composeRule.onNodeWithContentDescription("在 Codex CLI 新建会话").fetchSemanticsNode().boundsInRoot.center.x
+        val workspaceAction = composeRule.onNodeWithContentDescription("在 ws-alpha 新建会话").fetchSemanticsNode().boundsInRoot.center.x
+        val archiveAction = composeRule.onNodeWithContentDescription("归档 Codex 修复").fetchSemanticsNode().boundsInRoot.center.x
+        assertTrue("Session actions should share a trailing column", listOf(groupAction, workspaceAction, archiveAction).all { abs(it - actionColumn) <= 1.5f })
         composeRule.onNodeWithTag("session_list").performScrollToKey("sub:agent:pi|ws:/tmp/ws-beta")
         composeRule.onNodeWithText("Pi Agent").assertIsDisplayed()
         composeRule.onNodeWithText("ws-beta (1)").assertIsDisplayed()
@@ -567,8 +639,15 @@ class UiRenderingTest {
         composeRule.onNodeWithText("配对详情").assertIsDisplayed()
         composeRule.onNodeWithText("E2EE 直连").assertIsDisplayed()
         composeRule.onNodeWithTag("current_connection_status").assertTextEquals("已连接").assertHasNoClickAction()
+        val currentName = composeRule.onNodeWithTag("current_connection_name").fetchSemanticsNode().boundsInRoot
+        val currentStatus = composeRule.onNodeWithTag("current_connection_status").fetchSemanticsNode().boundsInRoot
+        assertTrue("Current connection status should follow the device name", currentName.right <= currentStatus.left && abs(currentName.center.y - currentStatus.center.y) <= 1.5f)
         composeRule.onNodeWithText("检测连接").assertIsDisplayed()
         composeRule.onNodeWithText("浏览工作区").assertIsDisplayed()
+        composeRule.onNodeWithTag("paired_device_${pc1.deviceId}").performScrollTo()
+        val pairedName = composeRule.onNodeWithTag("paired_device_name_${pc1.deviceId}").fetchSemanticsNode().boundsInRoot
+        val pairedStatus = composeRule.onNodeWithTag("paired_connection_status_${pc1.deviceId}").fetchSemanticsNode().boundsInRoot
+        assertTrue("Paired connection status should follow the device name", pairedName.right <= pairedStatus.left && abs(pairedName.center.y - pairedStatus.center.y) <= 1.5f)
         composeRule.onNode(hasText("台式工作站") and hasAnyAncestor(hasTestTag("paired_device_${pc2.deviceId}"))).performScrollTo().assertIsDisplayed()
     }
 
