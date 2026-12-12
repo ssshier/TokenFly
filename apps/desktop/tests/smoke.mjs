@@ -103,7 +103,7 @@ try {
     await evaluate(`document.querySelector('button[title="Send"]').click()`);
   };
 
-  await waitFor(`document.querySelector('.project-name')?.textContent === 'workspace'`, 'core startup');
+  await waitFor(`document.querySelector('.tf-context-pill')?.textContent?.includes('workspace')`, 'core startup');
   await evaluate(`(() => { const select = document.querySelector('.locale-select'); select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`Boolean(document.querySelector('button[title="Send"]'))`, 'English locale');
   await send('desktop smoke');

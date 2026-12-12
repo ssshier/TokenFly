@@ -56,14 +56,15 @@ function resolveCoreEntryPath(): string {
   return found;
 }
 
-function resolveNodeBinary(): string {
-  if (process.env.TOKENFLY_NODE_BIN) return process.env.TOKENFLY_NODE_BIN;
-  if (app.isPackaged && process.platform === 'darwin') {
-    const bundledNode = join(process.resourcesPath, 'tokenfly-core', 'bin', 'node');
-    if (!existsSync(bundledNode)) throw new Error('The bundled TokenFly Node.js runtime is missing.');
-    return bundledNode;
+function resolveNodeRuntime(): { binary: string; runAsNode: boolean } {
+  if (process.env.TOKENFLY_NODE_BIN) {
+    return { binary: process.env.TOKENFLY_NODE_BIN, runAsNode: false };
   }
-  return 'node';
+  const electronNodeMajor = Number(process.versions.node.split('.')[0]);
+  if (app.isPackaged || electronNodeMajor >= 24) {
+    return { binary: process.execPath, runAsNode: true };
+  }
+  return { binary: 'node', runAsNode: false };
 }
 
 export class TokenFlyCoreManager {
@@ -96,7 +97,7 @@ export class TokenFlyCoreManager {
     const defaultDataDir = join(homedir(), '.tokenfly');
     const dataDir = process.env.TOKENFLY_DATA_DIR?.trim() || defaultDataDir;
     const configPath = process.env.TOKENFLY_CONFIG?.trim() || join(defaultDataDir, 'config.toml');
-    const nodeBinary = resolveNodeBinary();
+    const runtime = resolveNodeRuntime();
     const args = [entryPath, 'start', '--port', '0', '--json-ready', '--no-interactive'];
 
     // Ensure first-time desktop launch works seamlessly even before `tokenfly init`.
@@ -111,6 +112,8 @@ export class TokenFlyCoreManager {
           join(homedir(), '.opencode', 'bin'),
           join(homedir(), '.local', 'bin'),
           join(homedir(), '.bun', 'bin'),
+          join(homedir(), '.cargo', 'bin'),
+          join(homedir(), '.npm-global', 'bin'),
           '/opt/homebrew/bin',
           '/usr/local/bin',
         ].filter((dir) => existsSync(dir));
@@ -120,11 +123,12 @@ export class TokenFlyCoreManager {
       : currentPath;
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...(runtime.runAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
       ...(mergedPath ? { PATH: mergedPath } : {}),
       ...(storageKey ? { TOKENFLY_STORAGE_KEY: storageKey } : {}),
     };
 
-    const child = spawn(nodeBinary, args, {
+    const child = spawn(runtime.binary, args, {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: process.platform === 'win32',

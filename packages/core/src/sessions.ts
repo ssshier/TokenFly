@@ -174,7 +174,9 @@ export interface SessionPersistence {
   close(): void;
 }
 
-function resolveDefaultCodexCommand(): { command: string; args: string[] } {
+function resolveDefaultCodexCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
+  const override = env.CODEX_ACP_BIN?.trim();
+  if (override) return { command: override, args: [] };
   try {
     return {
       command: process.execPath,
@@ -182,6 +184,30 @@ function resolveDefaultCodexCommand(): { command: string; args: string[] } {
     };
   } catch {
     return { command: 'codex-acp', args: [] };
+  }
+}
+
+function resolveSystemCodexBinary(env: NodeJS.ProcessEnv): string | undefined {
+  const override = env.CODEX_PATH?.trim() || env.CODEX_BIN?.trim();
+  if (override) return override;
+  const binName = process.platform === 'win32' ? 'codex.exe' : 'codex';
+  const pathDirs = (env.PATH ?? '').split(delimiter).filter(Boolean);
+  const candidates = [...new Set([...pathDirs, ...extraCliBinDirs(env)])];
+  for (const dir of candidates) {
+    const candidate = join(dir, binName);
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return undefined;
+}
+
+function hasBundledCodexPackage(): boolean {
+  try {
+    import.meta.resolve('@openai/codex/bin/codex.js');
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -203,6 +229,7 @@ function extraCliBinDirs(source: NodeJS.ProcessEnv): string[] {
     join(home, '.local', 'bin'),
     join(home, '.bun', 'bin'),
     join(home, '.cargo', 'bin'),
+    join(home, '.npm-global', 'bin'),
     '/opt/homebrew/bin',
     '/usr/local/bin',
   ];
@@ -239,7 +266,7 @@ function enrichAgentPath(currentPath: string | undefined, source: NodeJS.Process
 
 function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter = currentPlatform): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
-  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR)$/i;
+  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|ELECTRON_RUN_AS_NODE)$/i;
   const platformKeys = new Set(platform.getExtraAgentEnvKeys().map((key) => key.toUpperCase()));
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined && !key.startsWith('TOKENFLY_') && (allowed.test(key) || platformKeys.has(key.toUpperCase()))) {
@@ -248,6 +275,14 @@ function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter =
   }
   const enrichedPath = enrichAgentPath(result.PATH, source);
   if (enrichedPath !== undefined) result.PATH = enrichedPath;
+  if (!result.CODEX_PATH) {
+    const systemCodex = resolveSystemCodexBinary(result);
+    if (systemCodex) {
+      result.CODEX_PATH = systemCodex;
+    } else if (!hasBundledCodexPackage()) {
+      result.CODEX_PATH = process.platform === 'win32' ? 'codex.exe' : 'codex';
+    }
+  }
   // Additional provider variables are opt-in and are never sent to the Android client.
   for (const key of (source.TOKENFLY_FORWARD_ENV ?? '').split(',').map((value) => value.trim())) {
     if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) && !key.startsWith('TOKENFLY_') && source[key] !== undefined) {
@@ -381,7 +416,7 @@ export class SessionManager {
     }
     const rawEnv = options.env ?? process.env;
     this.commands = {
-      codex: options.commands?.codex ?? resolveDefaultCodexCommand(),
+      codex: options.commands?.codex ?? resolveDefaultCodexCommand(rawEnv),
       opencode: options.commands?.opencode ?? resolveDefaultOpencodeCommand(rawEnv),
       pi: options.commands?.pi ?? resolveDefaultPiCommand(rawEnv),
     };

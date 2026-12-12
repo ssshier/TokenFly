@@ -22,6 +22,7 @@
     "@agentclientprotocol/codex-acp": "2.13.0",
     "@agentclientprotocol/sdk": "2.13.2",
     "@earendil-works/pi-coding-agent": "1.9.0",
+    "@noble/ciphers": "2.5.0",
     "@openma/pi-acp": "0.1.9",
     "node-datachannel": "0.33.7",
     "qrcode": "^1.5.4",

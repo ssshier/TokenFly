@@ -10,8 +10,16 @@ files:
 extraResources:
   - from: ../tokenfly
     to: tokenfly-core/apps/tokenfly
+    filter:
+      - "**/*"
+      - "!**/*.test.ts"
+      - "!**/.DS_Store"
   - from: ../../packages
     to: tokenfly-core/packages
+    filter:
+      - "**/*"
+      - "!**/*.test.ts"
+      - "!**/.DS_Store"
   - from: ../../package.json
     to: tokenfly-core/package.json
 mac:
@@ -20,8 +28,6 @@ mac:
   extraResources:
     - from: .packaging/core/node_modules
       to: tokenfly-core/node_modules
-    - from: .packaging/core/bin/node
-      to: tokenfly-core/bin/node
   target:
     - dmg
     - zip

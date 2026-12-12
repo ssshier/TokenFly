@@ -2,14 +2,15 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { access, mkdtemp, mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuthenticatedDevelopmentRelay } from '../../relay/src/authenticated.ts';
 import { ClientE2eeSession, generateX25519KeyPair, parsePairingQrUri } from '../../../packages/crypto/src/index.ts';
 import { AuthenticatedDevelopmentRelayClient, AuthenticatedRelayClient, RelayRoutingIdentity } from '../../../packages/relay-client/src/client.ts';
+import { AcpClient } from '../../../packages/acp-client/src/client.ts';
 
 if (process.platform !== 'darwin') throw new Error('This test requires macOS.');
 const desktop = fileURLToPath(new URL('../', import.meta.url));
@@ -24,7 +25,7 @@ const dataDir = join(scratch, 'data');
 const binDir = join(scratch, 'test-bin');
 const config = join(scratch, 'config.toml');
 const coreDir = join(app, 'Contents', 'Resources', 'tokenfly-core');
-const node = join(coreDir, 'bin', 'node');
+const electronBin = join(app, 'Contents', 'MacOS', 'TokenFly');
 const adminToken = randomBytes(32).toString('hex');
 const adminUser = 'package-admin@example.com';
 const adminPass = 'PackageAdminPassword123!';
@@ -59,7 +60,7 @@ try {
 
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (/^(TOKENFLY_|CODEX_|OPENCODE_|PI_|OPENAI_API_KEY$|NODE_OPTIONS$|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete env[key];
+    if (/^(TOKENFLY_|CODEX_|OPENCODE_|PI_|OPENAI_|ANTHROPIC_|GEMINI_|GOOGLE_GENERATIVE_AI_|OPENROUTER_|DEEPSEEK_|GROQ_|XAI_|MISTRAL_|COHERE_|OLLAMA_|AZURE_|AWS_|VERTEX_|NODE_OPTIONS$|ELECTRON_RUN_AS_NODE$)/i.test(key)) delete env[key];
   }
   env.PATH = [binDir, '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(':');
   for (const directory of env.PATH.split(':')) {
@@ -69,15 +70,34 @@ try {
   env.TOKENFLY_CONFIG = config;
   env.TOKENFLY_DATA_DIR = dataDir;
   env.TOKENFLY_STORAGE_KEY = storageKey;
-  const fakeAgent = await readFile(fixtureAgent, 'utf8');
-  await writeFile(join(binDir, 'opencode'), `#!${node}\n${fakeAgent}`, { mode: 0o755 });
+  await writeFile(join(binDir, 'opencode'), `#!/bin/sh\nexec env ELECTRON_RUN_AS_NODE=1 ${JSON.stringify(electronBin)} ${JSON.stringify(fixtureAgent)} "$@"\n`, { mode: 0o755 });
+  await writeFile(join(binDir, 'codex'), '#!/bin/sh\nprintf invoked > "$CODEX_PROBE_MARKER"\nexit 19\n', { mode: 0o755 });
+  const runAsNodeEnv = { ...env, ELECTRON_RUN_AS_NODE: '1' };
 
-  const nodeVersion = execFileSync(node, ['--version'], { cwd: scratch, env, encoding: 'utf8' }).trim();
-  assert.ok(Number(nodeVersion.slice(1).split('.')[0]) >= 24);
+  const nodeVersion = execFileSync(electronBin, ['--version'], { cwd: scratch, env: runAsNodeEnv, encoding: 'utf8' }).trim();
+  assert.ok(Number(nodeVersion.slice(1).split('.')[0]) >= 24, `Expected Electron built-in Node >= 24, got ${nodeVersion}`);
+  await assert.rejects(access(join(coreDir, 'bin', 'node')), 'standalone bin/node should not be bundled');
+  await assert.rejects(access(join(coreDir, 'node_modules', '@openai', 'codex')), 'bundled @openai/codex should be excluded');
+  const moduleRoot = await realpath(join(coreDir, 'node_modules'));
+  const checkLinks = async (directory) => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) await checkLinks(path);
+      else if (entry.isSymbolicLink()) {
+        const target = await realpath(path);
+        assert.ok(target.startsWith(`${moduleRoot}${sep}`), `Dependency link escapes the installed package: ${path}`);
+      }
+    }
+  };
+  await checkLinks(moduleRoot);
+  for (const path of ['docs/codemode.md', 'docs/providers.md', 'examples', 'README.md', 'CHANGELOG.md']) {
+    await access(join(coreDir, 'node_modules', '@earendil-works', 'pi-coding-agent', path));
+  }
+  await access(join(coreDir, 'node_modules', 'yaml', 'dist', 'doc', 'directives.js'));
   const coreProbe = `
     import { fileURLToPath } from 'node:url';
     import { existsSync } from 'node:fs';
-    for (const name of ['ws', 'qrcode', '@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
+    for (const name of ['ws', 'qrcode', '@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp', '@noble/ciphers/chacha.js', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
       if (!fileURLToPath(import.meta.resolve(name)).startsWith(process.cwd() + '/node_modules/')) throw new Error(name + ' resolved outside the bundle');
     }
     if (!existsSync(fileURLToPath(new URL('./bin.js', import.meta.resolve('@openma/pi-acp'))))) throw new Error('Pi ACP executable missing');
@@ -85,12 +105,39 @@ try {
     const peer = new rtc.default.PeerConnection('packaged-test', { iceServers: [] });
     peer.close(); rtc.default.cleanup();
   `;
-  execFileSync(node, ['--input-type=module', '-e', coreProbe], { cwd: coreDir, env });
-  const codexVersion = execFileSync(node, [join(coreDir, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'), '--version'], { cwd: scratch, env, encoding: 'utf8' });
-  assert.match(codexVersion, /codex-cli/);
-  const piVersion = execFileSync(node, [join(coreDir, 'node_modules', '@openma', 'pi-acp', 'dist', 'bin.js'), '--version'], { cwd: scratch, env, encoding: 'utf8' });
+  execFileSync(electronBin, ['--input-type=module', '-e', coreProbe], { cwd: coreDir, env: runAsNodeEnv });
+  const piVersion = execFileSync(electronBin, [join(coreDir, 'node_modules', '@openma', 'pi-acp', 'dist', 'bin.js'), '--version'], { cwd: scratch, env: runAsNodeEnv, encoding: 'utf8' });
   assert.match(piVersion, /pi-acp/);
-  console.log(`Bundled Node ${nodeVersion}, native WebRTC, Codex, Pi and core dependencies run without system Node.`);
+  const piHome = join(scratch, 'pi-agent');
+  await mkdir(piHome);
+  const piClient = new AcpClient({
+    command: electronBin,
+    args: [join(coreDir, 'node_modules', '@openma', 'pi-acp', 'dist', 'bin.js'), '--pi-package-dir', join(coreDir, 'node_modules', '@earendil-works', 'pi-coding-agent')],
+    cwd: workspace,
+    env: { ...runAsNodeEnv, HOME: scratch, PI_CODING_AGENT_DIR: piHome, PI_SKIP_VERSION_CHECK: '1', ANTHROPIC_API_KEY: 'tokenfly-fixture-key' },
+  });
+  try {
+    const initialized = await piClient.initialize();
+    assert.equal(initialized.protocolVersion, 1);
+    const piSession = await piClient.request('session/new', { cwd: workspace, mcpServers: [] }, 20_000);
+    assert.ok(piSession.sessionId, 'packaged Pi must create an ACP session');
+  } finally {
+    piClient.close();
+  }
+  const codexProbe = `
+    import { existsSync } from 'node:fs';
+    import { SessionManager } from './packages/core/src/sessions.ts';
+    const manager = new SessionManager({ workspace: process.env.TEST_WORKSPACE, env: process.env });
+    try {
+      try { await manager.probeAgentOptions('codex', process.env.TEST_WORKSPACE, true); } catch { /* The fixture intentionally exits. */ }
+      if (!existsSync(process.env.CODEX_PROBE_MARKER)) throw new Error('The system Codex fixture was not invoked');
+    } finally { manager.close(); }
+  `;
+  execFileSync(electronBin, ['--input-type=module', '-e', codexProbe], {
+    cwd: coreDir,
+    env: { ...runAsNodeEnv, HOME: scratch, TEST_WORKSPACE: workspace, CODEX_PROBE_MARKER: join(scratch, 'codex-probe') },
+  });
+  console.log(`Electron built-in Node ${nodeVersion}, native WebRTC, Pi and system Codex discovery work without bundled Node or Codex.`);
 
   relay.server.listen(0, '127.0.0.1');
   await once(relay.server, 'listening');
@@ -164,7 +211,7 @@ try {
     assert.ok(found, `Button not found: ${text}`);
   };
 
-  await waitFor(`document.querySelector('.project-name')?.textContent === 'workspace'`, 'installed core startup');
+  await waitFor(`document.querySelector('.tf-context-pill')?.textContent?.includes('workspace')`, 'installed core startup');
   await evaluate(`(() => { const select = document.querySelector('.locale-select'); select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`Boolean(document.querySelector('button[title="Send"]'))`, 'English locale');
   let connection = await evaluate('window.tokenflyDesktop.getCoreConnection()');
@@ -173,7 +220,7 @@ try {
     const pid = Number(execFileSync('/usr/sbin/lsof', ['-ti', `TCP:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' }).trim());
     assert.ok(Number.isInteger(pid) && pid > 0);
     const command = execFileSync('/bin/ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
-    assert.ok(command.includes(node), 'core must run using the installed Node binary');
+    assert.ok(command.includes(electronBin), 'core must run using Electron built-in Node runtime');
     return pid;
   };
   corePid = pidForPort(connection.port);
@@ -232,7 +279,9 @@ try {
     let peerOnline = false;
     let started = false;
     let requested = false;
-    const timer = setTimeout(() => reject(new Error('Timed out during encrypted pairing or session sync')), 10_000);
+    const timer = setTimeout(() => reject(new Error(
+      `Timed out during encrypted pairing or session sync (peerOnline=${peerOnline}, started=${started}, requested=${requested}, phase=${pairSession.getPhase()}, socket=${pairSocket.readyState})\n${stderr}`,
+    )), 10_000);
     const start = () => { if (!started && peerOnline && pairSocket.readyState === 1) { started = true; pairSocket.send(pairSession.start(), { binary: true }); } };
     pairSocket.on('open', start);
     pairSocket.on('error', (error) => { clearTimeout(timer); reject(error); });

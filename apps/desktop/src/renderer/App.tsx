@@ -34,6 +34,8 @@ import { TokenFlyApiClient } from './api';
 import { DiffViewer } from './components/DiffViewer';
 import { MarkdownMessage } from './components/MarkdownMessage';
 import {
+  AgentIcon,
+  ConfigOptionIcon,
   ConnectionBadge,
   PermissionModeIcon,
   SessionStatusIcon,
@@ -56,6 +58,7 @@ import type {
   PendingPairing,
   PermissionMode,
   RelayStatus,
+  SessionConfigOption,
   SessionDetail,
   SessionSummary,
   TimelineItem,
@@ -70,9 +73,13 @@ interface PendingAttachment {
   dataBase64: string;
 }
 
+type SessionGroupBy = 'agent_workspace' | 'workspace_agent';
+
 const MAX_ATTACHMENTS = 5;
 const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
 const THEME_STORAGE_KEY = 'tokenfly.desktop.theme';
+const GROUP_BY_STORAGE_KEY = 'tokenfly.desktop.groupBy';
+const AGENT_ORDER: Record<string, number> = { codex: 0, opencode: 1, pi: 2 };
 
 function getSavedTheme(): ThemeMode {
   try {
@@ -82,6 +89,16 @@ function getSavedTheme(): ThemeMode {
     // ignore
   }
   return 'system';
+}
+
+function getSavedGroupBy(): SessionGroupBy {
+  try {
+    const raw = window.localStorage.getItem(GROUP_BY_STORAGE_KEY);
+    if (raw === 'agent_workspace' || raw === 'workspace_agent') return raw;
+  } catch {
+    // ignore
+  }
+  return 'agent_workspace';
 }
 
 function basename(path: string): string {
@@ -161,20 +178,25 @@ export function App() {
   const [inspectorTab, setInspectorTab] = useState<'changes' | 'files'>('changes');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [collapsedProjects, setCollapsedProjects] = useState<Record<string, boolean>>({});
+  const [groupBy, setGroupBy] = useState<SessionGroupBy>(() => getSavedGroupBy());
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [expandedToolGroups, setExpandedToolGroups] = useState<Record<string, boolean>>({});
   const [keepAwake, setKeepAwake] = useState(false);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
 
-  // Composer state
+  // Composer & New Session Options
+  const [availableAgents, setAvailableAgents] = useState<AgentKind[]>(['codex', 'opencode', 'pi']);
   const [draft, setDraft] = useState('');
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [newAgent, setNewAgent] = useState<AgentKind>('codex');
   const [newWorkspace, setNewWorkspace] = useState('');
   const [newPermission, setNewPermission] = useState<PermissionMode>('default');
+  const [newSessionOptions, setNewSessionOptions] = useState<SessionConfigOption[]>([]);
+  const [newConfigValues, setNewConfigValues] = useState<Record<string, string>>({});
+  const [loadingNewOptions, setLoadingNewOptions] = useState(false);
   const [sending, setSending] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -315,6 +337,10 @@ export function App() {
         setDeviceName(info.deviceName);
         setDefaultWorkspace(info.workspace);
         setWorkspaces(info.workspaces);
+        if (Array.isArray(info.agents) && info.agents.length > 0) {
+          setAvailableAgents(info.agents);
+          setNewAgent((current) => info.agents.includes(current) ? current : info.agents[0]);
+        }
         setNewWorkspace((current) => info.workspaces.includes(current) ? current : info.workspace);
         setRelayStatus(info.relay);
         setSessions(list.sessions);
@@ -458,23 +484,179 @@ export function App() {
     if (dropped.length > 0) void addFilesAsAttachments(dropped);
   };
 
-  // Group sessions into Pinned + Projects (excluding archived)
-  const { pinnedSessions, projectGroups } = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const visible = sessions.filter((s) => !s.archived && (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q)));
-    const pinned = visible.filter((s) => s.pinned);
-    const byProject = new Map<string, SessionSummary[]>();
-    for (const ws of workspaces) byProject.set(ws, []);
-    for (const s of visible) {
-      const list = byProject.get(s.workspace) ?? [];
-      list.push(s);
-      byProject.set(s.workspace, list);
+  // Persist grouping preference
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(GROUP_BY_STORAGE_KEY, groupBy);
+    } catch {
+      // ignore
     }
-    return {
-      pinnedSessions: pinned,
-      projectGroups: [...byProject.entries()].map(([workspace, items]) => ({ workspace, items })),
-    };
-  }, [sessions, workspaces, searchQuery]);
+  }, [groupBy]);
+
+  // Probe model & config options when creating a new session
+  const targetNewWorkspace = newWorkspace || defaultWorkspace;
+  useEffect(() => {
+    if (selectedId !== null || !client || !targetNewWorkspace) {
+      return;
+    }
+    let cancelled = false;
+    setLoadingNewOptions(true);
+    client.probeAgentOptions(newAgent, targetNewWorkspace)
+      .then((res) => {
+        if (cancelled) return;
+        const opts = Array.isArray(res.options) ? res.options : [];
+        setNewSessionOptions(opts);
+        setNewConfigValues((prev) => {
+          const next: Record<string, string> = {};
+          for (const opt of opts) {
+            const prevVal = prev[opt.id];
+            const validPrev = prevVal && opt.options.some((choice) => choice.value === prevVal);
+            next[opt.id] = validPrev ? prevVal : (opt.currentValue || opt.options[0]?.value || '');
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setNewSessionOptions([]);
+          setNewConfigValues({});
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingNewOptions(false);
+      });
+    return () => { cancelled = true; };
+  }, [client, selectedId, newAgent, targetNewWorkspace]);
+
+  const startNewChatIn = useCallback((opts?: { agent?: AgentKind; workspace?: string }) => {
+    if (opts?.agent) setNewAgent(opts.agent);
+    if (opts?.workspace) setNewWorkspace(opts.workspace);
+    navigateToSession(null);
+  }, [navigateToSession]);
+
+  const handleTogglePin = useCallback(async (session: SessionSummary) => {
+    if (!client) return;
+    const nextPinned = !session.pinned;
+    setSessions((prev) => prev.map((item) => (item.id === session.id ? { ...item, pinned: nextPinned } : item)));
+    setActiveSession((prev) => (prev && prev.id === session.id ? { ...prev, pinned: nextPinned } : prev));
+    try {
+      const res = await client.updateSessionMeta(session.id, { pinned: nextPinned });
+      setActiveSession((prev) => (prev && prev.id === session.id ? res.session : prev));
+      await refreshSessions(client);
+    } catch (error) {
+      setErrorBanner(error instanceof Error ? error.message : 'Pin update failed');
+      await refreshSessions(client).catch(() => {});
+    }
+  }, [client, refreshSessions]);
+
+  // Group sessions matching Android SessionOrganization (Pinned + 2-level Agent/Workspace or Workspace/Agent)
+  const { pinnedSessions, sessionGroups } = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const visible = sessions.filter((s) =>
+      !s.archived && (
+        !q
+        || s.title.toLowerCase().includes(q)
+        || s.workspace.toLowerCase().includes(q)
+        || agentDisplayName(s.agent).toLowerCase().includes(q)
+      ),
+    );
+    const byUpdatedDesc = (a: SessionSummary, b: SessionSummary) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    const pinned = visible.filter((s) => s.pinned).sort(byUpdatedDesc);
+    const remaining = visible.filter((s) => !s.pinned);
+
+    interface SubgroupItem {
+      key: string;
+      title: string;
+      agent?: AgentKind;
+      workspace?: string;
+      sessions: SessionSummary[];
+    }
+    interface GroupItem {
+      key: string;
+      title: string;
+      agent?: AgentKind;
+      workspace?: string;
+      count: number;
+      subgroups: SubgroupItem[];
+    }
+
+    const groups: GroupItem[] = [];
+    if (groupBy === 'agent_workspace') {
+      const byAgent = new Map<AgentKind, SessionSummary[]>();
+      for (const s of remaining) {
+        const list = byAgent.get(s.agent) ?? [];
+        list.push(s);
+        byAgent.set(s.agent, list);
+      }
+      const sortedAgents = [...byAgent.entries()].sort(([a], [b]) =>
+        (AGENT_ORDER[a] ?? 99) - (AGENT_ORDER[b] ?? 99) || a.localeCompare(b),
+      );
+      for (const [agent, agentSessions] of sortedAgents) {
+        const byWs = new Map<string, SessionSummary[]>();
+        for (const s of agentSessions) {
+          const list = byWs.get(s.workspace) ?? [];
+          list.push(s);
+          byWs.set(s.workspace, list);
+        }
+        const subgroups: SubgroupItem[] = [...byWs.entries()]
+          .sort(([, a], [, b]) => Math.max(...b.map((x) => x.updatedAt ?? 0)) - Math.max(...a.map((x) => x.updatedAt ?? 0)))
+          .map(([ws, list]) => ({
+            key: `agent:${agent}|ws:${ws}`,
+            title: basename(ws),
+            agent,
+            workspace: ws,
+            sessions: list.sort(byUpdatedDesc),
+          }));
+        groups.push({
+          key: `agent:${agent}`,
+          title: agentDisplayName(agent),
+          agent,
+          count: agentSessions.length,
+          subgroups,
+        });
+      }
+    } else {
+      const byWs = new Map<string, SessionSummary[]>();
+      for (const ws of workspaces) {
+        if (!q || ws.toLowerCase().includes(q)) byWs.set(ws, []);
+      }
+      for (const s of remaining) {
+        const list = byWs.get(s.workspace) ?? [];
+        list.push(s);
+        byWs.set(s.workspace, list);
+      }
+      const sortedWorkspaces = [...byWs.entries()].sort(([, a], [, b]) => {
+        const maxA = a.length ? Math.max(...a.map((x) => x.updatedAt ?? 0)) : -1;
+        const maxB = b.length ? Math.max(...b.map((x) => x.updatedAt ?? 0)) : -1;
+        return maxB - maxA;
+      });
+      for (const [ws, wsSessions] of sortedWorkspaces) {
+        const byAgent = new Map<AgentKind, SessionSummary[]>();
+        for (const s of wsSessions) {
+          const list = byAgent.get(s.agent) ?? [];
+          list.push(s);
+          byAgent.set(s.agent, list);
+        }
+        const subgroups: SubgroupItem[] = [...byAgent.entries()]
+          .sort(([a], [b]) => (AGENT_ORDER[a] ?? 99) - (AGENT_ORDER[b] ?? 99) || a.localeCompare(b))
+          .map(([agent, list]) => ({
+            key: `ws:${ws}|agent:${agent}`,
+            title: agentDisplayName(agent),
+            agent,
+            workspace: ws,
+            sessions: list.sort(byUpdatedDesc),
+          }));
+        groups.push({
+          key: `ws:${ws}`,
+          title: basename(ws),
+          workspace: ws,
+          count: wsSessions.length,
+          subgroups,
+        });
+      }
+    }
+    return { pinnedSessions: pinned, sessionGroups: groups };
+  }, [sessions, workspaces, searchQuery, groupBy]);
 
   const handleSend = async () => {
     if (!client || (!draft.trim() && attachments.length === 0) || sending) return;
@@ -486,10 +668,16 @@ export function App() {
     try {
       let targetId = selectedId;
       if (!targetId) {
+        const configPayload: Record<string, string> = {};
+        for (const opt of newSessionOptions) {
+          const val = newConfigValues[opt.id];
+          if (val) configPayload[opt.id] = val;
+        }
         const created = await client.createSession({
           agent: newAgent,
           workspace: activeWorkspace || defaultWorkspace,
           permissionMode: newPermission,
+          ...(Object.keys(configPayload).length > 0 ? { config: configPayload } : {}),
         });
         targetId = created.session.id;
         navigateToSession(targetId);
@@ -688,91 +876,184 @@ export function App() {
             </button>
 
             {pinnedSessions.length > 0 && (
-              <>
-                <div className="section-label"><span>{t(locale, 'pinned')}</span></div>
+              <div className="pinned-section">
+                <div className="section-label">
+                  <span className="section-label-left">
+                    <Pin size={11} />
+                    <span>{t(locale, 'pinned')}</span>
+                    <span className="group-count">{pinnedSessions.length}</span>
+                  </span>
+                </div>
                 {pinnedSessions.map((s) => (
                   <div
                     key={`pin-${s.id}`}
                     className={`session-row pinned-row ${selectedId === s.id ? 'active' : ''}`}
                     onClick={() => navigateToSession(s.id)}
                   >
+                    <AgentIcon agent={s.agent} size={13} />
                     <span className="session-row-title">{s.title}</span>
-                    <SessionStatusIcon status={s.status} locale={locale} />
+                    <span className="session-status-indicator">
+                      <SessionStatusIcon status={s.status} locale={locale} />
+                    </span>
+                    <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        className="icon-btn small pinned-active"
+                        title={t(locale, 'unpin')}
+                        onClick={() => void handleTogglePin(s)}
+                      >
+                        <PinOff size={12} />
+                      </button>
+                      <button
+                        className="icon-btn small"
+                        title={t(locale, 'archive')}
+                        onClick={() => {
+                          if (!client) return;
+                          void client.updateSessionMeta(s.id, { archived: true }).then(() => {
+                            if (selectedId === s.id) navigateToSession(null);
+                            return refreshSessions(client);
+                          });
+                        }}
+                      >
+                        <Archive size={12} />
+                      </button>
+                    </span>
                   </div>
                 ))}
-              </>
+              </div>
             )}
 
             <div className="section-label">
-              <span>{t(locale, 'projects')}</span>
+              <div className="group-mode-toggle" role="tablist">
+                <button
+                  type="button"
+                  className={`group-mode-btn ${groupBy === 'agent_workspace' ? 'active' : ''}`}
+                  onClick={() => setGroupBy('agent_workspace')}
+                >
+                  {t(locale, 'groupByAgent')}
+                </button>
+                <button
+                  type="button"
+                  className={`group-mode-btn ${groupBy === 'workspace_agent' ? 'active' : ''}`}
+                  onClick={() => setGroupBy('workspace_agent')}
+                >
+                  {t(locale, 'groupByWorkspace')}
+                </button>
+              </div>
               <button className="icon-btn small" title={t(locale, 'addWorkspace')} onClick={() => void handleAddWorkspace()}>
                 <FolderPlus size={14} />
               </button>
             </div>
 
-            {projectGroups.map(({ workspace, items }) => {
-              const collapsed = collapsedProjects[workspace] === true;
+            {sessionGroups.map((group) => {
+              const collapsed = collapsedGroups[group.key] === true;
               return (
-                <div key={workspace} className="project-group">
-                  <button
+                <div key={group.key} className="project-group">
+                  <div
                     className="project-header"
-                    onClick={() => setCollapsedProjects((prev) => ({ ...prev, [workspace]: !collapsed }))}
+                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: !collapsed }))}
                   >
                     <span className="project-header-left">
-                      <Folder size={14} />
-                      <span className="project-name">{basename(workspace)}</span>
+                      {group.agent ? <AgentIcon agent={group.agent} size={14} /> : <Folder size={14} />}
+                      <span className="project-name">{group.title}</span>
+                      {group.count > 0 && <span className="group-count">{group.count}</span>}
                     </span>
-                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                      {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                    <span className="project-header-right">
+                      <button
+                        type="button"
+                        className="icon-btn small group-quick-add"
+                        title={t(locale, 'newInGroup')}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startNewChatIn({ agent: group.agent, workspace: group.workspace });
+                        }}
+                      >
+                        <Plus size={12} />
+                      </button>
+                      <span className="group-chevron">
+                        {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                      </span>
                     </span>
-                  </button>
+                  </div>
 
-                  {!collapsed && items.map((s) => (
-                    <div
-                      key={s.id}
-                      className={`session-row ${selectedId === s.id ? 'active' : ''}`}
-                      onClick={() => navigateToSession(s.id)}
-                    >
-                      <span className="session-row-title">{s.title}</span>
-                      <span className="session-status-indicator">
-                        <SessionStatusIcon status={s.status} locale={locale} />
-                      </span>
-                      <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          className="icon-btn small"
-                          title={s.pinned ? t(locale, 'unpin') : t(locale, 'pin')}
-                          onClick={() => {
-                            if (!client) return;
-                            void client.updateSessionMeta(s.id, { pinned: !s.pinned }).then(() => refreshSessions(client));
-                          }}
+                  {!collapsed && group.subgroups.map((sub) => {
+                    const subCollapsed = collapsedGroups[sub.key] === true;
+                    return (
+                      <div key={sub.key} className="subgroup-block">
+                        <div
+                          className="subgroup-header"
+                          onClick={() => setCollapsedGroups((prev) => ({ ...prev, [sub.key]: !subCollapsed }))}
                         >
-                          {s.pinned ? <PinOff size={12} /> : <Pin size={12} />}
-                        </button>
-                        <button
-                          className="icon-btn small"
-                          title={t(locale, 'archive')}
-                          onClick={() => {
-                            if (!client) return;
-                            void client.updateSessionMeta(s.id, { archived: true }).then(() => {
-                              if (selectedId === s.id) navigateToSession(null);
-                              return refreshSessions(client);
-                            });
-                          }}
-                        >
-                          <Archive size={12} />
-                        </button>
-                      </span>
-                    </div>
-                  ))}
+                          <span className="project-header-left">
+                            {groupBy === 'agent_workspace'
+                              ? <Folder size={12} />
+                              : <AgentIcon agent={sub.agent ?? 'codex'} size={12} />}
+                            <span className="subgroup-name">{sub.title}</span>
+                            <span className="group-count">{sub.sessions.length}</span>
+                          </span>
+                          <span className="project-header-right">
+                            <button
+                              type="button"
+                              className="icon-btn small group-quick-add"
+                              title={t(locale, 'newInGroup')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startNewChatIn({ agent: sub.agent, workspace: sub.workspace });
+                              }}
+                            >
+                              <Plus size={11} />
+                            </button>
+                            <span className="group-chevron">
+                              {subCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
+                            </span>
+                          </span>
+                        </div>
+
+                        {!subCollapsed && sub.sessions.map((s) => (
+                          <div
+                            key={s.id}
+                            className={`session-row nested-row ${selectedId === s.id ? 'active' : ''}`}
+                            onClick={() => navigateToSession(s.id)}
+                          >
+                            <span className="session-row-title">{s.title}</span>
+                            <span className="session-status-indicator">
+                              <SessionStatusIcon status={s.status} locale={locale} />
+                            </span>
+                            <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                className="icon-btn small"
+                                title={s.pinned ? t(locale, 'unpin') : t(locale, 'pin')}
+                                onClick={() => void handleTogglePin(s)}
+                              >
+                                {s.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+                              </button>
+                              <button
+                                className="icon-btn small"
+                                title={t(locale, 'archive')}
+                                onClick={() => {
+                                  if (!client) return;
+                                  void client.updateSessionMeta(s.id, { archived: true }).then(() => {
+                                    if (selectedId === s.id) navigateToSession(null);
+                                    return refreshSessions(client);
+                                  });
+                                }}
+                              >
+                                <Archive size={12} />
+                              </button>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })}
           </div>
 
           <div className="sidebar-footer">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+            <div className="sidebar-device-info">
               <span className="avatar-badge">{deviceName.slice(0, 2).toUpperCase()}</span>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{deviceName}</span>
+              <span className="sidebar-device-name">{deviceName}</span>
             </div>
             <div className="sidebar-footer-controls">
               <div className="locale-select-wrap" title={t(locale, 'languageLabel')}>
@@ -786,6 +1067,7 @@ export function App() {
                     <option key={opt.value} value={opt.value}>{opt.label}</option>
                   ))}
                 </select>
+                <ChevronDown size={11} className="pill-chevron" />
               </div>
               <button className="icon-btn small" title={themeTitle} onClick={cycleThemeMode}>
                 <ThemeModeIcon mode={themeMode} size={13} />
@@ -863,11 +1145,21 @@ export function App() {
                 title={`${t(locale, 'openInFinder')}: ${activeWorkspace}`}
                 onClick={() => void window.tokenflyDesktop?.openPath(activeWorkspace)}
               >
-                <Folder size={11} />
+                <Folder size={12} />
                 <span>{basename(activeWorkspace)}</span>
-                <Laptop size={11} style={{ marginLeft: 3 }} />
+                <span className="pill-divider" />
+                <Laptop size={12} />
                 <span>{deviceName}</span>
-                <ExternalLink size={10} />
+                <ExternalLink size={11} />
+              </button>
+            )}
+            {activeSession && (
+              <button
+                className={`icon-btn small ${activeSession.pinned ? 'pinned-active' : ''}`}
+                title={activeSession.pinned ? t(locale, 'unpin') : t(locale, 'pin')}
+                onClick={() => void handleTogglePin(activeSession)}
+              >
+                {activeSession.pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </button>
             )}
           </div>
@@ -1012,6 +1304,19 @@ export function App() {
                 <div style={{ fontSize: 13, maxWidth: 420 }}>
                   {t(locale, 'emptySubtitle')}
                 </div>
+                <div className="empty-agent-pills">
+                  {availableAgents.map((agent) => (
+                    <button
+                      key={agent}
+                      type="button"
+                      className={`empty-agent-pill ${newAgent === agent ? 'active' : ''}`}
+                      onClick={() => setNewAgent(agent)}
+                    >
+                      <AgentIcon agent={agent} size={14} />
+                      <span>{agentDisplayName(agent)}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
 
@@ -1118,11 +1423,12 @@ export function App() {
                         <option value="read_only">{t(locale, 'permReadOnly')}</option>
                         <option value="full_access">{t(locale, 'permFullAccess')}</option>
                       </select>
+                      <ChevronDown size={12} className="pill-chevron" />
                     </span>
 
                     {!activeSession && workspaces.length > 0 && (
                       <span className="tf-pill-control">
-                        <Folder size={12} />
+                        <Folder size={13} />
                         <select
                           className="inline-select"
                           value={newWorkspace}
@@ -1132,43 +1438,81 @@ export function App() {
                             <option key={ws} value={ws}>{basename(ws)}</option>
                           ))}
                         </select>
+                        <ChevronDown size={12} className="pill-chevron" />
                       </span>
                     )}
                   </div>
 
                   <div className="composer-toolbar-group">
                     {!activeSession ? (
-                      <span className="tf-pill-control">
-                        <select
-                          className="inline-select"
-                          value={newAgent}
-                          onChange={(e) => setNewAgent(e.target.value as AgentKind)}
-                        >
-                          <option value="codex">Codex CLI</option>
-                          <option value="opencode">OpenCode</option>
-                          <option value="pi">Pi Agent</option>
-                        </select>
-                      </span>
-                    ) : (
-                      activeSession.configOptions?.slice(0, 2).map((opt) => (
-                        <span key={opt.id} className="tf-pill-control">
+                      <>
+                        <span className="tf-pill-control">
+                          <AgentIcon agent={newAgent} size={13} />
                           <select
                             className="inline-select"
-                            value={opt.currentValue}
-                            disabled={activeSession.status !== 'idle'}
-                            onChange={(e) => {
-                              if (!client) return;
-                              void client.setConfigOption(activeSession.id, opt.id, e.target.value)
-                                .then((r) => setActiveSession(r.session))
-                                .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'));
-                            }}
+                            value={newAgent}
+                            onChange={(e) => setNewAgent(e.target.value as AgentKind)}
                           >
-                            {opt.options.map((choice) => (
-                              <option key={choice.value} value={choice.value}>{choice.name}</option>
+                            {availableAgents.map((agent) => (
+                              <option key={agent} value={agent}>{agentDisplayName(agent)}</option>
                             ))}
                           </select>
+                          <ChevronDown size={12} className="pill-chevron" />
                         </span>
-                      ))
+                        {loadingNewOptions ? (
+                          <span className="tf-pill-control loading-pill">
+                            <Loader2 size={12} className="spin" />
+                            <span>{t(locale, 'loadingModels')}</span>
+                          </span>
+                        ) : (
+                          newSessionOptions.map((opt) => (
+                            <span key={opt.id} className="tf-pill-control" title={opt.description || opt.name}>
+                              <ConfigOptionIcon category={opt.category} id={opt.id} size={13} />
+                              <select
+                                className="inline-select"
+                                value={newConfigValues[opt.id] ?? opt.currentValue}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setNewConfigValues((prev) => ({ ...prev, [opt.id]: nextVal }));
+                                }}
+                              >
+                                {opt.options.map((choice) => (
+                                  <option key={choice.value} value={choice.value}>{choice.name}</option>
+                                ))}
+                              </select>
+                              <ChevronDown size={12} className="pill-chevron" />
+                            </span>
+                          ))
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="tf-pill-control static-pill">
+                          <AgentIcon agent={activeSession.agent} size={13} />
+                          <span>{agentDisplayName(activeSession.agent)}</span>
+                        </span>
+                        {activeSession.configOptions?.map((opt) => (
+                          <span key={opt.id} className="tf-pill-control" title={opt.description || opt.name}>
+                            <ConfigOptionIcon category={opt.category} id={opt.id} size={13} />
+                            <select
+                              className="inline-select"
+                              value={opt.currentValue}
+                              disabled={activeSession.status !== 'idle'}
+                              onChange={(e) => {
+                                if (!client) return;
+                                void client.setConfigOption(activeSession.id, opt.id, e.target.value)
+                                  .then((r) => setActiveSession(r.session))
+                                  .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'));
+                              }}
+                            >
+                              {opt.options.map((choice) => (
+                                <option key={choice.value} value={choice.value}>{choice.name}</option>
+                              ))}
+                            </select>
+                            <ChevronDown size={12} className="pill-chevron" />
+                          </span>
+                        ))}
+                      </>
                     )}
 
                     {isRunning && activeSession && client ? (

@@ -7,10 +7,12 @@ import {
   createPublicKey,
   diffieHellman,
   generateKeyPairSync,
+  getCiphers,
   hkdfSync,
   timingSafeEqual,
   type KeyObject,
 } from 'node:crypto';
+import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 
 export const NOISE_PROTOCOL_NAME = 'Noise_XX_25519_ChaChaPoly_SHA256';
 export const X25519_KEY_BYTES = 32;
@@ -21,6 +23,8 @@ const X25519_SPKI_PREFIX = Buffer.from('302a300506032b656e032100', 'hex');
 const X25519_PKCS8_PREFIX = Buffer.from('302e020100300506032b656e04220420', 'hex');
 const EMPTY_BUFFER = Buffer.alloc(0);
 const ALL_ZERO_KEY = Buffer.alloc(X25519_KEY_BYTES, 0);
+// Electron's BoringSSL-backed Node can omit this cipher even when Node itself is recent.
+const HAS_NATIVE_CHACHA20_POLY1305 = getCiphers().includes('chacha20-poly1305');
 
 export interface X25519KeyPair {
   publicKey: Buffer;
@@ -164,6 +168,9 @@ function encodeNoiseNonce(counter: bigint): Buffer {
 
 function aeadEncrypt(key: Uint8Array, counter: bigint, ad: Uint8Array, plaintext: Uint8Array): Buffer {
   const nonce = encodeNoiseNonce(counter);
+  if (!HAS_NATIVE_CHACHA20_POLY1305) {
+    return Buffer.from(chacha20poly1305(key, nonce, ad).encrypt(plaintext));
+  }
   const cipher = createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: AEAD_TAG_BYTES });
   cipher.setAAD(ad, { plaintextLength: plaintext.byteLength });
   const encrypted = cipher.update(plaintext);
@@ -177,6 +184,9 @@ function aeadDecrypt(key: Uint8Array, counter: bigint, ad: Uint8Array, ciphertex
     throw new Error('Ciphertext shorter than authentication tag');
   }
   const nonce = encodeNoiseNonce(counter);
+  if (!HAS_NATIVE_CHACHA20_POLY1305) {
+    return Buffer.from(chacha20poly1305(key, nonce, ad).decrypt(ciphertext));
+  }
   const body = ciphertext.subarray(0, ciphertext.byteLength - AEAD_TAG_BYTES);
   const tag = ciphertext.subarray(ciphertext.byteLength - AEAD_TAG_BYTES);
   const decipher = createDecipheriv('chacha20-poly1305', key, nonce, { authTagLength: AEAD_TAG_BYTES });

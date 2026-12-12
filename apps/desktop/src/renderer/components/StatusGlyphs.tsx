@@ -1,16 +1,21 @@
 import {
   AlertTriangle,
   Check,
+  Code2,
+  Cpu,
   Hand,
   Lock,
   Monitor,
   Moon,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Sun,
+  Terminal,
   X,
 } from 'lucide-react';
 import { t, type ResolvedLocale } from '../i18n';
-import type { PermissionMode, SessionSummary } from '../types';
+import type { AgentKind, PermissionMode, SessionSummary } from '../types';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 
@@ -144,4 +149,28 @@ export function ThemeModeIcon({ mode, size = 14 }: { mode: ThemeMode; size?: num
     default:
       return <Monitor size={size} />;
   }
+}
+
+/**
+ * Distinct agent glyph matching Android agent categories.
+ */
+export function AgentIcon({ agent, size = 13 }: { agent: AgentKind | string; size?: number }) {
+  switch (agent) {
+    case 'codex':
+      return <Terminal size={size} className="agent-glyph agent-codex" />;
+    case 'opencode':
+      return <Code2 size={size} className="agent-glyph agent-opencode" />;
+    case 'pi':
+      return <Sparkles size={size} className="agent-glyph agent-pi" />;
+    default:
+      return <Cpu size={size} className="agent-glyph" />;
+  }
+}
+
+export function ConfigOptionIcon({ category, id, size = 13 }: { category?: string; id: string; size?: number }) {
+  const key = (category || id).toLowerCase();
+  if (key.includes('model')) {
+    return <Cpu size={size} />;
+  }
+  return <SlidersHorizontal size={size} />;
 }
