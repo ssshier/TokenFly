@@ -53,13 +53,26 @@ internal class RelayClient(
         wsBase = "$wsScheme://$host$portPart$path"
     }
 
-    suspend fun register(adminToken: String) {
-        val cleanToken = adminToken.trim().lowercase()
+    suspend fun register(
+        authToken: String,
+        label: String? = null,
+        deviceId: String? = null,
+        deviceRole: String? = null,
+    ) {
+        val cleanToken = authToken.trim().lowercase()
         require(cleanToken.matches(Regex("(?:[0-9a-f]{32}|[0-9a-f]{64})"))) { tr(R.string.ui_registration_token_format_is_incorrect_90f388) }
         val publicKeyHex = identity.publicKey().relayHex()
+        val challengeBody = JSONObject()
+            .put("endpointId", endpointId)
+            .put("publicKey", publicKeyHex)
+            .apply {
+                label?.trim()?.takeIf { it.isNotEmpty() }?.let { put("label", it) }
+                deviceId?.trim()?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }?.let { put("deviceId", it) }
+                deviceRole?.takeIf { it == "host" || it == "client" }?.let { put("deviceRole", it) }
+            }
         val challenge = postChallenge(
             path = "/v1/registrations/challenge",
-            body = JSONObject().put("endpointId", endpointId).put("publicKey", publicKeyHex),
+            body = challengeBody,
             adminToken = cleanToken,
         )
         val proof = RelayProof.registration(expectedRelayId, endpointId, publicKeyHex, challenge.challengeId, challenge.nonce)

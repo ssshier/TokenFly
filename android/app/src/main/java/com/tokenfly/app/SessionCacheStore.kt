@@ -90,6 +90,12 @@ internal class SessionCacheStore(
         scopeFile(scope).delete()
     }
 
+    fun clearAll() {
+        directory.listFiles()?.forEach { file ->
+            runCatching { file.delete() }
+        }
+    }
+
     private fun scopeFile(scope: String): File {
         val digest = MessageDigest.getInstance("SHA-256").digest(scope.toByteArray(Charsets.UTF_8))
         val name = digest.joinToString("") { "%02x".format(it) }.take(32)

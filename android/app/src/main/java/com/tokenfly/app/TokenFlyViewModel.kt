@@ -47,6 +47,7 @@ internal data class AppState(
     val connection: ConnectionStatus = ConnectionStatus.Unpaired,
     val transportMode: TransportMode = TransportMode.Local,
     val isRemote: Boolean = false,
+    val localDeviceId: String = "",
     val activeDeviceId: String? = null,
     val connectedDeviceName: String = "",
     val pinnedDevices: List<PinnedDevice> = emptyList(),
@@ -100,6 +101,7 @@ internal class TokenFlyViewModel(
         application, E2eeKeyStore(application), SessionPinStore(application), SessionCacheStore(application), RelayIdentity(),
     )
     private val mutableState = MutableStateFlow(AppState(
+        localDeviceId = runCatching { keyStore.peekOrCreateClientId() }.getOrDefault(""),
         pinnedDevices = runCatching { keyStore.loadPinnedDevices() }.getOrDefault(emptyList()),
         deviceAliases = pinStore.loadDeviceAliases(),
         configuredRelayUrl = pinStore.configuredRelayUrl(),
@@ -341,8 +343,38 @@ internal class TokenFlyViewModel(
         if (activePinnedDevice?.deviceId == deviceId) disconnect()
         if (pinStore.lastConnectedDeviceId() == deviceId) pinStore.saveLastConnectedDeviceId(null)
         keyStore.removeDevice(deviceId)
+        // Preserve local alias, pinned sessions, and encrypted session cache for this host deviceId
+        // so re-pairing the same host restores local metadata seamlessly.
+        mutableState.update { it.copy(pinnedDevices = keyStore.loadPinnedDevices()) }
+    }
+
+    fun clearDeviceLocalData(deviceId: String) {
+        val scopeKey = SessionPinStore.scope(remote = true, deviceId = deviceId)
+        runCatching { sessionCache.clear(scopeKey) }
+        pinStore.clearScope(scopeKey)
         pinStore.saveDeviceAlias(deviceId, "")
-        mutableState.update { it.copy(pinnedDevices = keyStore.loadPinnedDevices(), deviceAliases = pinStore.loadDeviceAliases()) }
+        mutableState.update { current ->
+            val isCurrent = current.isRemote && current.activeDeviceId == deviceId
+            current.copy(
+                deviceAliases = pinStore.loadDeviceAliases(),
+                pinnedSessionIds = if (isCurrent) emptySet() else current.pinnedSessionIds,
+            )
+        }
+    }
+
+    fun clearAllLocalData() {
+        disconnect()
+        runCatching { sessionCache.clearAll() }
+        pinStore.clearAll()
+        runCatching { keyStore.clearAll() }
+        val freshClientId = runCatching { keyStore.peekOrCreateClientId() }.getOrDefault("")
+        mutableState.update { current ->
+            AppState(
+                themeMode = current.themeMode,
+                localDeviceId = freshClientId,
+                sessionGroupBy = pinStore.groupBy(),
+            )
+        }
     }
 
     fun onForeground() {

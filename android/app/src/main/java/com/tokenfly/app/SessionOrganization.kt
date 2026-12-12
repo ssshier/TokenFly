@@ -170,6 +170,14 @@ internal class SessionPinStore(private val preferences: SharedPreferences) {
         }
     }
 
+    fun clearScope(scope: String) {
+        preferences.edit().remove("pins:$scope").apply()
+    }
+
+    fun clearAll() {
+        preferences.edit().clear().apply()
+    }
+
     companion object {
         fun scope(remote: Boolean, deviceId: String?): String = if (remote && deviceId != null) "remote:$deviceId" else "local"
     }

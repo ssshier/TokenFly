@@ -170,7 +170,11 @@ export class AuthenticatedRelayClient {
     return ws.toString().replace(/\/$/, '');
   }
 
-  async register(authToken: string, label?: string, options?: { signal?: AbortSignal }): Promise<void> {
+  async register(
+    authToken: string,
+    label?: string,
+    options?: { signal?: AbortSignal; deviceId?: string; deviceRole?: 'host' | 'client' },
+  ): Promise<void> {
     if (!NONCE.test(authToken) && !PAIRING_TOKEN.test(authToken)) throw new Error('Invalid registration token');
     const challenge = await this.challenge(
       '/v1/registrations/challenge',
@@ -178,6 +182,8 @@ export class AuthenticatedRelayClient {
         endpointId: this.identity.endpointId,
         publicKey: this.identity.publicKey,
         ...(label ? { label } : {}),
+        ...(options?.deviceId ? { deviceId: options.deviceId } : {}),
+        ...(options?.deviceRole ? { deviceRole: options.deviceRole } : {}),
       },
       authToken,
       options?.signal,
@@ -216,8 +222,8 @@ export class AuthenticatedRelayClient {
     });
   }
 
-  private async challenge(path: string, body: Record<string, unknown>, adminToken?: string, signal?: AbortSignal): Promise<Challenge> {
-    const value = await this.post(path, body, adminToken, signal);
+  private async challenge(path: string, body: Record<string, unknown>, authToken?: string, signal?: AbortSignal): Promise<Challenge> {
+    const value = await this.post(path, body, authToken, signal);
     if (value.relayId !== this.relayId) throw new Error('Relay identity does not match the expected identity');
     if (typeof value.challengeId !== 'string' || !ID.test(value.challengeId) || typeof value.nonce !== 'string' || !NONCE.test(value.nonce) ||
         typeof value.expiresInMs !== 'number' || !Number.isSafeInteger(value.expiresInMs) || value.expiresInMs < 1 || value.expiresInMs > 300_000) {
@@ -226,10 +232,10 @@ export class AuthenticatedRelayClient {
     return { relayId: this.relayId, challengeId: value.challengeId, nonce: value.nonce };
   }
 
-  private async post(path: string, body: Record<string, unknown>, adminToken?: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  private async post(path: string, body: Record<string, unknown>, authToken?: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const response = await fetch(new URL(path, this.root), {
       method: 'POST', redirect: 'error', signal: requestSignal(5_000, signal),
-      headers: { 'content-type': 'application/json', ...(adminToken ? { authorization: `Bearer ${adminToken}` } : {}) },
+      headers: { 'content-type': 'application/json', ...(authToken ? { authorization: `Bearer ${authToken}` } : {}) },
       body: JSON.stringify(body),
     });
     if (!response.ok) {

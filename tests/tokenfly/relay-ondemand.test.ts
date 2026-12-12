@@ -21,9 +21,9 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const cleanEnv = { ...process.env };
 for (const key of Object.keys(cleanEnv)) if (key.startsWith('TOKENFLY_')) delete cleanEnv[key];
 
-async function startCore(workspace: string, configPath: string, dataDir: string, extra: string[] = []) {
+async function startCore(workspace: string, configPath: string, dataDir: string, extra: string[] = [], env: NodeJS.ProcessEnv = cleanEnv) {
   const child = spawn(process.execPath, [cli, 'start', '--config', configPath, '--data-dir', dataDir, '--workspace', workspace, '--port', '0', '--json-ready', '--no-interactive', ...extra], {
-    env: cleanEnv,
+    env,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -115,10 +115,19 @@ test('relay account login, one-scan enrollment ownership, saved credentials and 
   const qr = parsePairingQrUri(invite.data.uri as string);
   assert.ok(qr.enrollmentToken);
   const phone = RelayRoutingIdentity.temporary();
-  await new AuthenticatedRelayClient(url, relay.relayId, phone).register(qr.enrollmentToken);
-  const aliceDevices = await (await fetch(`${url}/api/v1/account/endpoints`, { headers: { authorization: `Bearer ${alice.token}` } })).json() as { items: Array<{ id: string; label?: string }> };
-  assert.ok(aliceDevices.items.some((item) => item.id === phone.endpointId));
-  assert.ok(aliceDevices.items.some((item) => item.id !== phone.endpointId && item.label));
+  const phoneDeviceId = 'a'.repeat(32);
+  await new AuthenticatedRelayClient(url, relay.relayId, phone).register(qr.enrollmentToken, 'Phone fixture', { deviceId: phoneDeviceId, deviceRole: 'client' });
+  const aliceDevices = await (await fetch(`${url}/api/v1/account/endpoints`, { headers: { authorization: `Bearer ${alice.token}` } })).json() as {
+    items: Array<{ id: string; label?: string; deviceId?: string; deviceRole?: string }>;
+  };
+  const phoneDevice = aliceDevices.items.find((item) => item.id === phone.endpointId);
+  assert.equal(phoneDevice?.deviceId, phoneDeviceId);
+  assert.equal(phoneDevice?.deviceRole, 'client');
+  assert.equal(phoneDevice?.label, 'Phone fixture');
+  const hostDevice = aliceDevices.items.find((item) => item.id !== phone.endpointId);
+  assert.ok(hostDevice?.label);
+  assert.match(hostDevice.deviceId ?? '', /^[0-9a-f]{32}$/);
+  assert.equal(hostDevice.deviceRole, 'host');
   const revoke = (token: string) => fetch(`${url}/v1/endpoints/${phone.endpointId}/revoke`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}' });
   assert.equal((await revoke(bob.token)).status, 403);
   assert.equal((await revoke(alice.token)).status, 200);
@@ -179,7 +188,7 @@ test('a slow auto-connect does not block local startup and a disconnect cancels 
 test('a relay URL and legacy admin token alone do not initiate a connection', async (t) => {
   const workspace = await mkdtemp(join(tmpdir(), 'tokenfly-relay-offline-'));
   const configPath = join(workspace, 'config.toml');
-  await writeFile(configPath, '');
+  await writeFile(configPath, `[relay]\nadmin_token = "${'b'.repeat(64)}"\n`);
   let requests = 0;
   const relay = createServer((_request, response) => { requests++; response.writeHead(500).end(); });
   relay.listen(0, '127.0.0.1');
@@ -191,7 +200,9 @@ test('a relay URL and legacy admin token alone do not initiate a connection', as
     await new Promise<void>((resolve) => relay.close(() => resolve()));
     await rm(workspace, { recursive: true, force: true });
   });
-  core = await startCore(workspace, configPath, join(workspace, 'data'), ['--relay', url, '--relay-id', 'a'.repeat(32), '--relay-admin-token', 'b'.repeat(64)]);
+  core = await startCore(workspace, configPath, join(workspace, 'data'), [
+    '--relay', url, '--relay-id', 'a'.repeat(32), '--relay-admin-token', 'c'.repeat(64),
+  ], { ...cleanEnv, TOKENFLY_RELAY_ADMIN_TOKEN: 'd'.repeat(64) });
   await delay(200);
   assert.equal(requests, 0);
   assert.equal((await core.request('/api/relay/status')).data.enabled, false);

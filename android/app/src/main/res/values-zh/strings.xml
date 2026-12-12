@@ -475,4 +475,14 @@
     <string name="notice_permission_blocked_read_only">只读权限已拦截：%1$s</string>
     <string name="notice_permission_auto_approved">自动审核已允许：%1$s</string>
     <string name="notice_permission_full_access_allowed">完整访问权限已允许：%1$s</string>
+    <string name="device_local_id_title" formatted="false">本机设备 ID（手机端）</string>
+    <string name="device_local_id_desc" formatted="false">与电脑主机设备 ID 独立区分；同一账号重连时会复用中继记录，移除配对后仍保留本机缓存与别名。</string>
+    <string name="device_host_id_label">主机 ID：%1$s</string>
+    <string name="device_clear_cache" formatted="false">清空缓存</string>
+    <string name="device_clear_cache_title" formatted="false">清空该主机的本地缓存？</string>
+    <string name="device_clear_cache_body" formatted="false">将删除此电脑在本机保存的会话缓存、置顶记录与自定义别名，不会影响电脑端原始数据。</string>
+    <string name="device_clear_all_data" formatted="false">清空本机数据</string>
+    <string name="device_clear_all_title" formatted="false">清空本机全部数据？</string>
+    <string name="device_clear_all_body" formatted="false">将断开当前连接并删除所有已配对电脑、会话缓存、置顶与别名，同时重置本机设备 ID 与端到端密钥。此操作不可恢复。</string>
+    <string name="device_clear_confirm" formatted="false">确认清空</string>
 </resources>

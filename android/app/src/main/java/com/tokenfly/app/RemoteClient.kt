@@ -59,29 +59,29 @@ internal class RemoteClient(
         onVerificationCode: (String) -> Unit,
     ): PinnedDevice {
         val relayId = qr.relayId ?: throw IllegalArgumentException(tr(R.string.ui_qr_code_is_missing_relay_id_c0747e))
-        var endpointId = keyStore.routingEndpointIdForInvite(qr.inviteId)
+        val identity = keyStore.loadOrCreateIdentity()
+        clientIdentity = identity
+        var endpointId = keyStore.loadOrCreateRoutingEndpointId()
         var relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
         relayClient = relay
         val token = qr.enrollmentToken ?: registrationToken?.takeIf { it.isNotBlank() }
         if (token != null) {
             try {
-                relay.register(token)
+                relay.register(token, label = clientName, deviceId = identity.clientId, deviceRole = "client")
             } catch (error: RelayException) {
                 val msg = error.message.orEmpty()
                 if (error.status == 400 && msg.contains("Endpoint unavailable", ignoreCase = true)) {
                     relay.close()
-                    endpointId = keyStore.rotateRoutingEndpointIdForInvite(qr.inviteId)
+                    endpointId = keyStore.rotateRoutingEndpointId()
                     relay = RelayClient(qr.relayUrl, relayId, endpointId, relayIdentity)
                     relayClient = relay
-                    relay.register(token)
+                    relay.register(token, label = clientName, deviceId = identity.clientId, deviceRole = "client")
                 } else if (qr.enrollmentToken == null || error.status != 401) {
                     // A one-use grant may already have registered this phone before a retry.
                     throw error
                 }
             }
         }
-        val identity = keyStore.loadOrCreateIdentity()
-        clientIdentity = identity
         val session = AndroidE2eeSession.forPairing(qr, identity, clientName, endpointId)
         e2eeSession = session
 

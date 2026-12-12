@@ -232,6 +232,41 @@ test('upgrading the legacy default admin preserves its password, session and dev
   assert.equal(upgraded.listAccounts().length, 2);
 });
 
+test('upgrading a version 3 relay preserves accounts, sessions and registered endpoints', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'tokenfly-relay-v3-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const initial = new RelayIdentityStore(directory);
+  const admin = initial.ensureAdminAccount(adminUser, adminPass);
+  const member = initial.createAccount({ username: aliceEmail, password: adminPass });
+  const token = initial.createSession(member.id).token;
+  const device = RelayRoutingIdentity.temporary();
+  initial.register(device.endpointId, Buffer.from(device.publicKey, 'hex'), { accountId: member.id, label: 'Existing phone' });
+  const relayId = initial.relayId;
+  initial.close();
+
+  // Recreate the previous production schema, which had no device metadata columns.
+  const database = new DatabaseSync(join(directory, 'relay.sqlite'));
+  database.exec('ALTER TABLE endpoints DROP COLUMN device_id; ALTER TABLE endpoints DROP COLUMN device_role; PRAGMA user_version=3;');
+  database.close();
+
+  const upgraded = new RelayIdentityStore(directory);
+  t.after(() => upgraded.close());
+  assert.equal(upgraded.relayId, relayId);
+  assert.equal(upgraded.authenticateAccount(adminUser, adminPass)?.id, admin.id);
+  assert.equal(upgraded.authenticateSession(token)?.account.id, member.id);
+  const existing = upgraded.get(device.endpointId);
+  assert.equal(existing?.accountId, member.id);
+  assert.equal(existing?.label, 'Existing phone');
+  assert.equal(existing?.publicKey.toString('hex'), device.publicKey);
+  assert.equal(existing?.deviceId, '');
+  assert.equal(existing?.deviceRole, '');
+  upgraded.register(device.endpointId, Buffer.from(device.publicKey, 'hex'), {
+    accountId: member.id, deviceId: 'f'.repeat(32), deviceRole: 'client', label: 'Updated phone',
+  });
+  assert.equal(upgraded.get(device.endpointId)?.deviceId, 'f'.repeat(32));
+  assert.equal(upgraded.get(device.endpointId)?.deviceRole, 'client');
+});
+
 test('login endpoint rate-limits brute force attempts cleanly', async (t) => {
   const { root } = await startServer(t);
   for (let i = 0; i < 20; i += 1) {

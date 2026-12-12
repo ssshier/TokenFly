@@ -90,6 +90,22 @@ internal class E2eeKeyStore(
         return endpointId
     }
 
+    fun rotateRoutingEndpointId(): String = synchronized(lock) {
+        storageDir.mkdirs()
+        val endpointId = ByteArray(16).also(random::nextBytes).relayHex()
+        routingFile.writeText(JSONObject().put("endpointId", endpointId).toString(), Charsets.UTF_8)
+        return endpointId
+    }
+
+    fun peekOrCreateClientId(): String {
+        val identity = loadOrCreateIdentity()
+        return try {
+            identity.clientId
+        } finally {
+            identity.destroy()
+        }
+    }
+
     /** Allocates a fresh routing endpoint ID per pairing invite (reused only on retries of the same invite). */
     fun routingEndpointIdForInvite(inviteId: String): String = synchronized(lock) {
         inviteRoutingIds.getOrPut(inviteId) {

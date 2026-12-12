@@ -475,4 +475,14 @@
     <string name="notice_permission_blocked_read_only">読み取り専用でブロック：%1$s</string>
     <string name="notice_permission_auto_approved">自動承認しました：%1$s</string>
     <string name="notice_permission_full_access_allowed">フルアクセスで許可：%1$s</string>
+    <string name="device_local_id_title" formatted="false">この端末のデバイス ID</string>
+    <string name="device_local_id_desc" formatted="false">PC ホスト ID とは独立しています。同じアカウントで再接続するとリレー記録を再利用し、ペアリング解除後もローカルキャッシュと別名を保持します。</string>
+    <string name="device_host_id_label">ホスト ID: %1$s</string>
+    <string name="device_clear_cache" formatted="false">キャッシュ消去</string>
+    <string name="device_clear_cache_title" formatted="false">この PC のローカルキャッシュを消去しますか？</string>
+    <string name="device_clear_cache_body" formatted="false">この端末に保存されたセッションキャッシュ、ピン留め、別名を削除します。PC 側のデータには影響しません。</string>
+    <string name="device_clear_all_data" formatted="false">ローカルデータをすべて消去</string>
+    <string name="device_clear_all_title" formatted="false">ローカルデータをすべて消去しますか？</string>
+    <string name="device_clear_all_body" formatted="false">接続を解除し、すべてのペアリング済み PC、セッションキャッシュ、ピン留め、別名を削除し、端末 ID と E2EE 鍵をリセットします。元に戻せません。</string>
+    <string name="device_clear_confirm" formatted="false">消去する</string>
 </resources>

@@ -996,7 +996,28 @@ export const CONSOLE_JS = `(() => {
       tdId.appendChild(code);
 
       const tdLabel = document.createElement('td');
-      tdLabel.textContent = item.label || '未命名设备';
+      const roleTag = item.deviceRole === 'host' ? '主机' : (item.deviceRole === 'client' ? '客户端' : '');
+      const labelWrap = document.createElement('div');
+      labelWrap.style.display = 'flex';
+      labelWrap.style.alignItems = 'center';
+      labelWrap.style.gap = '6px';
+      labelWrap.style.flexWrap = 'wrap';
+      if (roleTag) {
+        const pill = document.createElement('span');
+        pill.className = 'badge ' + (item.deviceRole === 'host' ? 'online' : 'offline');
+        pill.textContent = roleTag;
+        labelWrap.appendChild(pill);
+      }
+      const labelText = document.createElement('span');
+      labelText.textContent = item.label || '未命名设备';
+      labelWrap.appendChild(labelText);
+      if (item.deviceId) {
+        const devCode = document.createElement('code');
+        devCode.textContent = shortId(item.deviceId);
+        devCode.title = '设备 ID: ' + item.deviceId;
+        labelWrap.appendChild(devCode);
+      }
+      tdLabel.appendChild(labelWrap);
 
       const tdStatus = document.createElement('td');
       tdStatus.appendChild(statusBadge(item));
@@ -1175,7 +1196,28 @@ export const CONSOLE_JS = `(() => {
       tdOwner.textContent = item.ownerUsername || '(系统/未绑定)';
 
       const tdLabel = document.createElement('td');
-      tdLabel.textContent = item.label || '未命名设备';
+      const roleTag = item.deviceRole === 'host' ? '主机' : (item.deviceRole === 'client' ? '客户端' : '');
+      const labelWrap = document.createElement('div');
+      labelWrap.style.display = 'flex';
+      labelWrap.style.alignItems = 'center';
+      labelWrap.style.gap = '6px';
+      labelWrap.style.flexWrap = 'wrap';
+      if (roleTag) {
+        const pill = document.createElement('span');
+        pill.className = 'badge ' + (item.deviceRole === 'host' ? 'online' : 'offline');
+        pill.textContent = roleTag;
+        labelWrap.appendChild(pill);
+      }
+      const labelText = document.createElement('span');
+      labelText.textContent = item.label || '未命名设备';
+      labelWrap.appendChild(labelText);
+      if (item.deviceId) {
+        const devCode = document.createElement('code');
+        devCode.textContent = shortId(item.deviceId);
+        devCode.title = '设备 ID: ' + item.deviceId;
+        labelWrap.appendChild(devCode);
+      }
+      tdLabel.appendChild(labelWrap);
 
       const tdStatus = document.createElement('td');
       tdStatus.appendChild(statusBadge(item));

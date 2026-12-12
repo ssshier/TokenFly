@@ -175,7 +175,11 @@ export async function startTokenFlyCore(
       const loginResult = await AuthenticatedRelayClient.login(input.url, input.username, input.password, { signal: controller.signal });
       ensureCurrent();
       const relayClient = new AuthenticatedRelayClient(input.url, loginResult.relayId, routingIdentity);
-      await relayClient.register(loginResult.token, hostname(), { signal: controller.signal });
+      await relayClient.register(loginResult.token, hostname(), {
+        signal: controller.signal,
+        deviceId: daemonDeviceId,
+        deviceRole: 'host',
+      });
       ensureCurrent();
       const publicUrl = input.publicUrl ?? config.publicRelayUrl;
       if (input.save && config.dataDir) {
@@ -237,9 +241,6 @@ export async function startTokenFlyCore(
       activeSessionToken = refreshed.token;
       activeSessionExpiresAt = refreshed.expiresAt;
       return refreshed.token;
-    }
-    if (config.relayAdminToken) {
-      return config.relayAdminToken;
     }
     throw new Error('Relay is not authenticated. Connect with your relay account username and password first.');
   };

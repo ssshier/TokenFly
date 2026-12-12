@@ -87,8 +87,8 @@ test('CLI flags and env vars override config.toml, support port=0 / json-ready, 
       'max_sessions = 4',
       '[relay]',
       'url = "http://127.0.0.1:8789"',
-      'id = "0123456789abcdef0123456789abcdef"',
-      'admin_token = "from-toml-token"',
+      'username = "from-toml-user"',
+      'password = "from-toml-password"',
       '[webrtc]',
       'turn_urls = ["turn:turn.example.com:3478"]',
       'turn_secret = "super-secret"',
@@ -96,19 +96,21 @@ test('CLI flags and env vars override config.toml, support port=0 / json-ready, 
 
     const resolved = resolveTokenFlyConfig({
       argv: ['node', 'cli.ts', 'start', '--config', customConfig, '--workspace', '/from-cli', '--port', '0', '--json-ready', '--no-interactive'],
-      env: { TOKENFLY_RELAY_ADMIN_TOKEN: 'from-env-token' },
+      env: { TOKENFLY_RELAY_PASSWORD: 'from-env-password' },
       platform: linuxPlatform,
       homeDir: fakeHome,
     });
     assert.equal(resolved.primaryWorkspace, '/from-cli');
     assert.equal(resolved.port, 0);
     assert.equal(resolved.maxSessions, 4);
-    assert.equal(resolved.relayAdminToken, 'from-env-token');
+    assert.equal(resolved.relayUsername, 'from-toml-user');
+    assert.equal(resolved.relayPassword, 'from-env-password');
     assert.equal(resolved.jsonReady, true);
     assert.equal(resolved.noInteractive, true);
 
     const safe = redactResolvedConfig(resolved);
-    assert.equal((safe.relay as Record<string, unknown>).adminToken, '[redacted]');
+    assert.equal((safe.relay as Record<string, unknown>).username, 'from-toml-user');
+    assert.equal((safe.relay as Record<string, unknown>).password, '[redacted]');
     assert.equal((safe.webrtc as Record<string, unknown>).turnSecret, '[redacted]');
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });

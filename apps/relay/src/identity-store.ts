@@ -4,6 +4,7 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { DatabaseSync } from 'node:sqlite';
 
 export type AccountRole = 'admin' | 'user';
+export type DeviceRole = 'host' | 'client' | '';
 export const DEFAULT_RELAY_ADMIN_EMAIL = 'admin@tokenfly.local';
 
 export interface RelayEndpoint {
@@ -11,6 +12,8 @@ export interface RelayEndpoint {
   publicKey: Buffer;
   revoked: boolean;
   accountId?: string;
+  deviceId: string;
+  deviceRole: DeviceRole;
   label: string;
   createdAt: number;
   lastSeenAt?: number;
@@ -91,12 +94,12 @@ export class RelayIdentityStore {
       const accountsTable = hasTable('accounts');
 
       if (
-        ![0, 1, 2, 3].includes(version) ||
+        ![0, 1, 2, 3, 4].includes(version) ||
         (version === 0 && (endpointTable || metadataTable || relayInfoTable || accountsTable)) ||
         (version >= 1 && (!endpointTable || !metadataTable)) ||
         (version === 1 && (relayInfoTable || accountsTable)) ||
         (version === 2 && (!relayInfoTable || accountsTable)) ||
-        (version === 3 && (!relayInfoTable || !accountsTable))
+        (version >= 3 && (!relayInfoTable || !accountsTable))
       ) {
         throw new Error('Unsupported or damaged relay metadata schema');
       }
@@ -112,6 +115,8 @@ export class RelayIdentityStore {
         public_key BLOB NOT NULL CHECK(length(public_key) = 65),
         revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0, 1)),
         account_id TEXT,
+        device_id TEXT NOT NULL DEFAULT '',
+        device_role TEXT NOT NULL DEFAULT '',
         label TEXT NOT NULL DEFAULT '',
         created_at INTEGER NOT NULL,
         last_seen_at INTEGER
@@ -144,10 +149,12 @@ export class RelayIdentityStore {
       INSERT INTO relay_metadata(key, value) VALUES ('instance-lock', 1)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value;`);
 
-      if (version >= 1 && version < 3) {
+      if (version >= 1 && version < 4) {
         const cols = database.prepare('PRAGMA table_info(endpoints)').all() as Array<{ name: string }>;
         const colNames = new Set(cols.map((c) => c.name));
         if (!colNames.has('account_id')) database.exec('ALTER TABLE endpoints ADD COLUMN account_id TEXT;');
+        if (!colNames.has('device_id')) database.exec("ALTER TABLE endpoints ADD COLUMN device_id TEXT NOT NULL DEFAULT '';");
+        if (!colNames.has('device_role')) database.exec("ALTER TABLE endpoints ADD COLUMN device_role TEXT NOT NULL DEFAULT '';");
         if (!colNames.has('label')) database.exec("ALTER TABLE endpoints ADD COLUMN label TEXT NOT NULL DEFAULT '';");
         if (!colNames.has('last_seen_at')) database.exec('ALTER TABLE endpoints ADD COLUMN last_seen_at INTEGER;');
       }
@@ -155,7 +162,7 @@ export class RelayIdentityStore {
       if (version < 2) {
         database.prepare("INSERT INTO relay_info(key, value) VALUES ('relay-id', ?)").run(relayId);
       }
-      database.exec('PRAGMA user_version=3; COMMIT;');
+      database.exec('PRAGMA user_version=4; COMMIT;');
       this.relayId = relayId;
     } catch (error) {
       database.close();
@@ -457,39 +464,63 @@ export class RelayIdentityStore {
   register(
     id: string,
     publicKey: Buffer,
-    meta: { accountId?: string; label?: string } = {},
+    meta: { accountId?: string; label?: string; deviceId?: string; deviceRole?: DeviceRole } = {},
   ): 'created' | 'existing' {
     if (!HEX_16.test(id) || publicKey.length !== 65 || publicKey[0] !== 4) throw new Error('Invalid endpoint');
+    const cleanLabel = (meta.label ?? '').trim().slice(0, 64);
+    const cleanDeviceId = meta.deviceId && HEX_16.test(meta.deviceId) ? meta.deviceId : '';
+    const cleanDeviceRole: DeviceRole = meta.deviceRole === 'host' || meta.deviceRole === 'client' ? meta.deviceRole : '';
+    const now = Date.now();
     const existing = this.get(id);
     if (existing) {
-      if (existing.revoked || !timingSafeEqual(existing.publicKey, publicKey)) throw new Error('Endpoint unavailable');
+      if (!timingSafeEqual(existing.publicKey, publicKey)) throw new Error('Endpoint unavailable');
       if (meta.accountId && existing.accountId && existing.accountId !== meta.accountId) {
         throw new Error('Endpoint owned by another account');
       }
-      if ((meta.accountId && !existing.accountId) || (meta.label && meta.label.trim() && !existing.label)) {
-        this.database.prepare('UPDATE endpoints SET account_id = COALESCE(account_id, ?), label = CASE WHEN label = \'\' THEN ? ELSE label END WHERE id = ?')
-          .run(meta.accountId ?? null, (meta.label ?? '').trim().slice(0, 64), id);
+      const canReactivate = Boolean(meta.accountId && existing.accountId === meta.accountId);
+      if (existing.revoked && !canReactivate) throw new Error('Endpoint unavailable');
+      this.database.prepare(`
+        UPDATE endpoints
+        SET revoked = 0,
+            account_id = COALESCE(account_id, ?),
+            device_id = CASE WHEN ? != '' THEN ? ELSE device_id END,
+            device_role = CASE WHEN ? != '' THEN ? ELSE device_role END,
+            label = CASE WHEN ? != '' THEN ? ELSE label END,
+            last_seen_at = ?
+        WHERE id = ?
+      `).run(meta.accountId ?? null, cleanDeviceId, cleanDeviceId, cleanDeviceRole, cleanDeviceRole, cleanLabel, cleanLabel, now, id);
+      if (meta.accountId && cleanDeviceId) {
+        this.database.prepare(
+          'DELETE FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ? AND id != ?',
+        ).run(meta.accountId, cleanDeviceId, cleanDeviceRole, id);
       }
       return 'existing';
     }
-    const cleanLabel = (meta.label ?? '').trim().slice(0, 64);
+    if (meta.accountId && cleanDeviceId) {
+      this.database.prepare(
+        'DELETE FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ?',
+      ).run(meta.accountId, cleanDeviceId, cleanDeviceRole);
+    }
     this.database.prepare(
-      'INSERT INTO endpoints(id, public_key, account_id, label, created_at) VALUES (?, ?, ?, ?, ?)',
-    ).run(id, publicKey, meta.accountId ?? null, cleanLabel, Date.now());
+      'INSERT INTO endpoints(id, public_key, account_id, device_id, device_role, label, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, publicKey, meta.accountId ?? null, cleanDeviceId, cleanDeviceRole, cleanLabel, now, now);
     return 'created';
   }
 
   get(id: string): RelayEndpoint | undefined {
     if (!HEX_16.test(id)) return undefined;
     const row = this.database.prepare(
-      'SELECT public_key, revoked, account_id, label, created_at, last_seen_at FROM endpoints WHERE id = ?',
+      'SELECT public_key, revoked, account_id, device_id, device_role, label, created_at, last_seen_at FROM endpoints WHERE id = ?',
     ).get(id) as Record<string, unknown> | undefined;
     if (!row) return undefined;
+    const role = row.device_role === 'host' || row.device_role === 'client' ? row.device_role : '';
     return {
       id,
       publicKey: Buffer.from(row.public_key as Uint8Array),
       revoked: row.revoked === 1,
       accountId: typeof row.account_id === 'string' ? row.account_id : undefined,
+      deviceId: typeof row.device_id === 'string' ? row.device_id : '',
+      deviceRole: role,
       label: typeof row.label === 'string' ? row.label : '',
       createdAt: Number(row.created_at),
       lastSeenAt: typeof row.last_seen_at === 'number' ? row.last_seen_at : undefined,
@@ -498,16 +529,18 @@ export class RelayIdentityStore {
 
   listEndpoints(accountId?: string): Array<RelayEndpoint & { ownerUsername?: string }> {
     const sql = accountId
-      ? `SELECT e.id, e.public_key, e.revoked, e.account_id, e.label, e.created_at, e.last_seen_at, a.username AS owner_username
-         FROM endpoints e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.account_id = ? ORDER BY e.created_at DESC`
-      : `SELECT e.id, e.public_key, e.revoked, e.account_id, e.label, e.created_at, e.last_seen_at, a.username AS owner_username
-         FROM endpoints e LEFT JOIN accounts a ON a.id = e.account_id ORDER BY e.created_at DESC`;
+      ? `SELECT e.id, e.public_key, e.revoked, e.account_id, e.device_id, e.device_role, e.label, e.created_at, e.last_seen_at, a.username AS owner_username
+         FROM endpoints e LEFT JOIN accounts a ON a.id = e.account_id WHERE e.account_id = ? ORDER BY COALESCE(e.last_seen_at, e.created_at) DESC`
+      : `SELECT e.id, e.public_key, e.revoked, e.account_id, e.device_id, e.device_role, e.label, e.created_at, e.last_seen_at, a.username AS owner_username
+         FROM endpoints e LEFT JOIN accounts a ON a.id = e.account_id ORDER BY COALESCE(e.last_seen_at, e.created_at) DESC`;
     const rows = (accountId ? this.database.prepare(sql).all(accountId) : this.database.prepare(sql).all()) as Array<Record<string, unknown>>;
     return rows.map((row) => ({
       id: String(row.id),
       publicKey: Buffer.from(row.public_key as Uint8Array),
       revoked: row.revoked === 1,
       accountId: typeof row.account_id === 'string' ? row.account_id : undefined,
+      deviceId: typeof row.device_id === 'string' ? row.device_id : '',
+      deviceRole: row.device_role === 'host' || row.device_role === 'client' ? row.device_role : '',
       label: typeof row.label === 'string' ? row.label : '',
       createdAt: Number(row.created_at),
       lastSeenAt: typeof row.last_seen_at === 'number' ? row.last_seen_at : undefined,

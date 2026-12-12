@@ -12,7 +12,7 @@ export { connectionProof, registrationProof } from '../../../packages/protocol/s
 type Role = RelayRole;
 type Room = Partial<Record<Role, { socket: WebSocket; endpointId: string }>>;
 type BaseChallenge = { id: string; nonce: string; endpointId: string; deadline: number; wallDeadline: number };
-type Challenge = (BaseChallenge & { purpose: 'register'; publicKey: string; accountId?: string; label?: string; enrollmentToken?: string; pairingGrantHash?: string }) |
+type Challenge = (BaseChallenge & { purpose: 'register'; publicKey: string; accountId?: string; deviceId?: string; deviceRole?: 'host' | 'client'; label?: string; enrollmentToken?: string; pairingGrantHash?: string }) |
   (BaseChallenge & { purpose: 'connect'; roomId: string; role: Role });
 class ChallengeCapacityError extends Error {}
 class HttpStatusError extends Error {
@@ -316,7 +316,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
 
   function issue(
     input:
-      | { purpose: 'register'; endpointId: string; publicKey: string; accountId?: string; label?: string; enrollmentToken?: string }
+      | { purpose: 'register'; endpointId: string; publicKey: string; accountId?: string; deviceId?: string; deviceRole?: 'host' | 'client'; label?: string; enrollmentToken?: string; pairingGrantHash?: string }
       | { purpose: 'connect'; endpointId: string; roomId: string; role: Role },
   ): Challenge {
     const now = clock.monotonic();
@@ -457,7 +457,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         const account = requireAccount(request);
         const online = onlineEndpointSet();
         const items = identities.listEndpoints(account.id).map((e) => ({
-          id: e.id, label: e.label, revoked: e.revoked, online: !e.revoked && online.has(e.id), createdAt: e.createdAt, lastSeenAt: e.lastSeenAt,
+          id: e.id, deviceId: e.deviceId || undefined, deviceRole: e.deviceRole || undefined, label: e.label, revoked: e.revoked, online: !e.revoked && online.has(e.id), createdAt: e.createdAt, lastSeenAt: e.lastSeenAt,
         }));
         json(response, 200, { items, relayId: identities.relayId });
         return;
@@ -527,7 +527,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         if (request.method === 'GET' && url.pathname === '/api/v1/admin/endpoints') {
           const online = onlineEndpointSet();
           const items = identities.listEndpoints().map((e) => ({
-            id: e.id, accountId: e.accountId, ownerUsername: e.ownerUsername, label: e.label,
+            id: e.id, accountId: e.accountId, ownerUsername: e.ownerUsername, deviceId: e.deviceId || undefined, deviceRole: e.deviceRole || undefined, label: e.label,
             revoked: e.revoked, online: !e.revoked && online.has(e.id), createdAt: e.createdAt, lastSeenAt: e.lastSeenAt,
           }));
           json(response, 200, { items, activeRooms: rooms.size });
@@ -575,6 +575,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         if (!regAuth) { json(response, 401, { error: 'Unauthorized' }); return; }
         const body = await bodyObject(request);
         if (typeof body.endpointId !== 'string' || !HEX_16.test(body.endpointId) || typeof body.publicKey !== 'string' || !P256_PUBLIC.test(body.publicKey)) throw new Error('Invalid request');
+        const deviceId = typeof body.deviceId === 'string' && HEX_16.test(body.deviceId) ? body.deviceId : undefined;
+        const deviceRole = body.deviceRole === 'host' || body.deviceRole === 'client' ? body.deviceRole : undefined;
         const challenge = issue({
           purpose: 'register',
           endpointId: body.endpointId,
@@ -582,6 +584,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           ...((regAuth.kind === 'session' || regAuth.kind === 'enrollment' || (regAuth.kind === 'pairing' && regAuth.accountId)) ? { accountId: regAuth.accountId } : {}),
           ...(regAuth.kind === 'enrollment' ? { enrollmentToken: regAuth.rawToken } : {}),
           ...(regAuth.kind === 'pairing' ? { pairingGrantHash: regAuth.grantHash } : {}),
+          ...(deviceId ? { deviceId } : {}),
+          ...(deviceRole ? { deviceRole } : {}),
           ...(typeof body.label === 'string' ? { label: body.label } : {}),
         });
         json(response, 200, { relayId: identities.relayId, challengeId: challenge.id, nonce: challenge.nonce, expiresInMs: ttl });
@@ -616,6 +620,8 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         }
         const result = identities.register(challenge.endpointId, Buffer.from(challenge.publicKey, 'hex'), {
           accountId: challenge.accountId,
+          deviceId: challenge.deviceId,
+          deviceRole: challenge.deviceRole,
           label: challenge.label,
         });
         if (challenge.pairingGrantHash) {

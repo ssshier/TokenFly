@@ -475,4 +475,14 @@
     <string name="notice_permission_blocked_read_only">Blocked (read-only): %1$s</string>
     <string name="notice_permission_auto_approved">Auto-approved: %1$s</string>
     <string name="notice_permission_full_access_allowed">Allowed (full access): %1$s</string>
+    <string name="device_local_id_title" formatted="false">This phone device ID</string>
+    <string name="device_local_id_desc" formatted="false">Independent from paired PC host IDs. Re-pairing under the same account reuses this relay record, and removing a PC preserves local cache &amp; alias.</string>
+    <string name="device_host_id_label">Host ID: %1$s</string>
+    <string name="device_clear_cache" formatted="false">Clear cache</string>
+    <string name="device_clear_cache_title" formatted="false">Clear local cache for this PC?</string>
+    <string name="device_clear_cache_body" formatted="false">Removes cached sessions, pinned items, and custom alias stored on this phone for this PC. Data on your PC is untouched.</string>
+    <string name="device_clear_all_data" formatted="false">Clear all local data</string>
+    <string name="device_clear_all_title" formatted="false">Clear all local data?</string>
+    <string name="device_clear_all_body" formatted="false">Disconnects and erases all paired PCs, cached sessions, pins, aliases, and resets this phone\'s device ID &amp; E2EE keys. This cannot be undone.</string>
+    <string name="device_clear_confirm" formatted="false">Clear</string>
 </resources>

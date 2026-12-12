@@ -379,9 +379,9 @@ export class DaemonRelayBridge {
     return invite;
   }
 
-  async createOneScanPairingInvite(adminToken: string, ttlMs = 300_000): Promise<{ qr: PairingQrPayload; uri: string }> {
+  async createOneScanPairingInvite(authToken: string, ttlMs = 300_000): Promise<{ qr: PairingQrPayload; uri: string }> {
     if (this.closed) throw new Error('Relay bridge is closed');
-    const enrollmentToken = await this.relayClient.createPairingEnrollment(adminToken, ttlMs);
+    const enrollmentToken = await this.relayClient.createPairingEnrollment(authToken, ttlMs);
     const invite = this.createPairingInvite(ttlMs, true);
     const qr = { ...invite.qr, enrollmentToken };
     return { qr, uri: encodePairingQrUri(qr) };

@@ -975,6 +975,8 @@ internal fun DevicesPanel(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalTokenFlyColors.current
+    var pendingClearCacheDeviceId by remember { mutableStateOf<String?>(null) }
+    var confirmClearAllData by remember { mutableStateOf(false) }
     Column(modifier = modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Spacer(Modifier.height(if (embedded) 8.dp else 68.dp))
         Row(
@@ -984,6 +986,34 @@ internal fun DevicesPanel(
         ) {
             BackIconButton(tr(if (embedded) R.string.ui_return_572cf4 else R.string.ui_return_to_session_acd04a), onBackToSessions)
             Text(tr(R.string.pairing_details), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (state.localDeviceId.isNotBlank()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("local_device_id_card")
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(colors.raisedSurface)
+                    .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+            ) {
+                Text(tr(R.string.device_local_id_title), color = colors.muted, fontSize = 12.sp)
+                Text(
+                    text = state.localDeviceId,
+                    color = colors.ink,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+                Text(
+                    text = tr(R.string.device_local_id_desc),
+                    color = colors.faint,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
         if (state.connection != ConnectionStatus.Unpaired) {
             Text(tr(R.string.ui_current_connection_e403ba), color = colors.muted, fontSize = 12.sp)
@@ -1130,7 +1160,7 @@ internal fun DevicesPanel(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "${device.deviceId.take(12)} · ${device.relayUrl}",
+                                text = "${tr(R.string.device_host_id_label, device.deviceId.take(12))} · ${device.relayUrl}",
                                 color = colors.muted,
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 11.sp,
@@ -1139,15 +1169,21 @@ internal fun DevicesPanel(
                             )
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         IconButton(onClick = { onRename(device.deviceId) }) {
                             Icon(AppIcons.Edit, contentDescription = tr(R.string.ui_rename_device_bcc7f3), tint = colors.muted, modifier = Modifier.size(19.dp))
+                        }
+                        TextButton(onClick = { pendingClearCacheDeviceId = device.deviceId }) {
+                            Text(tr(R.string.device_clear_cache), color = colors.muted, fontSize = 12.sp)
                         }
                         TextButton(onClick = { model.removeDevice(device.deviceId) }) {
                             Text(tr(R.string.ui_remove_6135d4), color = colors.errorText, fontSize = 12.sp)
                         }
                         if (!isCurrent) {
-                            Spacer(Modifier.width(4.dp))
                             Button(
                                 onClick = { model.switchDevice(device) },
                                 enabled = !state.busy,
@@ -1162,7 +1198,68 @@ internal fun DevicesPanel(
                 }
             }
         }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.raisedSurface)
+                .border(1.dp, colors.border, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = tr(R.string.device_clear_all_body),
+                color = colors.muted,
+                fontSize = 12.sp,
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    onClick = { confirmClearAllData = true },
+                    enabled = !state.busy,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.textButtonColors(
+                        containerColor = colors.errorSurface,
+                        contentColor = colors.errorText,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.testTag("clear_all_local_data_button"),
+                ) {
+                    Text(tr(R.string.device_clear_all_data), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+        }
         Spacer(Modifier.height(84.dp))
+    }
+    pendingClearCacheDeviceId?.let { targetDeviceId ->
+        TokenFlySheetDialog(
+            onDismissRequest = { pendingClearCacheDeviceId = null },
+            title = tr(R.string.device_clear_cache_title),
+            primaryLabel = tr(R.string.device_clear_confirm),
+            onPrimaryClick = {
+                model.clearDeviceLocalData(targetDeviceId)
+                pendingClearCacheDeviceId = null
+            },
+            secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
+            onSecondaryClick = { pendingClearCacheDeviceId = null },
+        ) {
+            Text(tr(R.string.device_clear_cache_body), color = colors.muted, fontSize = 13.sp)
+        }
+    }
+    if (confirmClearAllData) {
+        TokenFlySheetDialog(
+            onDismissRequest = { confirmClearAllData = false },
+            title = tr(R.string.device_clear_all_title),
+            primaryLabel = tr(R.string.device_clear_confirm),
+            onPrimaryClick = {
+                model.clearAllLocalData()
+                confirmClearAllData = false
+            },
+            secondaryLabel = tr(R.string.ui_cancel_2cd0f3),
+            onSecondaryClick = { confirmClearAllData = false },
+        ) {
+            Text(tr(R.string.device_clear_all_body), color = colors.muted, fontSize = 13.sp)
+        }
     }
 }
 

@@ -475,4 +475,14 @@
     <string name="notice_permission_blocked_read_only">읽기 전용으로 차단됨: %1$s</string>
     <string name="notice_permission_auto_approved">자동 승인됨: %1$s</string>
     <string name="notice_permission_full_access_allowed">전체 접근으로 허용됨: %1$s</string>
+    <string name="device_local_id_title" formatted="false">이 기기 ID(모바일)</string>
+    <string name="device_local_id_desc" formatted="false">PC 호스트 ID와 독립적입니다. 같은 계정으로 다시 페어링하면 릴레이 기록을 재사용하며, 기기 제거 후에도 로컬 캐시와 별칭을 유지합니다.</string>
+    <string name="device_host_id_label">호스트 ID: %1$s</string>
+    <string name="device_clear_cache" formatted="false">캐시 지우기</string>
+    <string name="device_clear_cache_title" formatted="false">이 PC의 로컬 캐시를 지우시겠습니까?</string>
+    <string name="device_clear_cache_body" formatted="false">이 기기에 저장된 세션 캐시, 고정 항목, 별칭을 삭제합니다. PC의 원본 데이터에는 영향을 주지 않습니다.</string>
+    <string name="device_clear_all_data" formatted="false">로컬 데이터 모두 지우기</string>
+    <string name="device_clear_all_title" formatted="false">로컬 데이터를 모두 지우시겠습니까?</string>
+    <string name="device_clear_all_body" formatted="false">연결을 끊고 모든 페어링된 PC, 세션 캐시, 고정 항목, 별칭을 삭제하며 이 기기의 ID와 E2EE 키를 초기화합니다. 되돌릴 수 없습니다.</string>
+    <string name="device_clear_confirm" formatted="false">지우기</string>
 </resources>

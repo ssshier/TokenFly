@@ -35,7 +35,6 @@ export interface TokenFlyConfigFile {
     username?: string;
     password?: string;
     id?: string;
-    adminToken?: string;
   };
   webrtc?: {
     iceServers?: string;
@@ -63,7 +62,6 @@ export interface ResolvedTokenFlyConfig {
   relayUsername?: string;
   relayPassword?: string;
   relayId?: string;
-  relayAdminToken?: string;
   iceServersRaw?: string;
   iceEnv: Record<string, string | undefined>;
   pairOnStart: boolean;
@@ -128,7 +126,6 @@ export function parseTokenFlyConfigToml(content: string): TokenFlyConfigFile {
           username: asOptionalString(relayTable.username, 'relay.username'),
           password: asOptionalString(relayTable.password, 'relay.password'),
           id: asOptionalString(relayTable.id, 'relay.id'),
-          adminToken: asOptionalString(relayTable.admin_token, 'relay.admin_token'),
         }
       : undefined,
     webrtc: webrtcTable
@@ -333,9 +330,6 @@ export function resolveTokenFlyConfig(options: {
   const relayUsername = cliArgValue(argv, '--relay-username') ?? env.TOKENFLY_RELAY_USERNAME ?? fileConfig.relay?.username;
   const relayPassword = cliArgValue(argv, '--relay-password') ?? env.TOKENFLY_RELAY_PASSWORD ?? fileConfig.relay?.password;
   const relayId = cliArgValue(argv, '--relay-id') ?? fileConfig.relay?.id;
-  const relayAdminToken = cliArgValue(argv, '--relay-admin-token')
-    ?? env.TOKENFLY_RELAY_ADMIN_TOKEN
-    ?? fileConfig.relay?.adminToken;
 
   if (relayId && !relayUrl) {
     throw new Error('--relay-id / relay.id requires --relay / relay.url');
@@ -370,7 +364,6 @@ export function resolveTokenFlyConfig(options: {
     relayUsername,
     relayPassword,
     relayId,
-    relayAdminToken,
     iceServersRaw,
     iceEnv,
     pairOnStart: argv.includes('--pair'),
@@ -398,7 +391,6 @@ export function redactResolvedConfig(config: ResolvedTokenFlyConfig): Record<str
           username: config.relayUsername ?? null,
           password: config.relayPassword ? '[redacted]' : null,
           id: config.relayId ?? null,
-          adminToken: config.relayAdminToken ? '[redacted]' : null,
         }
       : null,
     webrtc: {
