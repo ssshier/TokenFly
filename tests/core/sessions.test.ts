@@ -281,7 +281,9 @@ test('default codex and pi commands resolve workspace adapters without relying o
       // On unauthenticated CI runners, the workspace adapter still resolves,
       // launches, and completes ACP initialize before rejecting session/new
       // with JSON-RPC AUTH_REQUIRED (-32000).
-      if (error instanceof RequestError && error.code === -32000 && /authentication required/i.test(error.message)) {
+      const code = (error as { code?: unknown } | null)?.code;
+      const message = error instanceof Error ? error.message : String(error);
+      if ((error instanceof RequestError || (error instanceof Error && error.name === 'RequestError')) && code === -32000 && /authentication required/i.test(message)) {
         return;
       }
       throw error;

@@ -34,11 +34,24 @@ jobs:
             package-lock.json
             apps/desktop/package-lock.json
 
+      - name: Cache Electron binary
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
+
       - name: Install dependencies
         run: npm run setup
 
       - name: Run full verification (typecheck, unit tests, desktop smoke)
-        run: npm run verify
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ] && command -v xvfb-run >/dev/null 2>&1; then
+            xvfb-run -a npm run verify
+          else
+            npm run verify
+          fi
 
   verify-android:
     name: Verify Android (Kotlin, Lint & APKs)

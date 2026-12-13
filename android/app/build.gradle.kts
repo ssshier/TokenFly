@@ -9,7 +9,7 @@ plugins {
 val packageJson = providers.fileContents(rootProject.layout.projectDirectory.file("../package.json")).asText
 val tokenFlyVersion = (JsonSlurper().parseText(packageJson.get()) as Map<*, *>)["version"] as String
 val derivedVersionCode = run {
-    val envCode = System.getenv("TOKENFLY_ANDROID_VERSION_CODE")?.trim()?.toIntOrNull()
+    val envCode = providers.environmentVariable("TOKENFLY_ANDROID_VERSION_CODE").orNull?.trim()?.toIntOrNull()
     if (envCode != null && envCode > 0) {
         envCode
     } else {
@@ -37,13 +37,13 @@ android {
         buildConfig = true
     }
     signingConfigs {
-        val releaseStorePath = System.getenv("TOKENFLY_RELEASE_STORE_FILE")
+        val releaseStorePath = providers.environmentVariable("TOKENFLY_RELEASE_STORE_FILE").orNull
         if (!releaseStorePath.isNullOrBlank()) {
             create("release") {
                 storeFile = file(releaseStorePath)
-                storePassword = System.getenv("TOKENFLY_RELEASE_STORE_PASSWORD")
-                keyAlias = System.getenv("TOKENFLY_RELEASE_KEY_ALIAS")
-                keyPassword = System.getenv("TOKENFLY_RELEASE_KEY_PASSWORD")
+                storePassword = providers.environmentVariable("TOKENFLY_RELEASE_STORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("TOKENFLY_RELEASE_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("TOKENFLY_RELEASE_KEY_PASSWORD").orNull
             }
         }
     }

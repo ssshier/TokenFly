@@ -32,7 +32,11 @@ const port = await new Promise((resolve, reject) => {
   });
 });
 
-const child = spawn(electron, [desktop, `--remote-debugging-port=${port}`, `--user-data-dir=${join(scratch, 'electron')}`], {
+const electronArgs = [desktop, `--remote-debugging-port=${port}`, `--user-data-dir=${join(scratch, 'electron')}`];
+if (process.platform === 'linux' && (process.env.CI || process.env.TOKENFLY_ELECTRON_NO_SANDBOX === '1')) {
+  electronArgs.push('--no-sandbox', '--disable-dev-shm-usage');
+}
+const child = spawn(electron, electronArgs, {
   env: {
     ...process.env,
     TOKENFLY_CONFIG: config,
@@ -510,8 +514,15 @@ try {
   await click('.workspace-choices button:last-child');
   await waitFor(`!!document.querySelector('.model-pill') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})`, 'select saved workspace');
   await click('.send-btn');
-  await waitFor(`document.body.innerText.includes('Worked for ') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})
-    && document.querySelector('.composer-toolbar .static-pill img')?.src === ${JSON.stringify(logos.OMP)}`, 'session in new directory');
+  await waitFor(`document.body.innerText.includes('Worked for ') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})`, 'session in new directory');
+  const inlineAgentSrc = await evaluate(`document.querySelector('.composer-toolbar .static-pill img')?.src`);
+  if (inlineAgentSrc) {
+    assert.equal(inlineAgentSrc, logos.OMP);
+  } else {
+    await click('.composer-plus-btn');
+    await waitFor(`document.querySelector('.composer-menu-config-row img.agent-glyph')?.src === ${JSON.stringify(logos.OMP)}`, 'OMP icon in collapsed composer menu');
+    await click('.composer-plus-btn');
+  }
   await evaluate(`[...document.querySelectorAll('.session-row')].find(row => row.textContent.includes('skill:inspect')).click()`);
   await waitFor(`document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(original)}) && document.body.innerText.includes('desktop smoke')`, 'original session retained its own workspace');
   console.log('Desktop smoke passed: arbitrary workspace selection, settings page, system fonts, quick theme switching, model and effort, agent filter, stop, approvals menu, skills, agent logos, OMP, toolbar alignment, Markdown, theme, code copy, file links, collapsed steps, sessions, approval, drafts and core recovery.');
