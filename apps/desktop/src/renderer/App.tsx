@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   AlertTriangle,
   ArrowDown,
@@ -200,8 +200,11 @@ export function App() {
 
   const timelineEndRef = useRef<HTMLDivElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
+  const timelineInnerRef = useRef<HTMLDivElement | null>(null);
   const composerTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isNearBottomRef = useRef(true);
+  const lastScrollTopRef = useRef(0);
+  const programmaticScrollRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const composerToolbarRef = useRef<HTMLDivElement | null>(null);
@@ -485,10 +488,28 @@ export function App() {
     };
   }, [refreshActiveSession, refreshSessions]);
 
+  const scrollToTimelineBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const targetTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    programmaticScrollRef.current = true;
+    if (behavior === 'smooth') {
+      el.scrollTo({ top: targetTop, behavior: 'smooth' });
+    } else {
+      el.scrollTop = targetTop;
+      lastScrollTopRef.current = el.scrollTop;
+      requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    }
+  }, []);
+
   // Load selected session detail
   useEffect(() => {
     setHasMoreHistory(false);
     setOldestLoadedSequence(null);
+    lastScrollTopRef.current = 0;
+    programmaticScrollRef.current = false;
     isNearBottomRef.current = true;
     setShowJumpToBottom(false);
     if (!client || !selectedId) {
@@ -500,12 +521,36 @@ export function App() {
     });
   }, [client, selectedId, refreshActiveSession]);
 
-  // Smart auto-scroll: only scroll when user is near the bottom
-  useEffect(() => {
-    if (isNearBottomRef.current) {
-      timelineEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  // Keep pinned to the bottom whenever streamed tokens, tool calls, or status grow the timeline.
+  const lastTimelineItem = activeSession?.timeline[activeSession.timeline.length - 1];
+  useLayoutEffect(() => {
+    if (isNearBottomRef.current && !loadingHistory) {
+      scrollToTimelineBottom('auto');
     }
-  }, [activeSession?.timeline.length, activeSession?.approvals.length, activeSession?.status]);
+  }, [
+    selectedId,
+    activeSession?.id,
+    activeSession?.revision,
+    activeSession?.timeline.length,
+    lastTimelineItem?.id,
+    lastTimelineItem?.text.length,
+    activeSession?.approvals.length,
+    activeSession?.status,
+    loadingHistory,
+    scrollToTimelineBottom,
+  ]);
+
+  useEffect(() => {
+    const inner = timelineInnerRef.current;
+    if (!inner || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (isNearBottomRef.current && !loadingHistory) {
+        scrollToTimelineBottom('auto');
+      }
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [activeSession?.id, loadingHistory, scrollToTimelineBottom]);
 
   // Sync desktop tray status summary (active sessions, pending approvals, online mobiles)
   useEffect(() => {
@@ -759,10 +804,27 @@ export function App() {
   const handleTimelineScroll = useCallback(() => {
     const el = timelineScrollRef.current;
     if (!el) return;
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const near = distFromBottom < 96;
-    isNearBottomRef.current = near;
-    setShowJumpToBottom(!near);
+    const prevTop = lastScrollTopRef.current;
+    const currentTop = el.scrollTop;
+    lastScrollTopRef.current = currentTop;
+
+    const distFromBottom = el.scrollHeight - currentTop - el.clientHeight;
+    if (distFromBottom < 48) {
+      programmaticScrollRef.current = false;
+      isNearBottomRef.current = true;
+      setShowJumpToBottom((prev) => (prev ? false : prev));
+      return;
+    }
+
+    // Ignore intermediate frames from smooth Jump-to-bottom or instant follow-tail updates
+    // unless the user actively scrolled upward.
+    if (programmaticScrollRef.current && currentTop >= prevTop) {
+      return;
+    }
+
+    programmaticScrollRef.current = false;
+    isNearBottomRef.current = false;
+    setShowJumpToBottom((prev) => (prev ? prev : true));
   }, []);
 
   const handleLoadEarlierHistory = useCallback(async () => {
@@ -1350,7 +1412,7 @@ export function App() {
 
             {activeSession ? (
               <div ref={timelineScrollRef} className="timeline-scroll" onScroll={handleTimelineScroll}>
-                <div className="timeline-inner">
+                <div ref={timelineInnerRef} className="timeline-inner">
                   {hasMoreHistory && (
                     <div className="load-earlier-wrap">
                       <button
@@ -1493,7 +1555,7 @@ export function App() {
                 onClick={() => {
                   isNearBottomRef.current = true;
                   setShowJumpToBottom(false);
-                  timelineEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+                  scrollToTimelineBottom('smooth');
                 }}
               >
                 <ArrowDown size={13} />

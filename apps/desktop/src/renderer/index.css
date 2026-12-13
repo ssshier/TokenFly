@@ -725,7 +725,7 @@ button {
 .timeline-scroll {
   flex: 1;
   overflow-y: auto;
-  padding: 20px 28px 24px;
+  padding: 20px 28px 32px;
 }
 
 .timeline-inner {

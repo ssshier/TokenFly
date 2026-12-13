@@ -263,7 +263,7 @@ try {
   })()`);
   await click('Connect & Generate QR');
   await waitFor(`Boolean(document.querySelector('.modal-card img[alt="Pairing QR"]'))`, 'pairing QR');
-  assert.equal((await stat(join(dataDir, 'relay-credentials.json'))).mode & 0o777, 0o600);
+  assert.equal((await stat(join(dataDir, 'relay-credentials.enc'))).mode & 0o777, 0o600);
   const api = async (path, options = {}) => {
     const response = await fetch(`http://127.0.0.1:${connection.port}${path}`, {
       ...options,

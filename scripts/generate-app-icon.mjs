@@ -50,6 +50,12 @@ for (const mode of ['light', 'dark']) {
   output('assets/tokenfly-icon' + suffix + '.svg', svg);
   output('apps/desktop/src/renderer/assets/tokenfly-icon' + suffix + '.svg', svg);
   const png = await sharp(Buffer.from(svg), { density: 144 }).png().toBuffer();
-  output('apps/desktop/build/icon' + suffix + '.png', png);
   output('assets/tokenfly-icon' + suffix + '-preview.png', await sharp(png).resize(512).png().toBuffer());
+  // macOS Dock icons expect an 824x824 squircle centered inside a 1024x1024 transparent canvas.
+  const desktopPng = await sharp(png)
+    .resize(824, 824)
+    .extend({ top: 100, bottom: 100, left: 100, right: 100, background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toBuffer();
+  output('apps/desktop/build/icon' + suffix + '.png', desktopPng);
 }
