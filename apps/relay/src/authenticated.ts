@@ -4,7 +4,7 @@ import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { RelayIdentityStore, type AccountRole, type RelayAccount, type RelayIceConfig } from './identity-store.ts';
-import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_ICON_SVG, CONSOLE_JS } from './console-ui.ts';
+import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_ICON_SVG, CONSOLE_DARK_ICON_SVG, CONSOLE_JS } from './console-ui.ts';
 import {
   connectionProof,
   directConnectionProof,
@@ -598,7 +598,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         return;
       }
       if (url.pathname === '/favicon.svg' || url.pathname === '/favicon.ico') {
-        textAsset(response, 'image/svg+xml; charset=utf-8', CONSOLE_ICON_SVG);
+        textAsset(response, 'image/svg+xml; charset=utf-8', url.searchParams.get('theme') === 'dark' ? CONSOLE_DARK_ICON_SVG : CONSOLE_ICON_SVG);
         return;
       }
     }

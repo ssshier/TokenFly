@@ -23,6 +23,8 @@ export function MediaFile({ client, locale, workspace, sessionId, attachment, pa
   const [visible, setVisible] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [zoom, setZoom] = useState(1);
+  // Preserve the thumbnail's layout when lazy loading releases its bytes.
+  const [aspectRatio, setAspectRatio] = useState<number>();
   const [attempt, retry] = useState(0);
   const [error, setError] = useState(false);
   const [src, setSrc] = useState('');
@@ -40,6 +42,7 @@ export function MediaFile({ client, locale, workspace, sessionId, attachment, pa
   useEffect(() => {
     setSrc('');
     setExpanded(false);
+    setAspectRatio(undefined);
     setError(false);
     return () => download.current?.abort();
   }, [scope, client]);
@@ -84,8 +87,8 @@ export function MediaFile({ client, locale, workspace, sessionId, attachment, pa
   const retryButton = error && <button type="button" onClick={() => { setError(false); retry(n => n + 1); }}>
     <RotateCw size={14} />{t(locale, 'retryMedia')}</button>;
   return <span ref={ref} className="media-file">
-    {image && <button type="button" className="media-tile" onClick={() => { setZoom(1); setExpanded(true); }}>
-      {src ? <img src={src} alt={name} /> : error ? name : '…'}
+    {image && <button type="button" className="media-tile" style={{ aspectRatio }} onClick={() => { setZoom(1); setExpanded(true); }}>
+      {src ? <img src={src} alt={name} onLoad={({ currentTarget }) => setAspectRatio(currentTarget.naturalWidth / currentTarget.naturalHeight)} /> : error ? name : '…'}
     </button>}
     <span className="media-caption">{!image && <File size={15}/>}<span title={name}>{name}</span>{retryButton}{saveButton}</span>
     {expanded && createPortal(<div className="media-viewer" role="dialog" aria-label={name} aria-modal="true">

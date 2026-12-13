@@ -4,6 +4,7 @@ import type { CoreReadyInfo } from '../main/core-process';
 export interface TokenFlyDesktopBridge {
   readonly platform: NodeJS.Platform;
   getCoreConnection(): Promise<CoreReadyInfo>;
+  setWindowTheme(mode: 'light' | 'dark'): void;
   pickDirectory(): Promise<string | null>;
   openPath(targetPath: string): Promise<void>;
   getKeepAwake(): Promise<boolean>;
@@ -17,6 +18,7 @@ export interface TokenFlyDesktopBridge {
 const bridge: TokenFlyDesktopBridge = {
   platform: process.platform,
   getCoreConnection: () => ipcRenderer.invoke('core:get-connection'),
+  setWindowTheme: (mode) => ipcRenderer.send('window:theme', mode),
   pickDirectory: () => ipcRenderer.invoke('dialog:pick-directory'),
   openPath: (targetPath) => ipcRenderer.invoke('shell:open-path', targetPath),
   getKeepAwake: () => ipcRenderer.invoke('power:get-keep-awake'),

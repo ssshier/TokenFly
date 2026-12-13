@@ -137,10 +137,10 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             searchTerms = tr(R.string.ui_current_working_device_pc_device_name_83efd6, activeDeviceLabel),
             leading = {
                 Box(
-                    modifier = Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF934230)),
+                    modifier = Modifier.size(28.dp).clip(CircleShape).background(colors.subtle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(initials, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text(initials, color = colors.ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             },
             onClick = {

@@ -41,6 +41,8 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -247,8 +249,15 @@ private fun BoundedTextLines(text: String, isDiff: Boolean, modifier: Modifier =
                 isDiff && line.startsWith("@@") -> colors.activitySurface to colors.statusAccentText
                 else -> Color.Transparent to colors.inkSoft
             }
+            val marker = when (bg) {
+                colors.diffAddedBg -> colors.statusRunning
+                colors.diffRemovedBg -> colors.diffRemoved
+                else -> null
+            }
             Row(
-                modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 4.dp, vertical = 1.dp),
+                modifier = Modifier.fillMaxWidth().background(bg).drawBehind {
+                    if (marker != null) drawRect(marker, size = Size(2.dp.toPx(), size.height))
+                }.padding(horizontal = 4.dp, vertical = 1.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(

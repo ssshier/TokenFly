@@ -8,6 +8,11 @@ files:
   - out/**/*
   - package.json
 extraResources:
+  - from: build
+    to: .
+    filter:
+      - icon.png
+      - icon-dark.png
   - from: ../tokenfly
     to: tokenfly-core/apps/tokenfly
     filter:

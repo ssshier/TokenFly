@@ -153,6 +153,7 @@ export interface DesktopBridge {
     dataDir: string | null;
     relayEnabled: boolean;
   }>;
+  setWindowTheme(mode: 'light' | 'dark'): void;
   pickDirectory(): Promise<string | null>;
   openPath(targetPath: string): Promise<void>;
   getKeepAwake(): Promise<boolean>;

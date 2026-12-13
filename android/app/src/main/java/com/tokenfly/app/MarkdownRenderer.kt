@@ -195,29 +195,20 @@ private data class CodeHighlightPalette(
     val diffHunk: Color,
 )
 
-private val DarkCodePalette = CodeHighlightPalette(
-    keyword = Color(0xFFC792EA),
-    string = Color(0xFF98C379),
-    comment = Color(0xFF7F848E),
-    number = Color(0xFFD19A66),
-    annotation = Color(0xFFE5C07B),
-    type = Color(0xFF61AFEF),
-    diffAdd = Color(0xFF9AD6B3),
-    diffRemove = Color(0xFFFFA7A1),
-    diffHunk = Color(0xFF68C9F2),
+private fun TokenFlyColors.codePalette() = CodeHighlightPalette(
+    keyword = skillText,
+    string = diffAddedText,
+    comment = muted,
+    number = codeNumber,
+    annotation = codeNumber,
+    type = statusAccentText,
+    diffAdd = diffAddedText,
+    diffRemove = diffRemovedText,
+    diffHunk = statusAccentText,
 )
 
-private val LightCodePalette = CodeHighlightPalette(
-    keyword = Color(0xFF8B2FC9),
-    string = Color(0xFF1E7E34),
-    comment = Color(0xFF6B7280),
-    number = Color(0xFFB45309),
-    annotation = Color(0xFF9A6700),
-    type = Color(0xFF0550AE),
-    diffAdd = Color(0xFF166534),
-    diffRemove = Color(0xFF991B1B),
-    diffHunk = Color(0xFF087DB2),
-)
+private val DarkCodePalette = DarkTokenFlyColors.codePalette()
+private val LightCodePalette = LightTokenFlyColors.codePalette()
 
 private val COMMON_KEYWORDS = hashSetOf(
     "abstract", "as", "async", "await", "break", "case", "catch", "class", "companion",

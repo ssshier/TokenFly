@@ -17,7 +17,7 @@ const dataDir = join(scratch, 'data');
 const config = join(scratch, 'config.toml');
 await mkdir(workspace);
 await mkdir(dataDir);
-await sharp({ create: { width: 800, height: 480, channels: 3, background: '#079ddf' } }).png().toFile(join(workspace, 'sample.png'));
+await sharp({ create: { width: 800, height: 480, channels: 3, background: '#3a83f7' } }).png().toFile(join(workspace, 'sample.png'));
 await mkdir(join(workspace, 'src'));
 await writeFile(join(workspace, 'smoke.txt'), 'desktop fixture');
 await writeFile(join(workspace, 'src', 'file.ts'), 'export const answer = 42;');
@@ -132,6 +132,34 @@ try {
   assert.equal(await evaluate(`Boolean(document.querySelector('.modal-backdrop'))`), false);
   await click('[data-tab=themeLabel]');
   settingsSelects.push(...await selectField());
+  const logosByTheme = new Set();
+  for (const [theme, surface, ink] of [['dark', 'rgb(24, 24, 24)', 'rgb(255, 255, 255)'], ['light', 'rgb(255, 255, 255)', 'rgb(26, 28, 31)']]) {
+    await evaluate(`(() => { const select = document.querySelector('.theme-select'); select.value = '${theme}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await waitFor(`document.documentElement.dataset.theme === '${theme}' && document.querySelector('.brand-logo')?.naturalWidth`, 'theme and logo');
+    assert.deepEqual(await evaluate(`[getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).color,
+      getComputedStyle(document.body).getPropertyValue('--accent').trim()]`), [surface, ink, '#3a83f7']);
+    logosByTheme.add(await evaluate(`document.querySelector('.brand-logo').src`));
+    for (const tab of ['generalTab', 'workspaceTab', 'diagnosticsTab', 'themeLabel']) {
+      await click(`[data-tab=${tab}]`);
+      const colors = await evaluate(`(() => {
+        const style = selector => getComputedStyle(document.querySelector(selector));
+        return {
+          tab: document.querySelector('.settings-page [aria-current]').dataset.tab,
+          canvas: style('.settings-page').backgroundColor,
+          sidebar: style('.settings-page nav').backgroundColor,
+          chatSidebar: style('.sidebar').backgroundColor,
+          card: style('.settings-content :is(.pairing-device-list, .pairing-status-card)').backgroundColor,
+        };
+      })()`);
+      assert.equal(colors.tab, tab);
+      assert.equal(colors.canvas, surface, theme + ' settings should match the chat canvas');
+      assert.equal(colors.sidebar, colors.chatSidebar, theme + ' settings should match the chat sidebar');
+      assert.equal(colors.card, theme === 'dark' ? 'rgb(33, 33, 33)' : 'rgb(247, 247, 248)');
+    }
+    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.font-preview')).backgroundColor`), surface);
+  }
+  assert.equal(logosByTheme.size, 2);
+
   await evaluate(`(() => { const field = document.querySelector('#ui-family'); field.value = 'custom'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`!!document.querySelector('.font-row input')`, 'custom font name');
   await evaluate(`(() => {
@@ -269,6 +297,16 @@ try {
   await waitFor(`document.body.innerText.includes('你好，完成。') && (document.body.innerText.match(/Turn completed/g) || []).length >= 2`, 'agent response');
   assert.equal(await evaluate(`document.querySelector('.composer-toolbar .static-pill img')?.src`), logos.OMP);
   await checkToolbar();
+  for (const [mode, sidebar, bubble, text] of [
+    ['dark', 'rgb(30, 30, 30)', 'rgb(24, 62, 118)', 'rgb(246, 250, 254)'],
+    ['light', 'rgb(251, 251, 251)', 'rgb(232, 243, 254)', 'rgb(12, 38, 74)'],
+  ]) {
+    assert.deepEqual(await evaluate(`(() => {
+      document.documentElement.dataset.theme = '${mode}';
+      const message = getComputedStyle(document.querySelector('.user-bubble'));
+      return [getComputedStyle(document.querySelector('.sidebar')).backgroundColor, message.backgroundColor, message.color];
+    })()`), [sidebar, bubble, text]);
+  }
   await setDraft('$sty');
   await waitFor(`document.querySelector('.skill-results button')?.textContent.includes('skill:style')`, 'live session skill search');
   await evaluate(`document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown', {key: 'Tab', bubbles: true}))`);
@@ -331,6 +369,8 @@ try {
     const input = document.querySelector('input[type=file]');
     const files = new DataTransfer();
     files.items.add(new File(['fixture'], 'sent.txt', { type: 'text/plain' }));
+    const png = Uint8Array.from(atob('${(await readFile(join(workspace, 'sample.png'))).toString('base64')}'), ch => ch.charCodeAt(0));
+    files.items.add(new File([png], 'sample.png', { type: 'image/png' }));
     input.files = files.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
   })()`);
@@ -338,6 +378,16 @@ try {
   await send('submitted message');
   await setDraft('new draft while sending');
   await waitFor(`document.body.innerText.includes('submitted message') && !document.querySelector('.attachment-chip')`, 'accepted send');
+  await waitFor(`document.querySelector('.timeline-user .media-tile img')?.naturalWidth === 480`, 'user image');
+  assert.ok(await evaluate(`(() => {
+    const image = document.querySelector('.timeline-user .media-tile');
+    const bubble = image.closest('.timeline-user').querySelector('.user-bubble');
+    const tile = image.getBoundingClientRect();
+    const text = bubble.getBoundingClientRect();
+    return bubble.textContent === 'submitted message' && tile.bottom <= text.top
+      && Math.abs(tile.right - text.right) < 1 && text.width < tile.width
+      && Math.abs(tile.height - tile.width * 0.6) < 1;
+  })()`), 'image and text should be separate, right-aligned and sized to content');
   assert.equal(await evaluate(`document.querySelector('textarea').value`), 'new draft while sending');
   await setDraft('');
   await delay(500);

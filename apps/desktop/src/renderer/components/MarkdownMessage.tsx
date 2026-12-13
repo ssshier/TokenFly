@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { codeToHtml } from 'shiki';
+import { codeToHtml, type ThemeRegistration } from 'shiki';
+import { palettes, type Variant } from '../../../../../packages/theme/src/palette';
 import { Check, Copy } from 'lucide-react';
 
 interface MarkdownMessageProps {
@@ -13,6 +14,26 @@ interface MarkdownMessageProps {
 const FILE_PATH_PATTERN = /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|kt|java|json|toml|yaml|yml|md|css|html|sh|py|rs|go|xml|gradle|png|jpg|jpeg|gif|webp)$/;
 const REMARK_PLUGINS = [remarkGfm];
 const highlightCache = new Map<string, string>();
+
+// Align token roles with the Android Markdown renderer.
+function codeTheme(mode: Variant): ThemeRegistration {
+  const p = palettes[mode];
+  return {
+    name: 'tokenfly-codex-' + mode,
+    type: mode,
+    colors: { 'editor.background': p.codeSurface, 'editor.foreground': p.ink },
+    tokenColors: [
+      { scope: ['keyword', 'storage', 'constant.language'], settings: { foreground: p.skillText } },
+      { scope: ['entity.name', 'support', 'variable.function'], settings: { foreground: p.accentText } },
+      { scope: ['constant.numeric', 'entity.other.attribute-name'], settings: { foreground: p.codeNumber } },
+      { scope: ['string', 'markup.inserted'], settings: { foreground: p.diffAddedText } },
+      { scope: 'markup.deleted', settings: { foreground: p.diffRemovedText } },
+      { scope: 'comment', settings: { foreground: p.muted, fontStyle: 'italic' } },
+    ],
+  };
+}
+
+const codeThemes = { light: codeTheme('light'), dark: codeTheme('dark') };
 
 function normalizeLanguage(rawLang: string): string {
   const lower = rawLang.trim().toLowerCase();
@@ -52,10 +73,7 @@ function ShikiCodeBlock({ language, code }: { language: string; code: string }) 
     let cancelled = false;
     void codeToHtml(code, {
       lang,
-      themes: {
-        light: 'github-light',
-        dark: 'github-dark',
-      },
+      themes: codeThemes,
       defaultColor: false,
     })
       .then((html) => {

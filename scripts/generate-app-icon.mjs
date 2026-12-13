@@ -1,85 +1,19 @@
 import { writeFileSync } from 'node:fs';
+import sharp from 'sharp';
+import { fragments, iconSvg, wings } from '../packages/theme/src/icon.ts';
 
-// The SVG, adaptive foreground, and themed monochrome icon share these paths.
-// Match the app's statusRunning, accent, and statusAccentText theme colors.
-const brandStops = [[0, '10A37F'], [0.5, '079DDF'], [1, '087DB2']];
-const roundedRect = (x, y, width, height, radius) =>
-  `M${x + radius},${y} H${x + width - radius} Q${x + width},${y} ${x + width},${y + radius} V${y + height - radius} Q${x + width},${y + height} ${x + width - radius},${y + height} H${x + radius} Q${x},${y + height} ${x},${y + height - radius} V${y + radius} Q${x},${y} ${x + radius},${y} Z`;
-const circle = (x, y, radius) =>
-  `M${x - radius},${y} A${radius},${radius} 0 1,0 ${x + radius},${y} A${radius},${radius} 0 1,0 ${x - radius},${y} Z`;
-
-const wings = [
-  {
-    body: 'M106,168 H368 C386,168 398,180 402,198 L403,204 H118 C110,204 104,198 104,190 V176 C104,171 105,168 106,168 Z',
-    details: [
-      'M141,174 L126,184 Q123,186 123,188 Q123,190 126,192 L141,202 L146,195 L136,188 L146,181 Z',
-      'M155,174 L170,184 Q173,186 173,188 Q173,190 170,192 L155,202 L150,195 L160,188 L150,181 Z',
-      'M184,168 H194 V204 H184 Z',
-      roundedRect(210, 181, 150, 10, 5),
-    ],
-  },
-  {
-    body: 'M150,214 H405 L411,254 H160 C153,254 148,249 148,242 V220 C148,216 149,214 150,214 Z',
-    details: [
-      roundedRect(170, 229, 144, 10, 5),
-      'M329,214 H339 V254 H329 Z',
-      'M355,221 L371,231 Q374,234 371,237 L355,247 L350,240 L360,234 L350,228 Z',
-      roundedRect(376, 238, 16, 8, 4),
-    ],
-  },
-  {
-    body: 'M188,264 H413 L419,302 H198 C191,302 186,297 186,290 V270 C186,266 187,264 188,264 Z',
-    details: [
-      roundedRect(206, 278, 88, 10, 5),
-      'M306,264 H316 V302 H306 Z',
-      roundedRect(331, 278, 64, 10, 5),
-    ],
-  },
-  {
-    body: 'M226,312 H420 L430,374 C431,381 423,385 417,380 C397,362 374,354 342,354 H236 C229,354 224,349 224,342 V318 C224,314 225,312 226,312 Z',
-    details: [
-      'M244,329 H270 C281,329 284,318 299,318 H317 V326 H300 C293,326 290,330 286,333 H354 V341 H244 Z',
-      circle(326, 322, 5),
-      circle(370, 335, 9),
-    ],
-  },
-];
-const fragments = [
-  [84, 164, 14, 14, 3], [104, 183, 18, 18, 4], [76, 207, 14, 14, 3],
-  [121, 216, 16, 16, 3], [99, 241, 20, 20, 4], [135, 258, 14, 14, 3],
-  [121, 282, 18, 18, 4], [155, 300, 14, 14, 3], [176, 320, 13, 13, 3],
-].map((fragment) => roundedRect(...fragment)).join(' ');
-
-const svgWings = wings.map(({ body, details }) =>
-  `      <path d="${body}" fill="url(#wing-gradient)"/>\n${details.map((d) => `      <path d="${d}" fill="#FFFFFF"/>`).join('\n')}`,
-).join('\n');
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="wing-gradient" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="420" y2="400">
-${brandStops.map(([offset, color]) => `      <stop offset="${offset}" stop-color="#${color}"/>`).join('\n')}
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
-  <g transform="translate(9 -22)">
-    <g transform="rotate(18 256 256)">
-${svgWings}
-    </g>
-    <path d="${fragments}" fill="url(#wing-gradient)"/>
-  </g>
-</svg>
-`;
-
+const brandStops = [[0, 'accent'], [0.45, 'accent'], [1, 'skill']];
 const gradient = `
             <aapt:attr name="android:fillColor">
                 <gradient android:type="linear" android:startX="80" android:startY="120" android:endX="420" android:endY="400">
-${brandStops.map(([offset, color]) => `                    <item android:offset="${offset}" android:color="#FF${color}" />`).join('\n')}
+${brandStops.map(([offset, color]) => `                    <item android:offset="${offset}" android:color="@color/launcher_${color}" />`).join('\n')}
                 </gradient>
             </aapt:attr>`;
 const vectorPath = (pathData, attrs = '', inner = '') =>
   `            <path android:pathData="${pathData}"${attrs}>${inner}</path>`;
 const colorWings = wings.map(({ body, details }) => [
   vectorPath(body, '', gradient),
-  ...details.map((d) => vectorPath(d, ' android:fillColor="#FFFFFFFF"')),
+  ...details.map((d) => vectorPath(d, ' android:fillColor="@color/launcher_background"')),
 ].join('\n')).join('\n');
 const monoWings = wings.map(({ body, details }) =>
   vectorPath([body, ...details].join(' '), ' android:fillColor="#FFFFFFFF" android:fillType="evenOdd"'),
@@ -103,9 +37,19 @@ ${monochrome ? vectorPath(fragments, ' android:fillColor="#FFFFFFFF"') : vectorP
 }
 
 for (const [path, content] of [
-  ['../assets/tokenfly-icon.svg', svg],
   ['../android/app/src/main/res/drawable/ic_launcher_foreground.xml', vector(false)],
   ['../android/app/src/main/res/drawable/ic_launcher_monochrome.xml', vector(true)],
 ]) {
   writeFileSync(new URL(path, import.meta.url), content);
+}
+
+for (const mode of ['light', 'dark']) {
+  const suffix = mode === 'dark' ? '-dark' : '';
+  const svg = iconSvg(mode);
+  const output = (path, data) => writeFileSync(new URL('../' + path, import.meta.url), data);
+  output('assets/tokenfly-icon' + suffix + '.svg', svg);
+  output('apps/desktop/src/renderer/assets/tokenfly-icon' + suffix + '.svg', svg);
+  const png = await sharp(Buffer.from(svg), { density: 144 }).png().toBuffer();
+  output('apps/desktop/build/icon' + suffix + '.png', png);
+  output('assets/tokenfly-icon' + suffix + '-preview.png', await sharp(png).resize(512).png().toBuffer());
 }

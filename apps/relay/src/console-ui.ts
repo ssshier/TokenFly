@@ -1,36 +1,8 @@
-export const CONSOLE_ICON_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
-  <defs>
-    <linearGradient id="wing-gradient" gradientUnits="userSpaceOnUse" x1="80" y1="120" x2="420" y2="400">
-      <stop offset="0" stop-color="#10A37F"/>
-      <stop offset="0.5" stop-color="#079DDF"/>
-      <stop offset="1" stop-color="#087DB2"/>
-    </linearGradient>
-  </defs>
-  <rect width="512" height="512" rx="112" fill="#FFFFFF"/>
-  <g transform="translate(9 -22)">
-    <g transform="rotate(18 256 256)">
-      <path d="M106,168 H368 C386,168 398,180 402,198 L403,204 H118 C110,204 104,198 104,190 V176 C104,171 105,168 106,168 Z" fill="url(#wing-gradient)"/>
-      <path d="M141,174 L126,184 Q123,186 123,188 Q123,190 126,192 L141,202 L146,195 L136,188 L146,181 Z" fill="#FFFFFF"/>
-      <path d="M155,174 L170,184 Q173,186 173,188 Q173,190 170,192 L155,202 L150,195 L160,188 L150,181 Z" fill="#FFFFFF"/>
-      <path d="M184,168 H194 V204 H184 Z" fill="#FFFFFF"/>
-      <path d="M215,181 H355 Q360,181 360,186 V186 Q360,191 355,191 H215 Q210,191 210,186 V186 Q210,181 215,181 Z" fill="#FFFFFF"/>
-      <path d="M150,214 H405 L411,254 H160 C153,254 148,249 148,242 V220 C148,216 149,214 150,214 Z" fill="url(#wing-gradient)"/>
-      <path d="M175,229 H309 Q314,229 314,234 V234 Q314,239 309,239 H175 Q170,239 170,234 V234 Q170,229 175,229 Z" fill="#FFFFFF"/>
-      <path d="M329,214 H339 V254 H329 Z" fill="#FFFFFF"/>
-      <path d="M355,221 L371,231 Q374,234 371,237 L355,247 L350,240 L360,234 L350,228 Z" fill="#FFFFFF"/>
-      <path d="M380,238 H388 Q392,238 392,242 V242 Q392,246 388,246 H380 Q376,246 376,242 V242 Q376,238 380,238 Z" fill="#FFFFFF"/>
-      <path d="M188,264 H413 L419,302 H198 C191,302 186,297 186,290 V270 C186,266 187,264 188,264 Z" fill="url(#wing-gradient)"/>
-      <path d="M211,278 H289 Q294,278 294,283 V283 Q294,288 289,288 H211 Q206,288 206,283 V283 Q206,278 211,278 Z" fill="#FFFFFF"/>
-      <path d="M306,264 H316 V302 H306 Z" fill="#FFFFFF"/>
-      <path d="M336,278 H390 Q395,278 395,283 V283 Q395,288 390,288 H336 Q331,288 331,283 V283 Q331,278 336,278 Z" fill="#FFFFFF"/>
-      <path d="M226,312 H420 L430,374 C431,381 423,385 417,380 C397,362 374,354 342,354 H236 C229,354 224,349 224,342 V318 C224,314 225,312 226,312 Z" fill="url(#wing-gradient)"/>
-      <path d="M244,329 H270 C281,329 284,318 299,318 H317 V326 H300 C293,326 290,330 286,333 H354 V341 H244 Z" fill="#FFFFFF"/>
-      <path d="M321,322 A5,5 0 1,0 331,322 A5,5 0 1,0 321,322 Z" fill="#FFFFFF"/>
-      <path d="M361,335 A9,9 0 1,0 379,335 A9,9 0 1,0 361,335 Z" fill="#FFFFFF"/>
-    </g>
-    <path d="M87,164 H95 Q98,164 98,167 V175 Q98,178 95,178 H87 Q84,178 84,175 V167 Q84,164 87,164 Z M108,183 H118 Q122,183 122,187 V197 Q122,201 118,201 H108 Q104,201 104,197 V187 Q104,183 108,183 Z M79,207 H87 Q90,207 90,210 V218 Q90,221 87,221 H79 Q76,221 76,218 V210 Q76,207 79,207 Z M124,216 H134 Q137,216 137,219 V229 Q137,232 134,232 H124 Q121,232 121,229 V219 Q121,216 124,216 Z M103,241 H115 Q119,241 119,245 V257 Q119,261 115,261 H103 Q99,261 99,257 V245 Q99,241 103,241 Z M138,258 H146 Q149,258 149,261 V269 Q149,272 146,272 H138 Q135,272 135,269 V261 Q135,258 138,258 Z M125,282 H135 Q139,282 139,286 V296 Q139,300 135,300 H125 Q121,300 121,296 V286 Q121,282 125,282 Z M158,300 H166 Q169,300 169,303 V311 Q169,314 166,314 H158 Q155,314 155,311 V303 Q155,300 158,300 Z M179,320 H186 Q189,320 189,323 V330 Q189,333 186,333 H179 Q176,333 176,330 V323 Q176,320 179,320 Z" fill="url(#wing-gradient)"/>
-  </g>
-</svg>`;
+import { iconSvg } from '../../../packages/theme/src/icon.ts';
+import { themeCss } from '../../../packages/theme/src/palette.ts';
+
+export const CONSOLE_ICON_SVG = iconSvg('light');
+export const CONSOLE_DARK_ICON_SVG = iconSvg('dark');
 
 export const CONSOLE_HTML = `<!doctype html>
 <html lang="zh-CN">
@@ -456,25 +428,19 @@ export const CONSOLE_HTML = `<!doctype html>
 </body>
 </html>`;
 
-export const CONSOLE_CSS = `:root {
-  --bg: #f6f8fa;
-  --surface: #ffffff;
-  --surface-subtle: #f1f5f9;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --text: #0f172a;
-  --text-secondary: #475569;
-  --muted: #64748b;
-  --accent: #079ddf;
-  --accent-hover: #0584bc;
-  --accent-soft: rgba(7, 157, 223, 0.12);
-  --ok: #10a37f;
-  --ok-soft: rgba(16, 163, 127, 0.13);
-  --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.14);
-  --danger: #dc2626;
-  --danger-soft: rgba(220, 38, 38, 0.12);
-  --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 8px 24px rgba(15, 23, 42, 0.04);
+export const CONSOLE_CSS = `${themeCss}
+:root {
+  --bg: var(--surface);
+  --surface-subtle: var(--activity-surface);
+  --text: var(--ink);
+  --text-secondary: var(--ink-soft);
+  --ok: var(--diff-added-text);
+  --ok-soft: var(--diff-added-bg);
+  --warn: var(--status-warning);
+  --warn-soft: var(--warning-surface);
+  --danger: var(--error-text);
+  --danger-soft: var(--error-surface);
+  --shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 8px 24px rgb(0 0 0 / 4%);
   --radius: 16px;
   --radius-pill: 999px;
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", sans-serif;
@@ -482,23 +448,6 @@ export const CONSOLE_CSS = `:root {
 }
 
 [data-theme="dark"] {
-  --bg: #0b0f14;
-  --surface: #121821;
-  --surface-subtle: #18212d;
-  --border: #233041;
-  --border-strong: #32445c;
-  --text: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --muted: #94a3b8;
-  --accent: #0aa4e8;
-  --accent-hover: #2cb5f2;
-  --accent-soft: rgba(10, 164, 232, 0.16);
-  --ok: #19c37d;
-  --ok-soft: rgba(25, 195, 125, 0.16);
-  --warn: #f59e0b;
-  --warn-soft: rgba(245, 158, 11, 0.16);
-  --danger: #f87171;
-  --danger-soft: rgba(248, 113, 113, 0.16);
   --shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
@@ -506,6 +455,7 @@ export const CONSOLE_CSS = `:root {
 html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg);
+  accent-color: var(--accent);
   color: var(--text);
   font-family: var(--font-sans);
   font-size: 14px;
@@ -547,7 +497,7 @@ body {
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border);
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   flex-shrink: 0;
 }
 .brand-mark img { width: 100%; height: 100%; display: block; }
@@ -568,13 +518,13 @@ body {
   padding: 5px 12px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12.5px;
   font-weight: 600;
 }
 
 .card {
-  background: var(--surface);
+  background: var(--raised-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 20px;
@@ -601,7 +551,7 @@ h3 { margin: 0; font-size: 15px; font-weight: 650; }
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.08em;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .login-wrap {
@@ -649,21 +599,21 @@ select {
   -webkit-appearance: none;
   padding-right: 34px;
   cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2364748b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2365676b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
   background-size: 12px 12px;
 }
 [data-theme="dark"] select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2394a3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23b0b0b0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .mono-area { font-family: var(--font-mono); font-size: 12.5px; resize: vertical; }
 .checkbox-row { display: flex; align-items: center; gap: 8px; }
 .checkbox-row input { width: auto; }
 
 input:focus, select:focus, textarea:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border-color: var(--ink);
+  box-shadow: 0 0 0 3px var(--subtle);
 }
 
 .input-with-btn {
@@ -689,9 +639,9 @@ input:focus, select:focus, textarea:focus {
 }
 
 .pill-btn.full { width: 100%; padding: 10px 18px; }
-.pill-btn.primary { background: var(--accent); color: #fff; }
-.pill-btn.primary:hover { background: var(--accent-hover); }
-.pill-btn.ghost { background: var(--surface); border-color: var(--border); color: var(--text); }
+.pill-btn.primary { background: var(--ink); color: var(--surface); }
+.pill-btn.primary:hover { opacity: 0.86; }
+.pill-btn.ghost { background: var(--raised-surface); border-color: var(--border); color: var(--text); }
 .pill-btn.ghost:hover { background: var(--surface-subtle); }
 
 .chip-btn {
@@ -701,7 +651,7 @@ input:focus, select:focus, textarea:focus {
   padding: 4px 10px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: var(--raised-surface);
   color: var(--text-secondary);
   font-size: 12px;
   font-weight: 550;
@@ -710,7 +660,7 @@ input:focus, select:focus, textarea:focus {
   white-space: nowrap;
 }
 .chip-btn:hover { background: var(--surface-subtle); color: var(--text); border-color: var(--border-strong); }
-.chip-btn.danger { color: var(--danger); border-color: rgba(220, 38, 38, 0.35); }
+.chip-btn.danger { color: var(--danger); border-color: var(--error-border); }
 .chip-btn.danger:hover { background: var(--danger-soft); }
 
 .relay-banner {
@@ -765,7 +715,7 @@ code {
   display: inline-block;
   background: var(--muted);
 }
-.status-dot.online { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.status-dot.online { background: var(--diff-added); box-shadow: 0 0 0 3px var(--ok-soft); }
 
 .kpi-grid {
   display: grid;
@@ -802,7 +752,7 @@ code {
   cursor: pointer;
 }
 .tab:hover { background: var(--surface-subtle); color: var(--text); }
-.tab.active { background: var(--accent-soft); color: var(--accent); border-color: rgba(7, 157, 223, 0.25); }
+.tab.active { background: var(--accent-soft); color: var(--accent-text); border-color: transparent; }
 
 .grid-two {
   display: grid;
@@ -819,7 +769,7 @@ code {
   height: 24px;
   border-radius: 50%;
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 700;
   display: flex;
@@ -863,7 +813,7 @@ code {
   padding: 12px 14px;
   border-radius: 12px;
   background: var(--accent-soft);
-  border: 1px solid rgba(7, 157, 223, 0.28);
+  border: 1px solid var(--border);
   font-size: 12.5px;
   display: flex;
   flex-direction: column;
@@ -915,7 +865,7 @@ tbody tr:hover { background: var(--surface-subtle); }
   white-space: nowrap;
 }
 .badge.ok { background: var(--ok-soft); color: var(--ok); }
-.badge.info { background: var(--accent-soft); color: var(--accent); }
+.badge.info { background: var(--accent-soft); color: var(--accent-text); }
 .badge.warn { background: var(--warn-soft); color: var(--warn); }
 .badge.danger { background: var(--danger-soft); color: var(--danger); }
 .badge.neutral { background: var(--surface-subtle); color: var(--muted); }
@@ -943,7 +893,7 @@ tbody tr:hover { background: var(--surface-subtle); }
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(15, 23, 42, 0.45);
+  background: rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -981,6 +931,9 @@ export const CONSOLE_JS = `(() => {
   function applyTheme(theme) {
     const resolved = theme === 'dark' ? 'dark' : 'light';
     document.documentElement.setAttribute('data-theme', resolved);
+    const icon = resolved === 'dark' ? '/favicon.svg?theme=dark' : '/favicon.svg';
+    document.querySelector('.brand-mark img').src = icon;
+    document.querySelector('link[rel=icon]').href = icon;
     localStorage.setItem('tokenfly-relay-theme', resolved);
     const btn = $('theme-toggle');
     if (btn) btn.textContent = resolved === 'dark' ? '浅色模式' : '深色模式';

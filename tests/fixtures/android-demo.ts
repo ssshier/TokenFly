@@ -12,7 +12,7 @@ const fixture = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
 const command = { command: process.execPath, args: process.argv.includes('--ignore-cancel') ? [fixture, 'ignore-term'] : [fixture] };
 const workspace = mkdtempSync(join(tmpdir(), 'tokenfly-android-demo-'));
 mkdirSync(join(workspace, 'src'));
-await sharp({ create: { width: 900, height: 480, channels: 3, background: '#079ddf' } })
+await sharp({ create: { width: 900, height: 480, channels: 3, background: '#3a83f7' } })
   .png().toFile(join(workspace, 'sample.png'));
 await sharp({ create: { width: 320, height: 640, channels: 3, background: '#10a37f' } })
   .png().toFile(join(workspace, 'second.png'));

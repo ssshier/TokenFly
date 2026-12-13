@@ -789,7 +789,7 @@ private fun NewSessionButton(enabled: Boolean, onClick: () -> Unit) {
         shape = CircleShape,
         modifier = Modifier.size(50.dp).semantics { contentDescription = tr(R.string.ui_new_session_58e21b) },
         contentPadding = PaddingValues(0.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = colors.onAccent),
+        colors = ButtonDefaults.buttonColors(containerColor = colors.primaryAction, contentColor = colors.onPrimaryAction),
         elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
     ) {
         Icon(AppIcons.Add, contentDescription = null, modifier = Modifier.size(22.dp))

@@ -14,7 +14,8 @@
     "relay": "node apps/relay/src/cli.ts",
     "relay:authenticated": "node apps/relay/src/authenticated-cli.ts",
     "icons:generate": "node scripts/generate-lucide-icons.mjs",
-    "app-icon:generate": "node scripts/generate-app-icon.mjs",
+    "theme:generate": "node scripts/generate-theme.mjs && node scripts/generate-app-icon.mjs",
+    "app-icon:generate": "npm run theme:generate",
     "test": "node --test tests/**/*.test.ts",
     "typecheck": "tsc --noEmit"
   },

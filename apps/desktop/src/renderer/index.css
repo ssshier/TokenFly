@@ -1,107 +1,42 @@
-/* TokenFly Desktop Theme — aligned with Android TokenFlyTheme.kt */
-:root,
-[data-theme='light'] {
-  --bg-canvas: #f7f7f8;
-  --bg-sidebar: #f4f4f5;
-  --bg-raised: #ffffff;
-  --bg-dialog: #ffffff;
-  --bg-hover: #e7e9ed;
-  --bg-active: #e2e5ea;
-  --bg-subtle: #eceef1;
-  --bg-activity: #f3f4f6;
-  --bg-code: #f5f6f8;
-  --border-light: #eaecef;
-  --border-strong: #d4d8df;
-
-  --text-primary: #0d0d0d;
-  --text-secondary: #2b2b2e;
-  --text-muted: #71717a;
-  --text-faint: #a1a1aa;
-
-  --primary-action: #0d0d0d;
-  --on-primary-action: #ffffff;
-  --accent: #079ddf;
-  --accent-text: #087db2;
-  --accent-soft: rgba(7, 157, 223, 0.12);
-  --status-running: #10a37f;
-  --status-warning: #d97706;
-  --error-surface: #fff4f4;
-  --error-border: #f4c7c7;
-  --error-text: #dc2626;
-
-  --user-bubble: #e8f0fe;
-  --user-bubble-text: #111827;
-  --approval-bg: #fffbeb;
-  --approval-border: #fcd34d;
-  --approval-text: #92400e;
-
-  --diff-add-bg: #e9f9f0;
-  --diff-add-text: #166534;
-  --diff-del-bg: #feecec;
-  --diff-del-text: #991b1b;
-  --diff-hunk-bg: rgba(7, 157, 223, 0.1);
-  --diff-hunk-text: #087db2;
-
-  --shadow-float: 0 3px 12px rgba(0, 0, 0, 0.06);
+/* Base colors are shared with the relay and Android in packages/theme. */
+:root {
+  --bg-canvas: var(--surface);
+  --bg-sidebar: var(--sidebar);
+  --bg-raised: var(--raised-surface);
+  --bg-dialog: var(--dialog-surface);
+  --bg-hover: var(--hover);
+  --bg-active: var(--active);
+  --bg-subtle: var(--subtle);
+  --bg-activity: var(--activity-surface);
+  --bg-code: var(--code-surface);
+  --border-light: var(--border);
+  --text-primary: var(--ink);
+  --text-secondary: var(--ink-soft);
+  --text-muted: var(--muted);
+  --text-faint: var(--faint);
+  --primary-action: var(--ink);
+  --on-primary-action: var(--surface);
+  --status-running: var(--diff-added);
+  --approval-bg: var(--warning-surface);
+  --approval-border: var(--warning-border);
+  --approval-text: var(--status-warning);
+  --diff-add-bg: var(--diff-added-bg);
+  --diff-add-text: var(--diff-added-text);
+  --diff-del-bg: var(--diff-removed-bg);
+  --diff-del-text: var(--diff-removed-text);
+  --diff-hunk-bg: var(--accent-soft);
+  --diff-hunk-text: var(--accent-text);
+  --ring: var(--ink);
+  --shadow-float: 0 3px 12px rgb(0 0 0 / 6%);
   --radius-md: 12px;
   --radius-lg: 22px;
   --radius-pill: 999px;
   --font-sans: system-ui, sans-serif;
   --font-mono: ui-monospace, monospace;
-
-  /* Streamdown theme tokens */
-  --primary: var(--accent);
-  --primary-foreground: #ffffff;
-  --muted: var(--bg-code);
-  --muted-foreground: var(--text-muted);
-  --border: var(--border-light);
-  --ring: var(--text-primary);
-  --radius: 12px;
 }
 
 [data-theme='dark'] {
-  --bg-canvas: #000000;
-  --bg-sidebar: #0d0e11;
-  --bg-raised: #1c1d21;
-  --bg-dialog: #292929;
-  --bg-hover: #25272d;
-  --bg-active: #2e3138;
-  --bg-subtle: #383838;
-  --bg-activity: #15161b;
-  --bg-code: #111216;
-  --border-light: #2c2e34;
-  --border-strong: #484848;
-
-  --text-primary: #fafafa;
-  --text-secondary: #e4e4e7;
-  --text-muted: #a1a1aa;
-  --text-faint: #71717a;
-
-  --primary-action: #fafafa;
-  --on-primary-action: #0d0e11;
-  --accent: #0aa4e8;
-  --accent-text: #68c9f2;
-  --accent-soft: rgba(10, 164, 232, 0.16);
-  --status-running: #19c37d;
-  --status-warning: #f59e0b;
-  --error-surface: #2a1214;
-  --error-border: #5f2429;
-  --error-text: #f87171;
-
-  --user-bubble: #1f2b3d;
-  --user-bubble-text: #f4f4f5;
-  --approval-bg: #241b09;
-  --approval-border: #785212;
-  --approval-text: #fbbf24;
-
-  --diff-add-bg: #102a1e;
-  --diff-add-text: #9ad6b3;
-  --diff-del-bg: #2e1416;
-  --diff-del-text: #ffa7a1;
-  --diff-hunk-bg: rgba(10, 164, 232, 0.16);
-  --diff-hunk-text: #68c9f2;
-
-  --shadow-float: 0 4px 16px rgba(0, 0, 0, 0.45);
+  --shadow-float: 0 4px 16px rgb(0 0 0 / 36%);
 }
 
 * {
@@ -151,7 +86,8 @@ button {
   width: 268px;
   flex-shrink: 0;
   background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-light);
+  color: var(--sidebar-text);
+  border-right: 1px solid var(--divider);
   display: flex;
   flex-direction: column;
   user-select: none;
@@ -235,7 +171,6 @@ button {
   gap: 9px;
   padding: 7px 8px 7px 11px;
   border-radius: 10px;
-  color: var(--text-primary);
   font-size: 13px;
   text-align: left;
   transition: background 120ms ease;
@@ -332,7 +267,6 @@ button {
   border-radius: 9px;
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--text-primary);
   cursor: pointer;
   user-select: none;
   transition: background 100ms ease;
@@ -398,7 +332,6 @@ button {
   border-radius: 8px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-secondary);
   cursor: pointer;
   user-select: none;
   transition: background 100ms ease;
@@ -431,14 +364,12 @@ button {
   padding: 0 8px 0 24px;
   border-radius: 9px;
   font-size: clamp(11px, calc(var(--ui-size) - 1px), 16px);
-  color: var(--text-primary);
   cursor: pointer;
   transition: background 100ms ease;
 }
 
 .session-row.nested-row {
   padding-left: 39px;
-  color: var(--text-secondary);
 }
 
 .session-row.pinned-row {
@@ -531,7 +462,7 @@ button {
 .sidebar-footer {
   margin: 0 10px;
   padding: 7px 0;
-  border-top: 1px solid var(--border-light);
+  border-top: 1px solid var(--divider);
 }
 
 .sidebar-settings {
@@ -553,7 +484,7 @@ button {
 .sidebar-device-name {
   flex: 1;
   text-align: left;
-  color: var(--text-secondary);
+  color: var(--sidebar-text);
   font-size: 13px;
   font-weight: 500;
   overflow: hidden;
@@ -700,7 +631,7 @@ button {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px;
-  border-bottom: 1px solid var(--border-light);
+  border-bottom: 1px solid var(--divider);
   background: var(--bg-canvas);
   -webkit-app-region: drag;
 }
@@ -788,11 +719,34 @@ button {
 
 .timeline-user {
   align-self: flex-end;
-  max-width: 82%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  width: 82%;
+}
+
+.timeline-user .media-file {
+  width: min(100%, 340px);
+  margin: 0;
+}
+
+.timeline-user .media-file .media-tile {
+  aspect-ratio: 16 / 9;
+  box-shadow: 0 0 0 1px var(--divider);
+  height: auto;
+  min-height: 44px;
+  max-height: 240px;
+}
+
+.user-bubble {
+  max-width: 100%;
   background: var(--user-bubble);
   color: var(--user-bubble-text);
-  padding: 10px 15px;
-  border-radius: 18px;
+  font-size: calc(var(--ui-size, 13.5px) + 0.5px);
+  font-weight: 500;
+  padding: 11px 16px;
+  border-radius: 22px;
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -1345,7 +1299,7 @@ button {
 .inspector {
   width: 380px;
   flex-shrink: 0;
-  border-left: 1px solid var(--border-light);
+  border-left: 1px solid var(--divider);
   background: var(--bg-sidebar);
   display: flex;
   flex-direction: column;
@@ -1466,7 +1420,7 @@ button {
 
 .pairing-status-dot.online {
   background: var(--status-running);
-  box-shadow: 0 0 0 3px rgba(16, 163, 127, 0.16);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-running) 16%, transparent);
 }
 
 .pairing-account-meta {
@@ -1977,11 +1931,13 @@ button {
 }
 
 .diff-line-add {
+  box-shadow: inset 2px 0 var(--diff-added);
   background: var(--diff-add-bg);
   color: var(--diff-add-text);
 }
 
 .diff-line-del {
+  box-shadow: inset 2px 0 var(--diff-removed);
   background: var(--diff-del-bg);
   color: var(--diff-del-text);
 }
@@ -2330,13 +2286,15 @@ button {
 }
 .skill-status { padding: 10px; color: var(--text-muted); font-size: 13px; }
 .skill-results { min-height: 0; overflow: auto; }
+.skills-button .composer-menu-item-icon { color: var(--skill); }
 .skill-results .composer-autocomplete-key {
+  color: var(--skill-text);
   max-width: 50%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.skill-results [aria-selected=true] { background: var(--bg-active); }
+.skill-results [aria-selected=true] { background: var(--skill-soft); }
 
 /* Interactive Per-File Diff Cards */
 .diff-files {
@@ -2624,7 +2582,7 @@ button {
   background: var(--bg-active);
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 4%);
 }
-.effort-fill { height: 100%; border-radius: 20px; background: #087ffa; }
+.effort-fill { height: 100%; border-radius: 20px; background: var(--accent); }
 .effort-ticks { position: absolute; inset: 0 12px; display: flex; align-items: center; justify-content: space-between; }
 .effort-ticks i { width: 4px; height: 4px; background: var(--text-faint); border-radius: 50%; }
 .effort-ticks i.filled { background: rgb(255 255 255 / 55%); }
@@ -2656,7 +2614,7 @@ button {
   inset: 0;
   display: grid;
   grid-template-columns: clamp(200px, 21vw, 268px) 1fr;
-  background: var(--bg-raised);
+  background: var(--bg-canvas);
 }
 .settings-page::before {
   content: '';
@@ -2668,7 +2626,8 @@ button {
 .settings-page nav {
   padding: 52px 14px 18px;
   background: var(--bg-sidebar);
-  border-right: 1px solid var(--border-light);
+  color: var(--sidebar-text);
+  border-right: 1px solid var(--divider);
 }
 .settings-page nav button {
   display: flex;
@@ -2682,7 +2641,7 @@ button {
 }
 .settings-page nav .settings-back { color: var(--text-muted); margin-bottom: 18px; }
 .settings-page nav button:hover { background: var(--bg-hover); }
-.settings-page nav button[aria-current] { background: var(--bg-active); font-weight: 600; }
+.settings-page nav button[aria-current] { background: var(--bg-active); color: var(--text-primary); font-weight: 600; }
 .settings-page main { overflow: auto; margin-top: 44px; }
 .settings-content {
   display: flex;
@@ -2693,11 +2652,14 @@ button {
   margin: 0 auto;
 }
 .settings-content h1 { margin: 0; font-size: 22px; font-weight: 600; }
+.settings-content :is(.pairing-device-list, .pairing-status-card, .pairing-device-row + .pairing-device-row) {
+  border-color: var(--divider);
+}
 .settings-page .pairing-device-row { min-height: 54px; padding: 10px 16px; }
 .font-family-fields { display: grid; gap: 6px; width: 40%; margin-left: auto; }
 .font-family-fields .settings-select, .font-family-fields input { min-width: 0; width: 100%; max-width: 100%; }
 .font-row > .settings-select { width: 94px; }
-.font-preview { padding: 18px 16px; background: var(--bg-raised); border-top: 1px solid var(--border-light); }
+.font-preview { padding: 18px 16px; background: var(--bg-canvas); border-top: 1px solid var(--divider); }
 .font-preview code { display: block; margin-top: 8px; font: var(--code-size) / 1.6 var(--font-mono); }
 :focus-visible { outline-color: var(--ring); }
 

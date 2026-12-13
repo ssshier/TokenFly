@@ -40,7 +40,8 @@ import {
   X,
 } from 'lucide-react';
 import { AGENT_IDS } from '../../../../packages/protocol/src/agents';
-import tokenflyLogo from './assets/tokenfly-icon.svg';
+import lightLogo from './assets/tokenfly-icon.svg';
+import darkLogo from './assets/tokenfly-icon-dark.svg';
 import { TokenFlyApiClient } from './api';
 import { DiffViewer } from './components/DiffViewer';
 import { MediaFile, imagePath } from './components/MediaFile';
@@ -210,6 +211,7 @@ export function App() {
 
   // Theme & Locale (aligned with Android TokenFlyTheme & AppLanguage)
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getSavedTheme());
+  const [tokenflyLogo, setTokenflyLogo] = useState(lightLogo);
   const [localePref, setLocalePref] = useState<LocalePreference>(() => getSavedLocale());
   const locale = useMemo(() => resolveLocale(localePref), [localePref]);
 
@@ -314,6 +316,11 @@ export function App() {
     const apply = () => {
       const resolved = themeMode === 'system' ? (mq.matches ? 'dark' : 'light') : themeMode;
       document.documentElement.dataset.theme = resolved;
+      const logo = resolved === 'dark' ? darkLogo : lightLogo;
+      setTokenflyLogo(logo);
+      const link = document.querySelector<HTMLLinkElement>('link[rel=icon]');
+      if (link) link.href = logo;
+      window.tokenflyDesktop?.setWindowTheme(resolved);
     };
     apply();
     mq.addEventListener('change', apply);
@@ -1837,13 +1844,15 @@ export function App() {
                     }
                     const { item } = block;
                     if (item.kind === 'user') {
+                      const body = messageBody(item);
                       return (
                         <div
                           key={item.id}
                           ref={(el) => { if (el) blockRefs.current.set(blockId, el); else blockRefs.current.delete(blockId); }}
                           className="timeline-user"
                         >
-                          {showAttachments(item)}{messageBody(item)}
+                          {showAttachments(item)}
+                          {body.trim() && <div className="user-bubble">{body}</div>}
                         </div>
                       );
                     }

@@ -7,12 +7,14 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   Notification,
   powerMonitor,
   powerSaveBlocker,
   shell,
   Tray,
 } from 'electron';
+import { palettes, type Variant } from '../../../../packages/theme/src/palette';
 import { TokenFlyCoreManager } from './core-process';
 
 const coreManager = new TokenFlyCoreManager();
@@ -22,17 +24,18 @@ let isQuitting = false;
 let keepAwakeBlockerId: number | null = null;
 let trayStatus = { activeCount: 0, approvalCount: 0, mobileOnline: 0 };
 
-function resolveAppIconPath(): string | undefined {
+function resolveAppIconPath(mode: Variant = 'light'): string | undefined {
+  const filename = mode === 'dark' ? 'icon-dark.png' : 'icon.png';
   const candidates = [
-    join(__dirname, '../../build/icon.png'),
-    join(process.resourcesPath, 'icon.png'),
-    join(process.cwd(), 'build/icon.png'),
+    join(__dirname, '../../build', filename),
+    join(process.resourcesPath, filename),
+    join(process.cwd(), 'build', filename),
   ];
   return candidates.find((p) => existsSync(p));
 }
 
 function createTrayIcon() {
-  const iconPath = resolveAppIconPath();
+  const iconPath = resolveAppIconPath(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
   if (iconPath && process.platform !== 'darwin') {
     return nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
   }
@@ -124,18 +127,20 @@ function toggleKeepAwake(force?: boolean): boolean {
 
 function createMainWindow(): void {
   const isMac = process.platform === 'darwin';
-  const appIconPath = resolveAppIconPath();
+  const mode = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+  const appIconPath = resolveAppIconPath(mode);
+  const { surface, ink } = palettes[mode];
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
     minWidth: 960,
     minHeight: 640,
     ...(appIconPath ? { icon: appIconPath } : {}),
-    backgroundColor: '#F7F7F8',
+    backgroundColor: surface,
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
       ? { trafficLightPosition: { x: 14, y: 14 } }
-      : { titleBarOverlay: { color: '#F7F7F8', symbolColor: '#0D0D0D', height: 42 } }),
+      : { titleBarOverlay: { color: surface, symbolColor: ink, height: 42 } }),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -168,6 +173,19 @@ function registerIpcHandlers(): void {
       return coreManager.getConnection() ?? await coreManager.start();
     } finally {
       updateTrayMenu();
+    }
+  });
+
+  ipcMain.on('window:theme', (event, mode: Variant) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || (mode !== 'light' && mode !== 'dark')) return;
+    const { surface, ink } = palettes[mode];
+    mainWindow.setBackgroundColor(surface);
+    const path = resolveAppIconPath(mode);
+    if (process.platform === 'darwin') {
+      if (path) app.dock?.setIcon(path);
+    } else {
+      mainWindow.setTitleBarOverlay({ color: surface, symbolColor: ink });
+      if (path) mainWindow.setIcon(path);
     }
   });
 

@@ -102,7 +102,7 @@ try {
     }
     if (!existsSync(fileURLToPath(new URL('./bin.js', import.meta.resolve('@openma/pi-acp'))))) throw new Error('Pi ACP executable missing');
     const { default: sharp } = await import('sharp');
-    const preview = await sharp({ create: { width: 16, height: 8, channels: 3, background: '#079ddf' } }).webp().toBuffer();
+    const preview = await sharp({ create: { width: 16, height: 8, channels: 3, background: '#3a83f7' } }).webp().toBuffer();
     if ((await sharp(preview).metadata()).format !== 'webp') throw new Error('WebP previews unavailable');
     const rtc = await import('node-datachannel');
     const peer = new rtc.default.PeerConnection('packaged-test', { iceServers: [] });
@@ -365,9 +365,20 @@ try {
   assert.equal(iceConfig.config.turn.mode, 'coturn_hmac');
   assert.equal(iceConfig.config.turn.hasSharedSecret, true);
   assert.ok(!JSON.stringify(iceConfig).includes('fixture-coturn-secret'));
+  const verifyConsoleTheme = async () => {
+    const dark = await evaluate(`document.documentElement.dataset.theme === 'dark'`);
+    const icon = dark ? '/favicon.svg?theme=dark' : '/favicon.svg';
+    await waitFor(`document.querySelector('.brand-mark img').getAttribute('src') === '${icon}' && document.querySelector('.brand-mark img').naturalWidth > 0`, 'theme icon');
+    assert.equal(await evaluate(`getComputedStyle(document.body).backgroundColor`), dark ? 'rgb(24, 24, 24)' : 'rgb(255, 255, 255)');
+    assert.equal(await evaluate(`getComputedStyle(document.body).getPropertyValue('--accent').trim()`), '#3a83f7');
+    const svg = await (await fetch(relayUrl + icon)).text();
+    assert.ok(svg.includes(dark ? '#ad7bf9' : '#924ff7'));
+  };
+  await verifyConsoleTheme();
   const initialTheme = await evaluate(`document.documentElement.dataset.theme`);
   await evaluate(`document.querySelector('#theme-toggle').click()`);
   assert.notEqual(await evaluate(`document.documentElement.dataset.theme`), initialTheme);
+  await verifyConsoleTheme();
   await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text) => { window.__copiedFixture = text; } } })`);
   await evaluate(`document.querySelector('#copy-url-btn').click()`);
   await waitFor(`window.__copiedFixture === ${JSON.stringify(relayUrl)}`, 'relay URL copy');

@@ -7,6 +7,7 @@ RUN npm ci --omit=dev --ignore-scripts
 
 COPY apps/relay ./apps/relay
 COPY packages/protocol ./packages/protocol
+COPY packages/theme ./packages/theme
 
 ENV TOKENFLY_RELAY_HOST=0.0.0.0
 ENV TOKENFLY_RELAY_PORT=8789
