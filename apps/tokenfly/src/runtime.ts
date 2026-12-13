@@ -123,7 +123,7 @@ export async function startTokenFlyCore(
   };
 
   const getRelayStatus = (): LocalRelayStatus => {
-    const saved = loadSavedRelayCredentials(config.dataDir);
+    const saved = loadSavedRelayCredentials(config.dataDir, config.storageKey);
     return {
       enabled: Boolean(relayBridge),
       relayUrl: activePublicRelayUrl ?? activeRelayUrl ?? saved?.url ?? config.publicRelayUrl ?? config.relayUrl,
@@ -190,7 +190,7 @@ export async function startTokenFlyCore(
           password: input.password,
           relayId: loginResult.relayId,
           savedAt: Date.now(),
-        });
+        }, config.storageKey);
       }
 
       startRelayBridge(relayClient, publicUrl);
@@ -349,7 +349,7 @@ export async function startTokenFlyCore(
   };
 
   // Prepare auto-connect, but start the local server before any network requests.
-  const savedCreds = loadSavedRelayCredentials(config.dataDir);
+  const savedCreds = loadSavedRelayCredentials(config.dataDir, config.storageKey);
   const autoConnect: LocalRelayConnectInput | undefined = config.relayUrl && config.relayUsername && config.relayPassword
     ? { url: config.relayUrl, publicUrl: config.publicRelayUrl, username: config.relayUsername, password: config.relayPassword, save: false }
     : savedCreds

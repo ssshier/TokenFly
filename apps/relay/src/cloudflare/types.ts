@@ -97,6 +97,7 @@ export interface RelayWorkerEnv {
   TOKENFLY_RELAY_MAX_FRAMES_PER_10S?: string;
   TOKENFLY_RELAY_MAX_CLIENTS?: string;
   TOKENFLY_RELAY_CHALLENGE_TTL_MS?: string;
+  TOKENFLY_RELAY_CONFIG_KEY?: string;
 }
 
 export function createCfWebSocketPair(): [CfWebSocket, CfWebSocket] {

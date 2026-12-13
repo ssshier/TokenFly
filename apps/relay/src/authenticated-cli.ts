@@ -18,6 +18,7 @@ const maxChallengesRaw = argument('--max-challenges') ?? process.env.TOKENFLY_RE
 const maxClients = maxClientsRaw ? Number(maxClientsRaw) : undefined;
 const maxChallenges = maxChallengesRaw ? Number(maxChallengesRaw) : undefined;
 const providedToken = (argument('--admin-token') ?? process.env.TOKENFLY_RELAY_ADMIN_TOKEN)?.trim().toLowerCase();
+const configKey = argument('--config-key') ?? process.env.TOKENFLY_RELAY_CONFIG_KEY;
 const configuredAdminAccount = (argument('--admin-account') ?? process.env.TOKENFLY_RELAY_ADMIN_ACCOUNT)?.trim();
 const adminAccountUser = !configuredAdminAccount || configuredAdminAccount.toLowerCase() === 'admin'
   ? DEFAULT_RELAY_ADMIN_EMAIL
@@ -44,6 +45,7 @@ const relay = createAuthenticatedDevelopmentRelay({
   trustedProxyIps,
   ...(maxClients ? { maxClients } : {}),
   ...(maxChallenges ? { maxChallenges } : {}),
+  ...(configKey ? { configKey } : {}),
 });
 relay.server.on('error', (error) => { console.error(`Relay could not start: ${error.message}`); process.exitCode = 1; });
 relay.server.listen(port, host, () => {

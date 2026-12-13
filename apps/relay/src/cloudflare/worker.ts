@@ -86,7 +86,7 @@ export default {
       return jsonResponse(200, { status: 'ok' });
     }
 
-    const store = new D1RelayStore(env.RELAY_DB);
+    const store = new D1RelayStore(env.RELAY_DB, { configKey: env.TOKENFLY_RELAY_CONFIG_KEY });
     const hubStub = env.RELAY_HUB.get(env.RELAY_HUB.idFromName(HUB_SINGLETON_NAME));
     const hub = new DoRelayHubClient(hubStub);
     const { allowedOrigin, allowedHosts, secureCookies } = parseOriginAndHosts(env);

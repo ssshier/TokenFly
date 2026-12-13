@@ -1,8 +1,8 @@
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { PBKDF2_ITERATIONS, PBKDF2_PREFIX } from './core/crypto.ts';
+import { CONFIG_SECRET_ENC_PREFIX, PBKDF2_ITERATIONS, PBKDF2_PREFIX, parseConfigEncryptionKey } from './core/crypto.ts';
 
 export type AccountRole = 'admin' | 'user';
 export type DeviceRole = 'host' | 'client' | '';
@@ -94,11 +94,46 @@ function verifyPassword(password: string, salt: string, expectedHash: string): b
  * Relay metadata, account directory, and hashed sessions.
  * No business payloads, E2EE private keys, or plaintext passwords are stored.
  */
+const CONFIG_SECRET_AAD = Buffer.from('tokenfly-relay-v1:config-secret', 'utf8');
+
+function encryptConfigSecretSync(key: Buffer, plaintext: string): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(CONFIG_SECRET_AAD);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${CONFIG_SECRET_ENC_PREFIX}${iv.toString('hex')}:${Buffer.concat([encrypted, tag]).toString('hex')}`;
+}
+
+function decryptConfigSecretSync(key: Buffer | undefined, stored: string): string | undefined {
+  if (!stored.startsWith(CONFIG_SECRET_ENC_PREFIX)) return stored;
+  if (!key) return undefined;
+  const rest = stored.slice(CONFIG_SECRET_ENC_PREFIX.length);
+  const parts = rest.split(':');
+  if (parts.length !== 2 || parts[0]!.length !== 24 || parts[1]!.length < 32) return undefined;
+  try {
+    const iv = Buffer.from(parts[0]!, 'hex');
+    const cipherAndTag = Buffer.from(parts[1]!, 'hex');
+    if (iv.length !== 12 || cipherAndTag.length < 16) return undefined;
+    const ciphertext = cipherAndTag.subarray(0, cipherAndTag.length - 16);
+    const tag = cipherAndTag.subarray(cipherAndTag.length - 16);
+    const decipher = createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAAD(CONFIG_SECRET_AAD);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+
 export class RelayIdentityStore {
   private readonly database: DatabaseSync;
+  private readonly configKey?: Buffer;
   readonly relayId: string;
 
-  constructor(directory?: string) {
+  constructor(directory?: string, options: { configKey?: string } = {}) {
+    const parsedConfigKey = parseConfigEncryptionKey(options.configKey);
+    this.configKey = parsedConfigKey ? Buffer.from(parsedConfigKey) : undefined;
     let path = ':memory:';
     if (directory) {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -169,6 +204,11 @@ export class RelayIdentityStore {
         remaining_uses INTEGER NOT NULL,
         expires_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS replay_nonces (
+        cache_key TEXT PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_replay_nonces_exp ON replay_nonces(expires_at);
       INSERT INTO relay_metadata(key, value) VALUES ('instance-lock', 1)
         ON CONFLICT(key) DO UPDATE SET value = excluded.value;`);
 
@@ -500,10 +540,7 @@ export class RelayIdentityStore {
       if (meta.accountId && existing.accountId && existing.accountId !== meta.accountId) {
         throw new Error('Endpoint owned by another account');
       }
-      const canReactivate = Boolean(
-        meta.allowReactivate || (meta.accountId && existing.accountId === meta.accountId),
-      );
-      if (existing.revoked && !canReactivate) throw new Error('Endpoint unavailable');
+      if (existing.revoked && !meta.allowReactivate) throw new Error('Endpoint unavailable');
       this.database.prepare(`
         UPDATE endpoints
         SET revoked = 0,
@@ -589,17 +626,54 @@ export class RelayIdentityStore {
     return Number(result.changes) > 0;
   }
 
+  consumeReplayNonce(
+    endpointId: string,
+    nonce: string,
+    wallMs: number,
+    ttlMs: number,
+    maxEntries: number,
+  ): boolean {
+    const cacheKey = `${endpointId}:${nonce}`;
+    const expiresAt = wallMs + ttlMs;
+    this.database.exec('BEGIN IMMEDIATE;');
+    try {
+      this.database.prepare('DELETE FROM replay_nonces WHERE expires_at <= ?').run(wallMs);
+      const existing = this.database.prepare('SELECT 1 AS present FROM replay_nonces WHERE cache_key = ?').get(cacheKey);
+      if (existing) {
+        this.database.exec('COMMIT;');
+        return false;
+      }
+      const count = Number((this.database.prepare('SELECT COUNT(*) AS cnt FROM replay_nonces').get() as { cnt: number }).cnt);
+      if (count >= maxEntries) {
+        this.database.exec('COMMIT;');
+        return false;
+      }
+      this.database.prepare('INSERT INTO replay_nonces(cache_key, expires_at) VALUES (?, ?)').run(cacheKey, expiresAt);
+      this.database.exec('COMMIT;');
+      return true;
+    } catch (error) {
+      this.database.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
   getIceConfig(): RelayIceConfig | undefined {
     const row = this.database.prepare("SELECT value FROM relay_info WHERE key = 'ice-config'").get() as { value?: string } | undefined;
     if (!row?.value) return undefined;
     try {
       const parsed = JSON.parse(row.value) as Partial<RelayIceConfig>;
+      const turnSecret = typeof parsed.turnSecret === 'string' && parsed.turnSecret
+        ? decryptConfigSecretSync(this.configKey, parsed.turnSecret)
+        : undefined;
+      const turnPassword = typeof parsed.turnPassword === 'string' && parsed.turnPassword
+        ? decryptConfigSecretSync(this.configKey, parsed.turnPassword)
+        : undefined;
       return {
         stunUrls: Array.isArray(parsed.stunUrls) ? parsed.stunUrls.filter((s): s is string => typeof s === 'string') : [],
         turnUrls: Array.isArray(parsed.turnUrls) ? parsed.turnUrls.filter((s): s is string => typeof s === 'string') : [],
-        ...(typeof parsed.turnSecret === 'string' && parsed.turnSecret ? { turnSecret: parsed.turnSecret } : {}),
+        ...(turnSecret ? { turnSecret } : {}),
         ...(typeof parsed.turnUsername === 'string' && parsed.turnUsername ? { turnUsername: parsed.turnUsername } : {}),
-        ...(typeof parsed.turnPassword === 'string' && parsed.turnPassword ? { turnPassword: parsed.turnPassword } : {}),
+        ...(turnPassword ? { turnPassword } : {}),
         turnTtlSeconds: typeof parsed.turnTtlSeconds === 'number' && Number.isSafeInteger(parsed.turnTtlSeconds) ? parsed.turnTtlSeconds : 300,
         enableDefaultStun: parsed.enableDefaultStun !== false,
       };
@@ -618,13 +692,25 @@ export class RelayIdentityStore {
       turnTtlSeconds: config.turnTtlSeconds,
       enableDefaultStun: config.enableDefaultStun,
     };
+    const stored: RelayIceConfig = {
+      ...normalized,
+      ...(normalized.turnSecret && this.configKey
+        ? { turnSecret: encryptConfigSecretSync(this.configKey, normalized.turnSecret) }
+        : {}),
+      ...(normalized.turnPassword && this.configKey
+        ? { turnPassword: encryptConfigSecretSync(this.configKey, normalized.turnPassword) }
+        : {}),
+    };
     this.database.prepare(
       "INSERT INTO relay_info(key, value) VALUES ('ice-config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    ).run(JSON.stringify(normalized));
+    ).run(JSON.stringify(stored));
     return normalized;
   }
 
-  close(): void { this.database.close(); }
+  close(): void {
+    this.configKey?.fill(0);
+    this.database.close();
+  }
 }
 
 function isAccountEmail(value: string): boolean {

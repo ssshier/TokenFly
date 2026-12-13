@@ -67,6 +67,7 @@ export interface AuthenticatedRelayOptions {
   maxChallenges?: number;
   maxClients?: number;
   maxReplayNonces?: number;
+  configKey?: string;
   /** Only for deterministic tests. Both clocks must advance in milliseconds. */
   clock?: { wall: () => number; monotonic: () => number };
 }
@@ -313,7 +314,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const allowedHosts = explicitHosts.length > 0 ? new Set(explicitHosts) : undefined;
   const trustedProxyIps = normalizeTrustedProxyIps(options.trustedProxyIps);
   const clock = options.clock ?? { wall: () => Date.now(), monotonic: () => performance.now() };
-  const identities = new RelayIdentityStore(options.dataDir);
+  const identities = new RelayIdentityStore(options.dataDir, { configKey: options.configKey });
   if (options.adminAccount) {
     identities.ensureAdminAccount(
       options.adminAccount.username,
@@ -327,7 +328,6 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const droppedRooms = new Map<string, number>();
   const clients = new Map<WebSocket, string>();
   const rateBuckets = new Map<string, { count: number; until: number }>();
-  const usedNonces = new Map<string, number>();
   const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_RELAY_FRAME_BYTES + MULTIPLEX_ROOM_ID_BYTES, perMessageDeflate: false });
   let closed = false;
 
@@ -386,14 +386,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   }
 
   function consumeReplayNonce(endpointId: string, nonce: string): boolean {
-    const now = clock.monotonic();
-    for (const [k, until] of usedNonces) {
-      if (now < until - USED_NONCE_TTL_MS || now >= until) usedNonces.delete(k);
-    }
-    const cacheKey = `${endpointId}:${nonce}`;
-    if (usedNonces.has(cacheKey) || usedNonces.size >= maxReplayNonces) return false;
-    usedNonces.set(cacheKey, now + USED_NONCE_TTL_MS);
-    return true;
+    return identities.consumeReplayNonce(endpointId, nonce, clock.wall(), USED_NONCE_TTL_MS, maxReplayNonces);
   }
 
   function issue(

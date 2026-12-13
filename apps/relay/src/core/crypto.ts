@@ -95,6 +95,73 @@ export async function hmacSha1Base64(secret: string, message: string): Promise<s
   return bytesToBase64(new Uint8Array(sig));
 }
 
+export const CONFIG_SECRET_ENC_PREFIX = 'enc:v1:';
+const CONFIG_SECRET_AAD = utf8ToBytes('tokenfly-relay-v1:config-secret');
+
+export function parseConfigEncryptionKey(raw?: string): Uint8Array<ArrayBuffer> | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  if (HEX_32.test(trimmed.toLowerCase())) {
+    return hexToBytes(trimmed.toLowerCase());
+  }
+  if (/^[A-Za-z0-9+/]{43}=$/.test(trimmed)) {
+    const bin = atob(trimmed);
+    const out = new Uint8Array(new ArrayBuffer(bin.length));
+    for (let i = 0; i < bin.length; i += 1) {
+      out[i] = bin.charCodeAt(i);
+    }
+    if (out.byteLength === 32) return out;
+  }
+  throw new Error('TOKENFLY_RELAY_CONFIG_KEY must be a 32-byte hex (64 chars) or base64 (44 chars) key');
+}
+
+export async function encryptConfigSecret(key: Uint8Array, plaintext: string): Promise<string> {
+  const iv = new Uint8Array(new ArrayBuffer(12));
+  crypto.getRandomValues(iv);
+  const cryptoKey = await crypto.subtle.importKey(
+    'raw',
+    toArrayBufferBytes(key),
+    { name: 'AES-GCM' },
+    false,
+    ['encrypt'],
+  );
+  const cipherAndTag = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: CONFIG_SECRET_AAD, tagLength: 128 },
+      cryptoKey,
+      utf8ToBytes(plaintext),
+    ),
+  );
+  return `${CONFIG_SECRET_ENC_PREFIX}${bytesToHex(iv)}:${bytesToHex(cipherAndTag)}`;
+}
+
+export async function decryptConfigSecret(key: Uint8Array | undefined, stored: string): Promise<string | undefined> {
+  if (!stored.startsWith(CONFIG_SECRET_ENC_PREFIX)) return stored;
+  if (!key) return undefined;
+  const rest = stored.slice(CONFIG_SECRET_ENC_PREFIX.length);
+  const parts = rest.split(':');
+  if (parts.length !== 2 || parts[0]!.length !== 24 || parts[1]!.length < 32) return undefined;
+  try {
+    const iv = hexToBytes(parts[0]!);
+    const cipherAndTag = hexToBytes(parts[1]!);
+    const cryptoKey = await crypto.subtle.importKey(
+      'raw',
+      toArrayBufferBytes(key),
+      { name: 'AES-GCM' },
+      false,
+      ['decrypt'],
+    );
+    const plaintext = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: CONFIG_SECRET_AAD, tagLength: 128 },
+      cryptoKey,
+      cipherAndTag,
+    );
+    return new TextDecoder().decode(plaintext);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function hashPasswordPbkdf2(
   password: string,
   salt = randomHex(16),

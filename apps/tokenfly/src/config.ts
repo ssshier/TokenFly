@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { currentPlatform, type PlatformAdapter } from '../../../packages/platform/src/index.ts';
@@ -11,6 +11,8 @@ export const DEFAULT_MAX_SESSIONS = 8;
 export const CONFIG_FILE_NAME = 'config.toml';
 export const STORAGE_KEY_FILE_NAME = 'storage.key';
 export const RELAY_CREDENTIALS_FILE_NAME = 'relay-credentials.json';
+export const RELAY_CREDENTIALS_ENC_FILE_NAME = 'relay-credentials.enc';
+const RELAY_CREDENTIALS_AAD = Buffer.from('tokenfly-v1:relay-credentials', 'utf8');
 
 export interface SavedRelayCredentials {
   url: string;
@@ -408,45 +410,126 @@ export function getRelayCredentialsPath(dataDir: string): string {
   return join(dataDir, RELAY_CREDENTIALS_FILE_NAME);
 }
 
-export function loadSavedRelayCredentials(dataDir?: string): SavedRelayCredentials | undefined {
-  if (!dataDir) return undefined;
-  const filePath = getRelayCredentialsPath(dataDir);
-  if (!existsSync(filePath)) return undefined;
-  try {
-    const raw = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>;
-    if (
-      typeof raw.url === 'string' && raw.url.trim() &&
-      typeof raw.username === 'string' && raw.username.trim() &&
-      typeof raw.password === 'string' && raw.password
-    ) {
-      return {
-        url: raw.url.trim(),
-        ...(typeof raw.publicUrl === 'string' && raw.publicUrl.trim() ? { publicUrl: raw.publicUrl.trim() } : {}),
-        username: raw.username.trim(),
-        password: raw.password,
-        ...(typeof raw.relayId === 'string' && raw.relayId.trim() ? { relayId: raw.relayId.trim() } : {}),
-        savedAt: typeof raw.savedAt === 'number' ? raw.savedAt : Date.now(),
-      };
-    }
-  } catch {
-    return undefined;
+export function getEncryptedRelayCredentialsPath(dataDir: string): string {
+  return join(dataDir, RELAY_CREDENTIALS_ENC_FILE_NAME);
+}
+
+function parseSavedRelayCredentialsObject(raw: unknown): SavedRelayCredentials | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.url === 'string' && obj.url.trim() &&
+    typeof obj.username === 'string' && obj.username.trim() &&
+    typeof obj.password === 'string' && obj.password
+  ) {
+    return {
+      url: obj.url.trim(),
+      ...(typeof obj.publicUrl === 'string' && obj.publicUrl.trim() ? { publicUrl: obj.publicUrl.trim() } : {}),
+      username: obj.username.trim(),
+      password: obj.password,
+      ...(typeof obj.relayId === 'string' && obj.relayId.trim() ? { relayId: obj.relayId.trim() } : {}),
+      savedAt: typeof obj.savedAt === 'number' ? obj.savedAt : Date.now(),
+    };
   }
   return undefined;
 }
 
-export function saveRelayCredentials(dataDir: string, creds: SavedRelayCredentials): string {
-  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const filePath = getRelayCredentialsPath(dataDir);
-  const temporaryPath = join(dataDir, `.${RELAY_CREDENTIALS_FILE_NAME}.${randomBytes(12).toString('hex')}.tmp`);
-  const fd = openSync(temporaryPath, 'wx', 0o600);
-  try {
+function loadExistingStorageKey(dataDir: string, explicitKey?: string): Buffer | undefined {
+  if (explicitKey?.trim()) {
+    return parseStorageKey(explicitKey.trim());
+  }
+  const keyPath = join(dataDir, STORAGE_KEY_FILE_NAME);
+  if (!existsSync(keyPath)) return undefined;
+  return parseStorageKey(readFileSync(keyPath, 'utf8').trim());
+}
+
+function encryptRelayCredentials(key: Buffer, creds: SavedRelayCredentials): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(RELAY_CREDENTIALS_AAD);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(creds), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${JSON.stringify({
+    v: 1,
+    iv: iv.toString('base64'),
+    tag: tag.toString('base64'),
+    ciphertext: ciphertext.toString('base64'),
+  })}\n`;
+}
+
+function decryptRelayCredentials(key: Buffer, content: string): SavedRelayCredentials | undefined {
+  const envelope = JSON.parse(content) as Record<string, unknown>;
+  if (
+    envelope.v !== 1 ||
+    typeof envelope.iv !== 'string' ||
+    typeof envelope.tag !== 'string' ||
+    typeof envelope.ciphertext !== 'string'
+  ) {
+    return undefined;
+  }
+  const iv = Buffer.from(envelope.iv, 'base64');
+  const tag = Buffer.from(envelope.tag, 'base64');
+  const ciphertext = Buffer.from(envelope.ciphertext, 'base64');
+  if (iv.length !== 12 || tag.length !== 16) return undefined;
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAAD(RELAY_CREDENTIALS_AAD);
+  decipher.setAuthTag(tag);
+  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  return parseSavedRelayCredentialsObject(JSON.parse(plaintext));
+}
+
+export function loadSavedRelayCredentials(dataDir?: string, explicitStorageKey?: string): SavedRelayCredentials | undefined {
+  if (!dataDir) return undefined;
+  const encPath = getEncryptedRelayCredentialsPath(dataDir);
+  if (existsSync(encPath)) {
+    let key: Buffer | undefined;
     try {
-      writeFileSync(fd, `${JSON.stringify(creds, null, 2)}\n`, 'utf8');
+      key = loadExistingStorageKey(dataDir, explicitStorageKey);
+      if (!key) return undefined;
+      return decryptRelayCredentials(key, readFileSync(encPath, 'utf8'));
+    } catch {
+      return undefined;
+    } finally {
+      key?.fill(0);
+    }
+  }
+  const legacyPath = getRelayCredentialsPath(dataDir);
+  if (!existsSync(legacyPath)) return undefined;
+  try {
+    const parsed = parseSavedRelayCredentialsObject(JSON.parse(readFileSync(legacyPath, 'utf8')));
+    if (!parsed) return undefined;
+    // Auto-migrate legacy plaintext relay-credentials.json to encrypted relay-credentials.enc.
+    try {
+      saveRelayCredentials(dataDir, parsed, explicitStorageKey);
+    } catch {
+      // Keep returning credentials even if dataDir is temporarily read-only.
+    }
+    return parsed;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveRelayCredentials(dataDir: string, creds: SavedRelayCredentials, explicitStorageKey?: string): string {
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const { key } = loadOrCreateStorageKey(dataDir, explicitStorageKey);
+  const filePath = getEncryptedRelayCredentialsPath(dataDir);
+  const temporaryPath = join(dataDir, `.${RELAY_CREDENTIALS_ENC_FILE_NAME}.${randomBytes(12).toString('hex')}.tmp`);
+  try {
+    const payload = encryptRelayCredentials(key, creds);
+    const fd = openSync(temporaryPath, 'wx', 0o600);
+    try {
+      writeFileSync(fd, payload, 'utf8');
     } finally {
       closeSync(fd);
     }
     renameSync(temporaryPath, filePath);
+    const legacyPath = getRelayCredentialsPath(dataDir);
+    if (existsSync(legacyPath)) {
+      try { unlinkSync(legacyPath); } catch { /* ignore */ }
+    }
   } finally {
+    key.fill(0);
     if (existsSync(temporaryPath)) unlinkSync(temporaryPath);
   }
   return filePath;
@@ -454,8 +537,12 @@ export function saveRelayCredentials(dataDir: string, creds: SavedRelayCredentia
 
 export function clearSavedRelayCredentials(dataDir?: string): boolean {
   if (!dataDir) return false;
-  const filePath = getRelayCredentialsPath(dataDir);
-  if (!existsSync(filePath)) return false;
-  unlinkSync(filePath);
-  return true;
+  let removed = false;
+  for (const filePath of [getEncryptedRelayCredentialsPath(dataDir), getRelayCredentialsPath(dataDir)]) {
+    if (existsSync(filePath)) {
+      unlinkSync(filePath);
+      removed = true;
+    }
+  }
+  return removed;
 }

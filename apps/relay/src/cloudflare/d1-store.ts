@@ -2,7 +2,10 @@ import {
   HEX_16,
   HEX_32,
   constantTimeEqualBytes,
+  decryptConfigSecret,
+  encryptConfigSecret,
   hashPasswordPbkdf2,
+  parseConfigEncryptionKey,
   randomHex,
   sha256Hex,
   verifyPasswordPbkdf2,
@@ -59,10 +62,12 @@ function mapAccountRow(row: Record<string, unknown>): RelayAccount {
  */
 export class D1RelayStore implements RelayStore {
   private readonly db: D1Database;
+  private readonly configKey?: Uint8Array<ArrayBuffer>;
   private cachedRelayId?: string;
 
-  constructor(db: D1Database) {
+  constructor(db: D1Database, options: { configKey?: string } = {}) {
     this.db = db;
+    this.configKey = parseConfigEncryptionKey(options.configKey);
   }
 
   async getRelayId(): Promise<string> {
@@ -430,10 +435,7 @@ export class D1RelayStore implements RelayStore {
       if (meta.accountId && existing.accountId && existing.accountId !== meta.accountId) {
         throw new Error('Endpoint owned by another account');
       }
-      const canReactivate = Boolean(
-        meta.allowReactivate || (meta.accountId && existing.accountId === meta.accountId),
-      );
-      if (existing.revoked && !canReactivate) throw new Error('Endpoint unavailable');
+      if (existing.revoked && !meta.allowReactivate) throw new Error('Endpoint unavailable');
       const statements = [
         this.db
           .prepare(`
@@ -565,12 +567,18 @@ export class D1RelayStore implements RelayStore {
     if (!row?.value) return undefined;
     try {
       const parsed = JSON.parse(row.value) as Partial<RelayIceConfig>;
+      const turnSecret = typeof parsed.turnSecret === 'string' && parsed.turnSecret
+        ? await decryptConfigSecret(this.configKey, parsed.turnSecret)
+        : undefined;
+      const turnPassword = typeof parsed.turnPassword === 'string' && parsed.turnPassword
+        ? await decryptConfigSecret(this.configKey, parsed.turnPassword)
+        : undefined;
       return {
         stunUrls: Array.isArray(parsed.stunUrls) ? parsed.stunUrls.filter((s): s is string => typeof s === 'string') : [],
         turnUrls: Array.isArray(parsed.turnUrls) ? parsed.turnUrls.filter((s): s is string => typeof s === 'string') : [],
-        ...(typeof parsed.turnSecret === 'string' && parsed.turnSecret ? { turnSecret: parsed.turnSecret } : {}),
+        ...(turnSecret ? { turnSecret } : {}),
         ...(typeof parsed.turnUsername === 'string' && parsed.turnUsername ? { turnUsername: parsed.turnUsername } : {}),
-        ...(typeof parsed.turnPassword === 'string' && parsed.turnPassword ? { turnPassword: parsed.turnPassword } : {}),
+        ...(turnPassword ? { turnPassword } : {}),
         turnTtlSeconds: typeof parsed.turnTtlSeconds === 'number' && Number.isSafeInteger(parsed.turnTtlSeconds) ? parsed.turnTtlSeconds : 3600,
         enableDefaultStun: parsed.enableDefaultStun !== false,
       };
@@ -589,9 +597,18 @@ export class D1RelayStore implements RelayStore {
       turnTtlSeconds: config.turnTtlSeconds,
       enableDefaultStun: config.enableDefaultStun,
     };
+    const stored: RelayIceConfig = {
+      ...normalized,
+      ...(normalized.turnSecret && this.configKey
+        ? { turnSecret: await encryptConfigSecret(this.configKey, normalized.turnSecret) }
+        : {}),
+      ...(normalized.turnPassword && this.configKey
+        ? { turnPassword: await encryptConfigSecret(this.configKey, normalized.turnPassword) }
+        : {}),
+    };
     await this.db
       .prepare("INSERT INTO relay_info(key, value) VALUES ('ice-config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .bind(JSON.stringify(normalized))
+      .bind(JSON.stringify(stored))
       .run();
     return normalized;
   }

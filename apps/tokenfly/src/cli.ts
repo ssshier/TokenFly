@@ -249,7 +249,7 @@ if (firstArg === 'relay') {
   const resolved = resolveTokenFlyConfig({ argv: process.argv, env: process.env, platform: currentPlatform, requireWorkspace: false });
   if (!resolved.dataDir) fail('Relay credentials require persistent storage (disable --ephemeral)', 2);
   if (action === 'status') {
-    const saved = loadSavedRelayCredentials(resolved.dataDir);
+    const saved = loadSavedRelayCredentials(resolved.dataDir, resolved.storageKey);
     if (jsonOutput) {
       console.log(JSON.stringify({
         saved: Boolean(saved),
@@ -281,7 +281,7 @@ if (firstArg === 'relay') {
         password,
         relayId: result.relayId,
         savedAt: Date.now(),
-      });
+      }, resolved.storageKey);
       if (jsonOutput) console.log(JSON.stringify({ saved: true, url, username, relayId: result.relayId }));
       else console.log(`Saved relay credentials for ${username}@${url} (relayId=${result.relayId}).`);
       process.exit(0);
