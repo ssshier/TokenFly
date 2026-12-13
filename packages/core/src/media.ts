@@ -72,7 +72,7 @@ export class Uploads {
       || !name || typeof name !== 'string' || typeof mimeType !== 'string' || !/^[\w.+-]+\/[\w.+-]+$/.test(mimeType) || mimeType.length > 128) {
       throw new Error('Invalid file type or size');
     }
-    const chunkBytes = owner === 'local' ? maxChunk : maxChunk / 2;
+    const chunkBytes = owner === 'local' ? maxChunk : 64 * 1024;
     if (resumeKey !== undefined) {
       if (typeof resumeKey !== 'string' || !/^[a-zA-Z0-9_-]{8,200}$/.test(resumeKey)) throw new Error('Invalid resume key');
       const existing = [...this.stages.values()].find(s => s.resumeKey === resumeKey && s.owner === owner && s.sessionId === sessionId);

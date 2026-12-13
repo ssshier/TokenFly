@@ -564,7 +564,7 @@ internal class TokenFlyViewModel(
                     mutableState.update { it.copy(newSessionOptions = options, loadingNewSessionOptions = false) }
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (req == optionsGeneration) {
                     mutableState.update {
                         it.copy(
@@ -711,7 +711,7 @@ internal class TokenFlyViewModel(
                     persistCurrentCache()
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (reqGen == generation && client === api) {
                     mutableState.update { it.copy(loadingOlderHistory = false) }
                     if (error.message?.contains("epoch", ignoreCase = true) == true) {
@@ -746,7 +746,7 @@ internal class TokenFlyViewModel(
                     }
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (req == nativeGeneration && client === api) {
                     mutableState.update {
                         it.copy(
@@ -786,7 +786,7 @@ internal class TokenFlyViewModel(
                     }
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (before == generation && client === api) {
                     mutableState.update {
                         it.copy(
@@ -830,7 +830,7 @@ internal class TokenFlyViewModel(
                     onImported()
                 }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (before == generation && client === api) {
                     mutableState.update {
                         it.copy(
@@ -930,7 +930,7 @@ internal class TokenFlyViewModel(
                 val entries = client.files(path, target)
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(entries = entries, loading = false)) }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: tr(R.string.ui_unable_to_read_directory_c3126c))) }
             }
         }
@@ -946,7 +946,7 @@ internal class TokenFlyViewModel(
                 val content = if (isImagePath(path) || isDocumentPath(path)) "" else client.file(path, target)
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(fileContent = content, loading = false)) }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: tr(R.string.ui_unable_to_preview_file_3fa1ac))) }
             }
         }
@@ -962,7 +962,7 @@ internal class TokenFlyViewModel(
                 val diff = client.diff(target)
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(diff = diff, loading = false)) }
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(loading = false, error = error.message ?: tr(R.string.ui_unable_to_read_changes_308f97))) }
             }
         }
@@ -986,7 +986,7 @@ internal class TokenFlyViewModel(
                 if (api === remote && activePinnedDevice != null && state.value.connection == ConnectionStatus.Online) {
                     closeActiveClient()
                     mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting, error = reason) }
-                    scheduleRemoteReconnect()
+                    scheduleRemoteReconnect(immediate = true)
                 }
             }
         }
@@ -1103,9 +1103,17 @@ internal class TokenFlyViewModel(
             try {
                 action()
             } catch (error: Exception) {
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 onError(error)
-                mutableState.update { it.copy(error = error.message ?: tr(R.string.ui_operation_failed_0c3b4c)) }
+                mutableState.update { current ->
+                    val fallbackMsg = error.message ?: tr(R.string.ui_operation_failed_0c3b4c)
+                    val displayMsg = if (
+                        current.connection == ConnectionStatus.Reconnecting &&
+                        !current.error.isNullOrBlank() &&
+                        error.message == tr(R.string.ui_connection_closed_30f12a)
+                    ) current.error else fallbackMsg
+                    current.copy(error = displayMsg)
+                }
             } finally {
                 generation++
                 mutableState.update { it.copy(busy = false) }
@@ -1119,7 +1127,7 @@ internal class TokenFlyViewModel(
         val intervalMs = if (state.value.isRemote) 20_000L else 1_500L
         polling = viewModelScope.launch {
             while (isActive) {
-                refresh()
+                if (!state.value.busy) refresh()
                 delay(intervalMs)
             }
         }
@@ -1363,15 +1371,20 @@ internal class TokenFlyViewModel(
                     }
                     resetConnection(fatalMsg)
                 } else {
+                    if (state.value.busy) {
+                        // Do not tear down the active client during an in-flight upload/prompt;
+                        // real transport drops are handled by onDisconnected.
+                        return
+                    }
                     consecutiveRefreshFailures++
                     val transportStillHealthy = state.value.isRemote && client is RemoteClient && client.isTransportHealthy()
-                    if (transportStillHealthy && consecutiveRefreshFailures < 2) {
+                    if (transportStillHealthy && consecutiveRefreshFailures < 3) {
                         return
                     }
                     mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
                     if (state.value.isRemote) {
                         closeActiveClient()
-                        scheduleRemoteReconnect()
+                        scheduleRemoteReconnect(immediate = true)
                     }
                 }
             }
@@ -1442,7 +1455,7 @@ internal class TokenFlyViewModel(
                 polling = viewModelScope.launch {
                     while (isActive && !foreground && api != null) {
                         delay(8_000L)
-                        refresh()
+                        if (!state.value.busy) refresh()
                     }
                 }
             }

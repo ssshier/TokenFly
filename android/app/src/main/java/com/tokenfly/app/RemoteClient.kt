@@ -1,6 +1,7 @@
 package com.tokenfly.app
 
 import android.content.Context
+import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -60,9 +61,22 @@ internal class RemoteClient(
     private val closed = AtomicBoolean(false)
     private val relayAvailable = AtomicBoolean(false)
     private val relayGeneration = AtomicLong(0)
+    @Volatile private var lastDisconnectReason: String? = null
     private var cachedWorkspace: String = ""
 
-    fun isTransportHealthy(): Boolean = !closed.get() && (directTransport?.isReady() == true || relayAvailable.get())
+    private fun logRelayWarn(message: String, error: Throwable? = null) {
+        try {
+            if (error != null) Log.w("TokenFlyRelay", message, error) else Log.w("TokenFlyRelay", message)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun notifyDisconnected(reason: String) {
+        lastDisconnectReason = reason
+        onDisconnected(reason)
+    }
+
+    override fun isTransportHealthy(): Boolean = !closed.get() && (directTransport?.isReady() == true || relayAvailable.get())
 
     suspend fun pair(
         qr: PairingQrPayload,
@@ -168,14 +182,14 @@ internal class RemoteClient(
                 val existing = synchronized(directLock) { directTransport.also { directTransport = null } }
                 existing?.close()
                 mutableTransportMode.value = TransportMode.Relay
-                if (!relayAvailable.get()) onDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
+                if (!relayAvailable.get()) notifyDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
             }
             TransportPolicy.DirectOnly -> {
                 if (mutableTransportMode.value == TransportMode.WebRtcTurn) {
                     val existing = synchronized(directLock) { directTransport.also { directTransport = null } }
                     existing?.close()
                     mutableTransportMode.value = TransportMode.Relay
-                    if (!relayAvailable.get()) onDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
+                    if (!relayAvailable.get()) notifyDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
                 }
                 retryDirectUpgrade()
             }
@@ -222,7 +236,7 @@ internal class RemoteClient(
                             failPendingRpcs(true, IllegalStateException(tr(R.string.ui_webrtc_connection_has_been_interrupted_b69e05)))
                             if (!closed.get()) {
                                 mutableTransportMode.value = TransportMode.Relay
-                                if (!relayAvailable.get()) onDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
+                                if (!relayAvailable.get()) notifyDisconnected(tr(R.string.ui_both_webrtc_and_relay_connections_have_742dc7))
                             }
                         }
                     },
@@ -292,6 +306,7 @@ internal class RemoteClient(
                     }
                     "peer-offline" -> {
                         val reason = tr(R.string.ui_work_device_is_offline_18ad30)
+                        logRelayWarn("Relay peer-offline (established=${established.get()})")
                         relayAvailable.set(false)
                         if (!established.get()) {
                             failAuth(authDeferred, IllegalStateException(reason), webSocket)
@@ -299,12 +314,13 @@ internal class RemoteClient(
                             failPendingRpcs(false, IllegalStateException(reason))
                             if (!closed.get()) {
                                 if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
-                                else onDisconnected(reason)
+                                else notifyDisconnected(reason)
                             }
                         }
                     }
                     "peer-unavailable" -> {
                         val reason = tr(R.string.ui_the_work_device_is_currently_offline_3e69d6)
+                        logRelayWarn("Relay peer-unavailable (established=${established.get()})")
                         relayAvailable.set(false)
                         if (!established.get()) {
                             failAuth(authDeferred, IllegalStateException(reason), webSocket)
@@ -312,7 +328,7 @@ internal class RemoteClient(
                             failPendingRpcs(false, IllegalStateException(reason))
                             if (!closed.get()) {
                                 if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
-                                else onDisconnected(reason)
+                                else notifyDisconnected(reason)
                             }
                         }
                     }
@@ -336,11 +352,12 @@ internal class RemoteClient(
                         handleBusinessMessage(raw)
                     }
                 } catch (error: Exception) {
+                    logRelayWarn("Relay encrypted frame error", error)
                     relayAvailable.set(false)
                     failAuth(authDeferred, error, webSocket)
                     failAllRpcs(error)
                     if (established.get() && !closed.get()) {
-                        onDisconnected(error.message ?: tr(R.string.ui_encrypted_channel_verification_failed_027cbb))
+                        notifyDisconnected(error.message ?: tr(R.string.ui_encrypted_channel_verification_failed_027cbb))
                     }
                 }
             }
@@ -352,26 +369,46 @@ internal class RemoteClient(
                     4008 -> tr(R.string.ui_the_relay_sending_queue_is_backlogged_06428b)
                     else -> reason.ifBlank { tr(R.string.ui_remote_connection_closed_87ff4c) }
                 }
+                logRelayWarn("Relay WebSocket onClosing code=$code reason=$reason")
                 val error = IllegalStateException(friendlyReason)
                 relayAvailable.set(false)
                 if (!authDeferred.isCompleted) authDeferred.completeExceptionally(error)
                 failPendingRpcs(false, error)
                 if (established.get() && !closed.get()) {
                     if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
-                    else onDisconnected(friendlyReason)
+                    else notifyDisconnected(friendlyReason)
+                }
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (relayGeneration.get() != generation) return
+                val friendlyReason = when (code) {
+                    4012 -> tr(R.string.ui_the_relay_service_is_restarting_and_re_01d99d)
+                    4008 -> tr(R.string.ui_the_relay_sending_queue_is_backlogged_06428b)
+                    else -> reason.ifBlank { tr(R.string.ui_remote_connection_closed_87ff4c) }
+                }
+                logRelayWarn("Relay WebSocket onClosed code=$code reason=$reason")
+                val error = IllegalStateException(friendlyReason)
+                val wasAvailable = relayAvailable.getAndSet(false)
+                if (!authDeferred.isCompleted) authDeferred.completeExceptionally(error)
+                failPendingRpcs(false, error)
+                if (wasAvailable && established.get() && !closed.get()) {
+                    if (directTransport?.isReady() == true) scheduleRelayStandbyReconnect()
+                    else notifyDisconnected(friendlyReason)
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (relayGeneration.get() != generation) return
                 val message = if (response?.code == 401) tr(R.string.ui_the_relay_identity_is_not_registered_o_271b0d) else (t.message ?: tr(R.string.ui_failed_to_connect_to_relay_984175))
+                logRelayWarn("Relay WebSocket onFailure status=${response?.code} message=$message", t)
                 val error = if (response?.code == 401) ApiException(401, message) else IllegalStateException(message)
                 relayAvailable.set(false)
                 if (!authDeferred.isCompleted) authDeferred.completeExceptionally(error)
                 failPendingRpcs(false, error)
                 if (established.get() && !closed.get()) {
                     if (directTransport?.isReady() == true && response?.code != 401) scheduleRelayStandbyReconnect()
-                    else onDisconnected(message)
+                    else notifyDisconnected(message)
                 }
             }
         }
@@ -530,7 +567,7 @@ internal class RemoteClient(
             .put("clientVersion", BuildConfig.VERSION_NAME)
             .put("clientPlatform", "android")
             .put("capabilities", JSONArray(ANDROID_CLIENT_CAPABILITIES))
-        return SessionJsonParser.parseDeviceInfo(call("system.hello", params, timeoutMs = 10_000L))
+        return SessionJsonParser.parseDeviceInfo(call("system.hello", params, timeoutMs = 15_000L))
             .also { cachedWorkspace = it.workspace }
     }
 
@@ -545,7 +582,7 @@ internal class RemoteClient(
     override suspend fun sessionsWithTombstones(sinceDeletedAt: Long): SessionSyncListResponse {
         val params = JSONObject()
         if (sinceDeletedAt > 0L) params.put("sinceDeletedAt", sinceDeletedAt)
-        return SessionJsonParser.parseSyncList(call("sessions.list", params, timeoutMs = 10_000L))
+        return SessionJsonParser.parseSyncList(call("sessions.list", params, timeoutMs = 20_000L))
     }
 
     override suspend fun session(id: String): Session =
@@ -622,12 +659,12 @@ internal class RemoteClient(
     override suspend fun media(method: String, params: JSONObject): JSONObject {
         val direct = directTransport
         return try {
-            call(method, params)
+            call(method, params, timeoutMs = 45_000L)
         } catch (e: Exception) {
             // Ranges are versioned. Chunk and commit ACKs are idempotent on the same paired device.
             if (direct == null || !relayAvailable.get() || method == "workspace.upload.open" ||
                 e is ApiException || (e is CancellationException && e !is TimeoutCancellationException)) throw e
-            callOverRelay(method, params)
+            callOverRelay(method, params, timeoutMs = 45_000L)
         }
     }
 
@@ -640,7 +677,7 @@ internal class RemoteClient(
     ) {
         val params = JSONObject().put("sessionId", sessionId).put("operationId", operationId).put("text", text)
         if (attachments.isNotEmpty()) params.put("attachments", uploadMedia(sessionId, operationId, attachments, progress))
-        call("turns.prompt", params)
+        call("turns.prompt", params, timeoutMs = 45_000L)
     }
 
     override suspend fun cancel(sessionId: String) {
@@ -704,7 +741,7 @@ internal class RemoteClient(
         directTransport?.close()
         directTransport = null
         scope.cancel()
-        failAllRpcs(IllegalStateException(tr(R.string.ui_connection_closed_30f12a)))
+        failAllRpcs(IllegalStateException(lastDisconnectReason ?: tr(R.string.ui_connection_closed_30f12a)))
         val oldSocket = socket
         socket = null
         e2eeSession?.close()

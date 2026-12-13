@@ -22,6 +22,22 @@ import javax.crypto.spec.GCMParameterSpec
 private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 private fun hash(key: String) = MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).hex()
 
+private suspend fun TokenFlyClient.sendChunkWithRetry(
+    baseArgs: JSONObject,
+    offset: Int,
+    dataBase64: String,
+): JSONObject {
+    val params = JSONObject(baseArgs.toString()).put("offset", offset).put("dataBase64", dataBase64)
+    return try {
+        media("workspace.upload.chunk", params)
+    } catch (error: TimeoutCancellationException) {
+        if (!isTransportHealthy()) throw error
+        delay(250L)
+        // Daemon deduplicates identical (offset, sha256) chunks across transport hiccups.
+        media("workspace.upload.chunk", params)
+    }
+}
+
 internal suspend fun TokenFlyClient.uploadMedia(
     sessionId: String, operationId: String, attachments: List<PendingAttachment>, progress: (Int) -> Unit,
 ): JSONArray = withContext(Dispatchers.IO) {
@@ -56,10 +72,11 @@ internal suspend fun TokenFlyClient.uploadMedia(
                         continue
                     }
                     val data = Base64.encodeToString(chunk, 0, n, Base64.NO_WRAP)
-                    val ack = media("workspace.upload.chunk", args().put("offset", offset).put("dataBase64", data))
+                    val ack = sendChunkWithRetry(args(), offset, data)
                     offset += n
                     sent += n
                     check(ack.getInt("received") == offset)
+                    if (offset < file.sizeBytes) delay(15L)
                 }
                 check(input.read() == -1)
             }

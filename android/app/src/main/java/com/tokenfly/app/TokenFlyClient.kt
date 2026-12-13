@@ -205,6 +205,7 @@ internal interface TokenFlyClient {
         throw UnsupportedOperationException(tr(R.string.ui_adding_a_working_directory_is_not_supp_15a95d))
     suspend fun removeWorkspace(path: String): List<String> =
         throw UnsupportedOperationException(tr(R.string.ui_removing_the_working_directory_is_not_c80c72))
+    fun isTransportHealthy(): Boolean = true
     fun close() {}
 }
 

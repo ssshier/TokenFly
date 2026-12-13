@@ -34,8 +34,10 @@ import { DEFAULT_PUBLIC_STUN_URLS, WebRtcAcceptor, withoutTurnServers, type WebR
 const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
 const DEFAULT_RECONNECT_BASE_MS = 1_000;
 const MAX_RECONNECT_MS = 30_000;
-const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000;
-const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
+const DEFAULT_HEARTBEAT_TIMEOUT_MS = 20_000;
+const WAKE_WATCH_INTERVAL_MS = 5_000;
+const WAKE_JUMP_THRESHOLD_MS = 15_000;
 // TURN credentials can expire after 60 seconds; leave time for negotiation and clock granularity.
 const RELAY_ICE_CACHE_TTL_MS = 20_000;
 
@@ -344,6 +346,8 @@ export class DaemonRelayBridge {
   private muxHeartbeatTimer: NodeJS.Timeout | null = null;
   private muxPongTimer: NodeJS.Timeout | null = null;
   private muxReconnectTimer: NodeJS.Timeout | null = null;
+  private wakeWatchTimer: NodeJS.Timeout | null = null;
+  private lastWakeTickMs = Date.now();
   private muxAwaitingPong = false;
   private muxRetryAttempt = 0;
   private relayIceCache: { servers: WebRtcIceServer[]; expiresAt: number } | null = null;
@@ -404,6 +408,19 @@ export class DaemonRelayBridge {
   /** Opens reconnect rooms for all existing non-revoked paired clients. */
   start(): void {
     if (this.closed) throw new Error('Relay bridge is closed');
+    if (this.heartbeatIntervalMs > 0 && !this.wakeWatchTimer) {
+      this.lastWakeTickMs = Date.now();
+      this.wakeWatchTimer = setInterval(() => {
+        const now = Date.now();
+        const elapsed = now - this.lastWakeTickMs;
+        this.lastWakeTickMs = now;
+        if (elapsed > WAKE_JUMP_THRESHOLD_MS) {
+          this.onLog?.(`System wake or clock jump detected (${elapsed}ms); probing relay connection`);
+          this.reconnectNow();
+        }
+      }, WAKE_WATCH_INTERVAL_MS);
+      this.wakeWatchTimer.unref();
+    }
     for (const client of this.pairing.listClients()) {
       if (client.revokedAt === null) {
         this.ensureRoom(client.roomId, 'reconnect');
@@ -517,6 +534,10 @@ export class DaemonRelayBridge {
     if (this.muxReconnectTimer) {
       clearTimeout(this.muxReconnectTimer);
       this.muxReconnectTimer = null;
+    }
+    if (this.wakeWatchTimer) {
+      clearInterval(this.wakeWatchTimer);
+      this.wakeWatchTimer = null;
     }
     this.clearMuxHeartbeat();
     if (this.muxSocket) {
@@ -692,6 +713,7 @@ export class DaemonRelayBridge {
     socket.on('close', (code) => {
       // An older socket may close after a replacement has already connected.
       if (this.muxSocket !== socket) return;
+      this.onLog?.(`Multiplex relay socket closed (code=${code})`);
       this.muxSocket = null;
       this.clearMuxHeartbeat();
       for (const entry of this.rooms.values()) {
@@ -838,6 +860,7 @@ export class DaemonRelayBridge {
 
       socket.on('close', (code) => {
         if (entry.socket !== socket) return;
+        this.onLog?.(`Room relay socket closed (room=${entry.roomId}, code=${code})`);
         entry.socket = null;
         this.clearHeartbeat(entry);
         entry.session?.close();
