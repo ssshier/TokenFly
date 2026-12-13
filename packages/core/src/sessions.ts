@@ -1,10 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, realpathSync, statSync } from 'node:fs';
-import { basename, delimiter, join, resolve } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Uploads, cleanFileName, rasterMime, readMedia, type MediaAttachment } from './media.ts';
 import { SkillCatalog, type AgentSkill } from './agent-skills.ts';
-import { enrichAgentPath, extraCliBinDirs, resolveExternalAgentCommand } from './agent-cli.ts';
+import { enrichAgentPath, resolveExternalAgentCommand, resolveSystemCodexBinary } from './agent-cli.ts';
 import { AcpClient, type PermissionRequest } from '../../acp-client/src/client.ts';
 import { RequestError } from '@agentclientprotocol/sdk';
 import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
@@ -192,20 +191,6 @@ function resolveDefaultCodexCommand(env: NodeJS.ProcessEnv): { command: string; 
   }
 }
 
-function resolveSystemCodexBinary(env: NodeJS.ProcessEnv): string | undefined {
-  const override = env.CODEX_PATH?.trim() || env.CODEX_BIN?.trim();
-  if (override) return override;
-  const binName = process.platform === 'win32' ? 'codex.exe' : 'codex';
-  const pathDirs = (env.PATH ?? '').split(delimiter).filter(Boolean);
-  const candidates = [...new Set([...pathDirs, ...extraCliBinDirs(env)])];
-  for (const dir of candidates) {
-    const candidate = join(dir, binName);
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  return undefined;
-}
 
 function hasBundledCodexPackage(): boolean {
   try {
@@ -355,8 +340,8 @@ export class SessionManager {
   private readonly skillProbes = new Map<string, Promise<AgentSkill[]>>();
   private readonly agentOptionsCache = new Map<string, SessionConfigOption[]>();
   private readonly nativeDiscoveryCache = new Map<string, { at: number; result: NativeDiscoveryResult }>();
-  private readonly commands: Record<AgentKind, { command: string; args: string[] }>;
-  private readonly env: NodeJS.ProcessEnv;
+  private readonly commandOverrides: Partial<Record<AgentKind, { command: string; args: string[] }>>;
+  private readonly rawEnv: NodeJS.ProcessEnv;
   private readonly maxSessions: number;
   private readonly autoParkIdle: boolean;
   private readonly retentionDays: number;
@@ -378,14 +363,8 @@ export class SessionManager {
     for (const extra of options.workspaces ?? []) {
       this.registerWorkspaceInternal(extra);
     }
-    const rawEnv = options.env ?? process.env;
-    this.commands = {
-      codex: options.commands?.codex ?? resolveDefaultCodexCommand(rawEnv),
-      opencode: options.commands?.opencode ?? resolveExternalAgentCommand('opencode', rawEnv),
-      pi: options.commands?.pi ?? resolveDefaultPiCommand(rawEnv),
-      omp: options.commands?.omp ?? resolveExternalAgentCommand('omp', rawEnv),
-    };
-    this.env = agentEnvironment(rawEnv);
+    this.rawEnv = options.env ?? process.env;
+    this.commandOverrides = options.commands ?? {};
     this.maxSessions = options.maxSessions ?? 2;
     this.autoParkIdle = options.autoParkIdle === true;
     this.store = options.store;
@@ -779,8 +758,8 @@ export class SessionManager {
     for (const agent of targetAgents) {
       let probedAgent = false;
       for (const workspace of targetWorkspaces) {
-        const config = this.commands[agent];
-        const client = new AcpClient({ command: config.command, args: config.args, cwd: workspace, env: this.env });
+        const config = this.resolveAgentCommand(agent);
+        const client = new AcpClient({ command: config.command, args: config.args, cwd: workspace, env: this.resolveAgentEnv() });
         try {
           const init = asObject(await client.initialize());
           if (init?.protocolVersion !== 1) continue;
@@ -1384,8 +1363,8 @@ export class SessionManager {
   }
 
   private async probeAgent(agent: AgentKind, targetWorkspace: string, cacheKey: string): Promise<SessionConfigOption[]> {
-    const config = this.commands[agent];
-    const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.env });
+    const config = this.resolveAgentCommand(agent);
+    const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.resolveAgentEnv() });
     const catalog = new SkillCatalog(client, agent);
     let collecting = false;
     try {
@@ -1443,9 +1422,21 @@ export class SessionManager {
     return session;
   }
 
+  private resolveAgentCommand(agent: AgentKind): { command: string; args: string[] } {
+    const override = this.commandOverrides[agent];
+    if (override) return override;
+    if (agent === 'codex') return resolveDefaultCodexCommand(this.rawEnv);
+    if (agent === 'pi') return resolveDefaultPiCommand(this.rawEnv);
+    return resolveExternalAgentCommand(agent, this.rawEnv);
+  }
+
+  private resolveAgentEnv(): NodeJS.ProcessEnv {
+    return agentEnvironment(this.rawEnv);
+  }
+
   private startAgent(session: LiveSession): AcpClient {
-    const config = this.commands[session.view.agent];
-    const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.env, maxLineBytes: 12 * 1024 * 1024 });
+    const config = this.resolveAgentCommand(session.view.agent);
+    const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.resolveAgentEnv(), maxLineBytes: 12 * 1024 * 1024 });
     session.client = client;
     session.skills = new SkillCatalog(client, session.view.agent);
     client.on('update', (params: unknown) => this.onUpdate(session, params));

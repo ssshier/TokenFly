@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { app, safeStorage } from 'electron';
-import { enrichAgentPath } from '../../../../packages/core/src/agent-cli';
+import { enrichAgentPath, mergePathStrings, readLoginShellPath } from '../../../../packages/core/src/agent-cli';
 
 export interface CoreReadyInfo {
   port: number;
@@ -72,6 +72,7 @@ export class TokenFlyCoreManager {
   private child: ChildProcess | null = null;
   private readyInfo: CoreReadyInfo | null = null;
   private starting: Promise<CoreReadyInfo> | null = null;
+  private loginShellPathPromise: Promise<string | undefined> | null = null;
 
   getConnection(): CoreReadyInfo | null {
     return this.child && this.child.exitCode === null && this.child.signalCode === null
@@ -107,7 +108,12 @@ export class TokenFlyCoreManager {
     }
 
     const storageKey = resolveSafeStorageKey(dataDir);
-    const mergedPath = enrichAgentPath(process.env);
+    if (!this.loginShellPathPromise) {
+      this.loginShellPathPromise = readLoginShellPath(process.env).catch(() => undefined);
+    }
+    const loginShellPath = await this.loginShellPathPromise;
+    const basePath = mergePathStrings([loginShellPath, process.env.PATH]);
+    const mergedPath = enrichAgentPath({ ...process.env, ...(basePath ? { PATH: basePath } : {}) }, { includeUnmade: true });
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       ...(runtime.runAsNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
