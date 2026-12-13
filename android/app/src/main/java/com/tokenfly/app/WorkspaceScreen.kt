@@ -36,8 +36,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,9 +116,9 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
             }
             workspace.filePath != null -> {
                 val media = MediaContext(model, state.activeDeviceId, state.connection, activeRoot)
-                val clipboard = LocalClipboardManager.current
+                val copyText = rememberCopyText()
                 Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { clipboard.setText(AnnotatedString(workspace.filePath)) }) {
+                    TextButton(onClick = { copyText(workspace.filePath) }) {
                         Text(tr(R.string.media_copy))
                     }
                     state.sessions.firstOrNull { it.id == state.selectedId && it.workspace == activeRoot }?.let { session ->

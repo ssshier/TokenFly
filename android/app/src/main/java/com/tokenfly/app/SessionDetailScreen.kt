@@ -61,14 +61,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -931,7 +929,7 @@ private fun TimelineRow(
             }
         }
         else -> {
-            val clipboard = LocalClipboardManager.current
+            val copyText = rememberCopyText()
             var copied by remember(item.id) { mutableStateOf(false) }
             LaunchedEffect(copied) {
                 if (copied) {
@@ -951,7 +949,7 @@ private fun TimelineRow(
                             .padding(top = 4.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                clipboard.setText(AnnotatedString(sanitizeRenderText(body)))
+                                copyText(sanitizeRenderText(body))
                                 copied = true
                             }
                             .padding(horizontal = 6.dp, vertical = 4.dp)

@@ -230,7 +230,7 @@ internal class RemoteClient(
                         { cand, mid, idx ->
                             if (!closed.get() && relayAvailable.get()) {
                                 scope.launch {
-                                    runCatching {
+                                    ignoreErrors {
                                         val params = JSONObject().put("candidate", cand)
                                         params.put("sdpMid", mid ?: "0")
                                         if (idx != null) params.put("sdpMLineIndex", idx)
@@ -384,7 +384,7 @@ internal class RemoteClient(
             }
         } catch (error: Exception) {
             if (directTransport?.isReady() != true) close()
-            else runCatching { ws.close(1000, "Standby retry") }
+            else ignoreErrors { ws.close(1000, "Standby retry") }
             throw error
         }
     }
@@ -403,7 +403,7 @@ internal class RemoteClient(
                 if (closed.get() || relayAvailable.get() || directTransport?.isReady() != true) break
                 val oldSocket = socket
                 val oldSession = e2eeSession
-                runCatching { oldSocket?.close(1000, "Standby reconnect") }
+                ignoreErrors { oldSocket?.close(1000, "Standby reconnect") }
                 oldSession?.close()
                 val nextSession = AndroidE2eeSession.forReconnect(device, identity)
                 e2eeSession = nextSession
@@ -701,8 +701,8 @@ internal class RemoteClient(
         val oldRelay = relayClient
         relayClient = null
         Thread {
-            runCatching { oldSocket?.close(1000, "Client closed") }
-            runCatching { oldRelay?.close() }
+            ignoreErrors { oldSocket?.close(1000, "Client closed") }
+            ignoreErrors { oldRelay?.close() }
         }.apply {
             isDaemon = true
             start()

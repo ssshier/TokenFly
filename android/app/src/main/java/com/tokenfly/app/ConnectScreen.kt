@@ -126,7 +126,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
             } else tr(R.string.ui_non_tokenfly_pairing_qr_code_please_sc_3e1611)
             return
         }
-        if (fromCamera) runCatching { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
+        if (fromCamera) ignoreErrors { haptics.performHapticFeedback(HapticFeedbackType.LongPress) }
         closeCamera()
         qrUri = text
         scanFeedback = null

@@ -92,7 +92,7 @@ internal class WebRtcDirectTransport(
                                 }
                             }
                             if (sendNow) {
-                                runCatching { onLocalCandidate?.invoke(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex) }
+                                ignoreErrors { onLocalCandidate?.invoke(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex) }
                             }
                         }
                     }
@@ -164,7 +164,7 @@ internal class WebRtcDirectTransport(
                     copy
                 }
                 localToSend.forEach { candidate ->
-                    if (!closed.get()) runCatching { onLocalCandidate?.invoke(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex) }
+                    if (!closed.get()) ignoreErrors { onLocalCandidate?.invoke(candidate.sdp, candidate.sdpMid, candidate.sdpMLineIndex) }
                 }
                 setDescription(connection, SessionDescription(SessionDescription.Type.ANSWER, answer), local = false)
                 val toFlush = synchronized(lock) {
@@ -174,7 +174,7 @@ internal class WebRtcDirectTransport(
                     copy
                 }
                 toFlush.forEach { cand ->
-                    runCatching { connection.addIceCandidate(cand) }
+                    ignoreErrors { connection.addIceCandidate(cand) }
                 }
                 authorized.await()
             }
@@ -197,7 +197,7 @@ internal class WebRtcDirectTransport(
             }
             peer
         }
-        runCatching { activePeer?.addIceCandidate(ice) }
+        ignoreErrors { activePeer?.addIceCandidate(ice) }
     }
 
     suspend fun classifyTransportMode(): TransportMode {
@@ -258,9 +258,9 @@ internal class WebRtcDirectTransport(
             Triple(channel.also { channel = null }, peer.also { peer = null }, factory.also { factory = null })
         }
         cleanupExecutor.execute {
-            resources.first?.let { runCatching { it.unregisterObserver(); it.close(); it.dispose() } }
-            resources.second?.let { runCatching { it.close(); it.dispose() } }
-            resources.third?.let { runCatching { it.dispose() } }
+            resources.first?.let { ignoreErrors { it.unregisterObserver(); it.close(); it.dispose() } }
+            resources.second?.let { ignoreErrors { it.close(); it.dispose() } }
+            resources.third?.let { ignoreErrors { it.dispose() } }
         }
         cleanupExecutor.shutdown()
         onClosed(this)

@@ -92,7 +92,7 @@ internal class SessionCacheStore(
 
     fun clearAll() {
         directory.listFiles()?.forEach { file ->
-            runCatching { file.delete() }
+            ignoreErrors { file.delete() }
         }
     }
 

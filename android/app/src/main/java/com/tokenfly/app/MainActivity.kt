@@ -5,8 +5,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.LaunchedEffect
@@ -20,8 +22,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = android.graphics.Color.rgb(12, 13, 15)
-        window.navigationBarColor = android.graphics.Color.rgb(12, 13, 15)
+        val darkBar = android.graphics.Color.rgb(12, 13, 15)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(darkBar),
+            navigationBarStyle = SystemBarStyle.dark(darkBar),
+        )
         handleIncomingIntent(intent)
         setContent {
             val state by model.state.collectAsStateWithLifecycle()

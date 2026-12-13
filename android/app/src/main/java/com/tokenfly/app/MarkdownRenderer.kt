@@ -34,7 +34,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -433,7 +432,7 @@ private fun CodeBlockCard(
     onOpenFull: ((String, String) -> Unit)?,
 ) {
     val colors = LocalTokenFlyColors.current
-    val clipboard = LocalClipboardManager.current
+    val copyText = rememberCopyText()
     var copied by remember(code) { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -478,7 +477,7 @@ private fun CodeBlockCard(
                         color = if (copied) colors.statusRunning else colors.statusAccentText,
                         fontSize = 11.sp,
                         modifier = Modifier.clickable {
-                            clipboard.setText(AnnotatedString(code))
+                            copyText(code)
                             copied = true
                         },
                     )
@@ -533,7 +532,7 @@ internal fun CodePreviewDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = LocalTokenFlyColors.current
-    val clipboard = LocalClipboardManager.current
+    val copyText = rememberCopyText()
     val lines = remember(code) { code.lineSequence().take(5000).toList() }
     Dialog(
         onDismissRequest = onDismiss,
@@ -555,7 +554,7 @@ internal fun CodePreviewDialog(
                         fontSize = 15.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { clipboard.setText(AnnotatedString(code)) }, modifier = Modifier.semantics { contentDescription = tr(R.string.ui_copy_all_code_140b11) }) {
+                    IconButton(onClick = { copyText(code) }, modifier = Modifier.semantics { contentDescription = tr(R.string.ui_copy_all_code_140b11) }) {
                         CopyGlyph(colors.statusAccentText)
                     }
                 }

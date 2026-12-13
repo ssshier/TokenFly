@@ -157,7 +157,7 @@ internal object QrCodeDecoder {
                 bitmap.recycle()
             }
         } finally {
-            runCatching { scanner?.close() }
+            ignoreErrors { scanner?.close() }
         }
     }
 
@@ -295,7 +295,7 @@ internal fun QrCameraPreview(
     fun triggerCenterFocus(camera: Camera?) {
         val cam = camera ?: return
         if (previewView.width <= 0 || previewView.height <= 0) return
-        runCatching {
+        ignoreErrors {
             val point = previewView.meteringPointFactory.createPoint(previewView.width / 2f, previewView.height / 2f)
             val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
                 .setAutoCancelDuration(3, TimeUnit.SECONDS)
@@ -312,7 +312,7 @@ internal fun QrCameraPreview(
     DisposableEffect(previewView, boundCamera) {
         previewView.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) {
-                runCatching {
+                ignoreErrors {
                     val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
                     val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
                         .setAutoCancelDuration(3, TimeUnit.SECONDS)
@@ -326,7 +326,7 @@ internal fun QrCameraPreview(
     }
 
     DisposableEffect(torchEnabled, boundCamera) {
-        runCatching {
+        ignoreErrors {
             if (boundCamera?.cameraInfo?.hasFlashUnit() == true) {
                 boundCamera?.cameraControl?.enableTorch(torchEnabled)
             }
@@ -350,8 +350,8 @@ internal fun QrCameraPreview(
         var lastZxingFallbackAt = 0L
 
         fun releaseBoundCamera() {
-            runCatching { boundCamera?.cameraControl?.enableTorch(false) }
-            runCatching {
+            ignoreErrors { boundCamera?.cameraControl?.enableTorch(false) }
+            ignoreErrors {
                 val provider = boundProvider ?: if (cameraProviderFuture.isDone) cameraProviderFuture.get() else null
                 provider?.unbindAll()
             }
@@ -462,7 +462,7 @@ internal fun QrCameraPreview(
             disposed.set(true)
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             releaseBoundCamera()
-            runCatching { mlkitScanner?.close() }
+            ignoreErrors { mlkitScanner?.close() }
             executor.shutdown()
         }
     }

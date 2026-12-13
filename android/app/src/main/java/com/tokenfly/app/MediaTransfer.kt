@@ -174,7 +174,7 @@ internal class MediaCache(context: Context, private val store: SessionCacheStore
                     val data = context.client().media("workspace.thumbnail", args)
                     val bytes = Base64.decode(data.getString("dataBase64"), Base64.NO_WRAP)
                     val decoded = decodeImage(bytes, edge)
-                    runCatching {
+                    ignoreErrors {
                         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
                         cipher.init(Cipher.ENCRYPT_MODE, store.getOrCreateKey())
                         cipher.updateAAD(key.toByteArray())

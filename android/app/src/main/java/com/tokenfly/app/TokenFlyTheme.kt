@@ -1,6 +1,10 @@
 package com.tokenfly.app
 
 import android.app.Activity
+import android.content.ClipData
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -9,12 +13,18 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.view.WindowCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 internal enum class ThemeMode(private val labelProvider: () -> String) {
     System({ tr(R.string.ui_follow_the_system_217cfe) }),
@@ -115,13 +125,18 @@ internal fun TokenFlyTheme(
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as? Activity)?.window
-            if (window != null) {
-                window.statusBarColor = colors.canvas.toArgb()
-                window.navigationBarColor = colors.canvas.toArgb()
-                WindowCompat.getInsetsController(window, view).apply {
-                    isAppearanceLightStatusBars = !isDark
-                    isAppearanceLightNavigationBars = !isDark
+            val activity = view.context as? ComponentActivity
+            if (activity != null) {
+                val barColor = colors.canvas.toArgb()
+                val style = if (isDark) SystemBarStyle.dark(barColor) else SystemBarStyle.light(barColor, barColor)
+                activity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            } else {
+                val window = (view.context as? Activity)?.window
+                if (window != null) {
+                    WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = !isDark
+                        isAppearanceLightNavigationBars = !isDark
+                    }
                 }
             }
         }
@@ -129,5 +144,28 @@ internal fun TokenFlyTheme(
 
     CompositionLocalProvider(LocalTokenFlyColors provides colors) {
         MaterialTheme(colorScheme = scheme, typography = TokenFlyTypography, content = content)
+    }
+}
+
+@Composable
+internal fun rememberCopyText(): (String) -> Unit {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    return remember(clipboard, scope) {
+        { text ->
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("TokenFly", text)))
+            }
+        }
+    }
+}
+
+internal inline fun ignoreErrors(block: () -> Unit) {
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Throwable) {
+        // Best-effort operation; failures are intentionally ignored.
     }
 }

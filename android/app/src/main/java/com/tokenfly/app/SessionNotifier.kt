@@ -159,14 +159,14 @@ internal object SessionNotifier {
 
     fun cancelSession(context: Context, sessionId: String) {
         val manager = NotificationManagerCompat.from(context)
-        runCatching {
+        ignoreErrors {
             manager.cancel(approvalId(sessionId))
             manager.cancel(statusId(sessionId))
         }
     }
 
     private fun post(context: Context, id: Int, notification: Notification) {
-        runCatching {
+        ignoreErrors {
             NotificationManagerCompat.from(context).notify(id, notification)
         }
     }

@@ -360,7 +360,7 @@ internal class TokenFlyViewModel(
     fun clearDeviceLocalData(deviceId: String) {
         mediaCache.clear(deviceId)
         val scopeKey = SessionPinStore.scope(remote = true, deviceId = deviceId)
-        runCatching { sessionCache.clear(scopeKey) }
+        ignoreErrors { sessionCache.clear(scopeKey) }
         pinStore.clearScope(scopeKey)
         pinStore.saveDeviceAlias(deviceId, "")
         mutableState.update { current ->
@@ -375,9 +375,9 @@ internal class TokenFlyViewModel(
     fun clearAllLocalData() {
         disconnect()
         mediaCache.clear(null)
-        runCatching { sessionCache.clearAll() }
+        ignoreErrors { sessionCache.clearAll() }
         pinStore.clearAll()
-        runCatching { keyStore.clearAll() }
+        ignoreErrors { keyStore.clearAll() }
         val freshClientId = runCatching { keyStore.peekOrCreateClientId() }.getOrDefault("")
         mutableState.update { current ->
             AppState(
@@ -1084,7 +1084,7 @@ internal class TokenFlyViewModel(
     }
 
     private fun unregisterNetworkCallback() {
-        networkCallback?.let { runCatching { connectivity.unregisterNetworkCallback(it) } }
+        networkCallback?.let { ignoreErrors { connectivity.unregisterNetworkCallback(it) } }
         networkCallback = null
     }
 

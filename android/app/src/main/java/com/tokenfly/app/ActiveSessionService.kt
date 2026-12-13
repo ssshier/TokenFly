@@ -73,7 +73,7 @@ class ActiveSessionService : Service() {
                     running = false
                     lastActiveCount = -1
                     lastApprovalCount = -1
-                    runCatching { appContext.stopService(Intent(appContext, ActiveSessionService::class.java)) }
+                    ignoreErrors { appContext.stopService(Intent(appContext, ActiveSessionService::class.java)) }
                 }
                 return
             }
