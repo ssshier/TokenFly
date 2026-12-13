@@ -58,6 +58,8 @@ class RelayE2eeEndToEndTest {
             delay(250)
             // The already authorized direct channel must remain usable without the relay.
             client.sessions()
+            val info = client.media("workspace.fileStat", JSONObject().put("workspace", client.deviceInfo().workspace).put("path", "README.txt"))
+            assertEquals("hello from remote workspace".length, info.getInt("size"))
             http("POST", "/relay/online")
             withTimeout(20_000L) {
                 while (http("GET", "/bridge/status").optInt("connectedClients") < 1) delay(100)
@@ -114,6 +116,11 @@ class RelayE2eeEndToEndTest {
 
         var androidSas: String? = null
         var createdSessionId: String? = null
+        val photo = java.io.ByteArrayOutputStream().apply {
+            android.graphics.Bitmap.createBitmap(800, 600, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, this)
+        }.toByteArray()
+        val large = ByteArray(4 * 1024 * 1024 + 113) { (it % 237).toByte() }
         val operationSuffix = UUID.randomUUID().toString().replace("-", "")
         val client = RemoteClient(e2eeStore, relayIdentity)
         val pinned: PinnedDevice
@@ -178,6 +185,13 @@ class RelayE2eeEndToEndTest {
             }
             assertEquals("idle", finalSession?.status)
             assertTrue(finalSession?.timeline?.any { it.text.contains("已处理") } == true)
+            client.prompt(created.id, "android_media_$operationSuffix", "media-echo", listOf(
+                PendingAttachment("image", "测试.png", "image/png", photo.size) { photo.inputStream() },
+                PendingAttachment("binary", "sample.bin", "application/octet-stream", large.size) { large.inputStream() },
+            ))
+            withTimeout(8_000L) {
+                while (client.session(created.id).status != "idle") delay(100)
+            }
         } finally {
             client.close()
         }
@@ -188,6 +202,26 @@ class RelayE2eeEndToEndTest {
             reconnectClient.connect(pinned)
             val sessions = reconnectClient.sessions()
             assertTrue(sessions.any { it.id == createdSessionId })
+            val restored = reconnectClient.session(checkNotNull(createdSessionId))
+            val files = restored.timeline.last { it.kind == "user" }.attachments
+            assertEquals(2, files.size)
+            val ai = restored.timeline.last { it.kind == "assistant" }.attachments.single()
+            assertEquals(files.first().sha256, ai.sha256)
+            val preview = reconnectClient.media("workspace.thumbnail", JSONObject().put("sessionId", restored.id)
+                .put("attachmentId", ai.id).put("edge", 480))
+            val pixels = decodeImage(android.util.Base64.decode(preview.getString("dataBase64"), 0), 480)
+            assertEquals(480, pixels.width)
+            val params = JSONObject().put("sessionId", restored.id).put("attachmentId", files.last().id)
+            val stat = reconnectClient.media("session.attachment", params)
+            var offset = 0
+            while (offset < large.size) {
+                val chunk = reconnectClient.media("workspace.readBytes", params.put("version", stat.getString("version"))
+                    .put("offset", offset).put("length", 256 * 1024))
+                val bytes = android.util.Base64.decode(chunk.getString("dataBase64"), 0)
+                assertTrue(bytes.contentEquals(large.copyOfRange(offset, offset + bytes.size)))
+                offset += bytes.size
+            }
+            assertEquals(large.size, offset)
         } finally {
             reconnectClient.close()
         }

@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { FileHandle } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
@@ -127,7 +129,7 @@ export class WorkspaceBrowser {
     const directory = await opendir(target);
     const entries: WorkspaceEntry[] = [];
     for await (const entry of directory) {
-      if (entry.name === '.git') continue;
+      if (entry.name === '.git' || (path === '.tokenfly-uploads' && entry.name.endsWith('.part'))) continue;
       if (entries.length >= 5000) throw new Error('Directory is too large to display');
       entries.push({
         name: entry.name,
@@ -137,6 +139,25 @@ export class WorkspaceBrowser {
     }
     entries.sort((a, b) => (a.kind === 'directory' ? 0 : 1) - (b.kind === 'directory' ? 0 : 1) || a.name.localeCompare(b.name));
     return entries;
+  }
+
+  async withFile<T>(path: string, action: (file: FileHandle, version: string, size: number) => Promise<T>): Promise<T> {
+    const target = await this.resolvePath(path);
+    const expected = await lstat(target, { bigint: true });
+    if (!expected.isFile()) throw new Error('Not a regular file');
+    const file = await open(target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const version = async () => {
+      const st = await file.stat({ bigint: true });
+      if (!st.isFile() || st.ino !== expected.ino || st.dev !== expected.dev || st.size !== expected.size || st.ctimeNs !== expected.ctimeNs) throw new Error('File changed');
+      return createHash('sha256').update([st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':')).digest('hex');
+    };
+    try {
+      const before = await version();
+      if (await this.resolvePath(path) !== target) throw new Error('File changed');
+      const result = await action(file, before, Number(expected.size));
+      if (await version() !== before) throw new Error('File changed');
+      return result;
+    } finally { await file.close(); }
   }
 
   async read(path: string): Promise<{ path: string; content: string; size: number }> {

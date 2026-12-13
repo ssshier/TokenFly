@@ -9,7 +9,7 @@
     <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">连接令牌格式不正确</string>
     <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">会话数据过大，请稍后重试</string>
     <string name="ui_connection_failed_baebb3">连接失败 (%1$s)</string>
-    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">所选文件过大（超过 12 MiB），请选择较小文件</string>
+    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">所选文件过大（超过 20 MiB），请选择较小文件</string>
     <string name="ui_unable_to_read_selected_file_contents_2b0437" formatted="false">无法读取所选文件内容</string>
     <string name="ui_the_file_exceeds_the_2_mib_limit_pleas_97dfa4" formatted="false">文件超过 2 MiB 上限，请选择 2 MiB 以内的文件</string>
     <string name="ui_unable_to_parse_image_file_0f31a0" formatted="false">无法解析图片文件</string>
@@ -485,4 +485,15 @@
     <string name="device_clear_all_title" formatted="false">清空本机全部数据？</string>
     <string name="device_clear_all_body" formatted="false">将断开当前连接并删除所有已配对电脑、会话缓存、置顶与别名，同时重置本机设备 ID 与端到端密钥。此操作不可恢复。</string>
     <string name="device_clear_confirm" formatted="false">确认清空</string>
+    <string name="media_save">保存原文件</string>
+    <string name="media_retry">重试</string>
+    <string name="media_upload">上传中 %1$d%% · 取消</string>
+    <string name="media_cancelled">上传已取消</string>
+    <string name="media_original">原图</string>
+    <string name="media_offline">已离线</string>
+    <string name="media_close">关闭</string>
+    <string name="media_pdf">查看 PDF</string>
+    <string name="media_failed">下载失败</string>
+    <string name="media_copy">复制路径</string>
+    <string name="media_quote">引用到会话</string>
 </resources>

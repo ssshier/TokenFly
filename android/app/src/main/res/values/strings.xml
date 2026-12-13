@@ -9,7 +9,7 @@
     <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">Connection token format is incorrect</string>
     <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">Session data is too large, please try again later</string>
     <string name="ui_connection_failed_baebb3">Connection failed (%1$s)</string>
-    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">The selected file is too large (more than 12 MiB), please choose a smaller file</string>
+    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">The selected file is too large (more than 20 MiB), please choose a smaller file</string>
     <string name="ui_unable_to_read_selected_file_contents_2b0437" formatted="false">Unable to read selected file contents</string>
     <string name="ui_the_file_exceeds_the_2_mib_limit_pleas_97dfa4" formatted="false">The file exceeds the 2 MiB limit, please select a file within 2 MiB</string>
     <string name="ui_unable_to_parse_image_file_0f31a0" formatted="false">Unable to parse image file</string>
@@ -485,4 +485,15 @@
     <string name="device_clear_all_title" formatted="false">Clear all local data?</string>
     <string name="device_clear_all_body" formatted="false">Disconnects and erases all paired PCs, cached sessions, pins, aliases, and resets this phone\'s device ID &amp; E2EE keys. This cannot be undone.</string>
     <string name="device_clear_confirm" formatted="false">Clear</string>
+    <string name="media_save">Save original</string>
+    <string name="media_retry">Retry</string>
+    <string name="media_upload">Uploading %1$d%% · Cancel</string>
+    <string name="media_cancelled">Upload cancelled</string>
+    <string name="media_original">Original</string>
+    <string name="media_offline">Offline</string>
+    <string name="media_close">Close</string>
+    <string name="media_pdf">Open PDF</string>
+    <string name="media_failed">Download failed</string>
+    <string name="media_copy">Copy path</string>
+    <string name="media_quote">Add to chat</string>
 </resources>

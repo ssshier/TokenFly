@@ -82,6 +82,7 @@ internal data class AppState(
     val attachments: Map<String, List<PendingAttachment>> = emptyMap(),
     val expandedItems: Map<String, Set<String>> = emptyMap(),
     val readingAnchors: Map<String, Pair<Int, Int>> = emptyMap(),
+    val uploadPercent: Int? = null,
     val busy: Boolean = false,
     val error: String? = null,
     val sendUncertain: Boolean = false,
@@ -112,6 +113,10 @@ internal class TokenFlyViewModel(
     val state: StateFlow<AppState> = mutableState.asStateFlow()
 
     private var api: TokenFlyClient? = null
+    internal val mediaCache = MediaCache(application, sessionCache)
+    internal fun mediaClient() = api
+    @Volatile private var cancelTransfer = false
+    fun cancelUpload() { cancelTransfer = true }
     private var activePinnedDevice: PinnedDevice? = null
     private var polling: Job? = null
     private var eventJob: Job? = null
@@ -345,6 +350,7 @@ internal class TokenFlyViewModel(
     fun removeDevice(deviceId: String) {
         if (activePinnedDevice?.deviceId == deviceId) disconnect()
         if (pinStore.lastConnectedDeviceId() == deviceId) pinStore.saveLastConnectedDeviceId(null)
+        mediaCache.clear(deviceId)
         keyStore.removeDevice(deviceId)
         // Preserve local alias, pinned sessions, and encrypted session cache for this host deviceId
         // so re-pairing the same host restores local metadata seamlessly.
@@ -352,6 +358,7 @@ internal class TokenFlyViewModel(
     }
 
     fun clearDeviceLocalData(deviceId: String) {
+        mediaCache.clear(deviceId)
         val scopeKey = SessionPinStore.scope(remote = true, deviceId = deviceId)
         runCatching { sessionCache.clear(scopeKey) }
         pinStore.clearScope(scopeKey)
@@ -367,6 +374,7 @@ internal class TokenFlyViewModel(
 
     fun clearAllLocalData() {
         disconnect()
+        mediaCache.clear(null)
         runCatching { sessionCache.clearAll() }
         pinStore.clearAll()
         runCatching { keyStore.clearAll() }
@@ -672,7 +680,13 @@ internal class TokenFlyViewModel(
                 )
             }
         }) {
-            requireNotNull(api).prompt(sessionId, operation, text, staged)
+            cancelTransfer = false
+            try {
+                requireNotNull(api).prompt(sessionId, operation, text, staged) { percent ->
+                    if (cancelTransfer) throw ApiException(400, tr(R.string.media_cancelled))
+                    mutableState.update { it.copy(uploadPercent = percent.takeIf { it < 100 }) }
+                }
+            } finally { mutableState.update { it.copy(uploadPercent = null) } }
             retryOperation = null
         }
     }
@@ -884,6 +898,18 @@ internal class TokenFlyViewModel(
         }
     }
 
+    fun quoteWorkspaceFile(sessionId: String, path: String) {
+        val current = state.value
+        val session = current.sessions.firstOrNull { it.id == sessionId } ?: return
+        if (session.workspace != current.workspaceView.workspacePath || current.selectedId != sessionId) return
+        val reference = if (path.any { it.isWhitespace() }) "@\"" + path.replace("\"", "\\\"") + "\"" else "@$path"
+        workspaceGeneration++
+        mutableState.update {
+            val draft = it.drafts[sessionId].orEmpty()
+            it.copy(workspaceView = WorkspaceState(), drafts = it.drafts + (sessionId to (draft + (if (draft.isEmpty()) "" else " ") + reference + " ")))
+        }
+    }
+
     fun workspaceBack() {
         val workspace = state.value.workspaceView
         when {
@@ -916,7 +942,7 @@ internal class TokenFlyViewModel(
         mutableState.update { it.copy(workspaceView = it.workspaceView.copy(filePath = path, fileContent = null, loading = true, error = null)) }
         viewModelScope.launch {
             try {
-                val content = client.file(path, target)
+                val content = if (isImagePath(path) || isDocumentPath(path)) "" else client.file(path, target)
                 if (request == workspaceGeneration) mutableState.update { it.copy(workspaceView = it.workspaceView.copy(fileContent = content, loading = false)) }
             } catch (error: Exception) {
                 if (error is CancellationException) throw error

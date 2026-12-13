@@ -2,6 +2,7 @@ package com.tokenfly.app
 
 import android.content.Context
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -478,7 +479,7 @@ internal class RemoteClient(
                 return withTimeout(timeoutMs) { deferred.await() }
             } catch (error: Exception) {
                 pendingRpcs.remove(requestId)
-                if (error !is ApiException && directTransport === direct) {
+                if (error !is ApiException && (error !is CancellationException || error is TimeoutCancellationException) && directTransport === direct) {
                     direct.close()
                 }
                 // A send may have reached the daemon even if no response arrived: never replay it.
@@ -605,25 +606,27 @@ internal class RemoteClient(
             call("sessions.setPermission", JSONObject().put("sessionId", sessionId).put("mode", mode)).getJSONObject("session")
         )
 
+    override suspend fun media(method: String, params: JSONObject): JSONObject {
+        val direct = directTransport
+        return try {
+            call(method, params)
+        } catch (e: Exception) {
+            // Ranges are versioned. Chunk and commit ACKs are idempotent on the same paired device.
+            if (direct == null || !relayAvailable.get() || method == "workspace.upload.open" ||
+                e is ApiException || (e is CancellationException && e !is TimeoutCancellationException)) throw e
+            callOverRelay(method, params)
+        }
+    }
+
     override suspend fun prompt(
         sessionId: String,
         operationId: String,
         text: String,
         attachments: List<PendingAttachment>,
+        progress: (Int) -> Unit,
     ) {
         val params = JSONObject().put("sessionId", sessionId).put("operationId", operationId).put("text", text)
-        if (attachments.isNotEmpty()) {
-            val arr = JSONArray()
-            attachments.forEach { att ->
-                arr.put(
-                    JSONObject()
-                        .put("name", att.name)
-                        .put("mimeType", att.mimeType)
-                        .put("dataBase64", att.dataBase64)
-                )
-            }
-            params.put("attachments", arr)
-        }
+        if (attachments.isNotEmpty()) params.put("attachments", uploadMedia(sessionId, operationId, attachments, progress))
         call("turns.prompt", params)
     }
 

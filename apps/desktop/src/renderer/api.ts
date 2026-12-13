@@ -165,7 +165,27 @@ export class TokenFlyApiClient {
     return this.request<{ deleted: true }>(`/api/sessions/${id}`, { method: 'DELETE' });
   }
 
-  sendPrompt(id: string, text: string, attachments: Array<{ name: string; mimeType: string; dataBase64: string }> = []) {
+  media<T>(method: string, params: object, signal?: AbortSignal) {
+    return this.request<T>('/api/media', { method: 'POST', body: JSON.stringify({ method, ...params }), signal });
+  }
+
+  async download(scope: object, progress: (percent: number) => void, signal: AbortSignal) {
+    const { size, version } = await this.media<{ size: number; version: string }>('workspace.fileStat', scope, signal);
+    const parts: ArrayBuffer[] = [];
+    for (let offset = 0; offset < size;) {
+      const length = Math.min(512 * 1024, size - offset);
+      const chunk = await this.media<{ offset: number; version: string; dataBase64: string }>(
+        'workspace.readBytes', { ...scope, offset, length, version }, signal);
+      const bytes = Uint8Array.from(atob(chunk.dataBase64), ch => ch.charCodeAt(0));
+      if (chunk.offset !== offset || chunk.version !== version || bytes.length !== length) throw new Error('File changed');
+      parts.push(bytes.buffer);
+      offset += length;
+      progress(Math.round(offset * 100 / size));
+    }
+    return new Blob(parts, { type: 'application/octet-stream' });
+  }
+
+  sendPrompt(id: string, text: string, attachments: Array<{ uploadId: string }> = []) {
     const operationId = `op_${crypto.randomUUID().replace(/-/g, '')}`;
     return this.request<{ runId: string; accepted: true }>(`/api/sessions/${id}/prompt`, {
       method: 'POST',

@@ -102,8 +102,12 @@ input.on('line', (line) => {
       process.exit(1);
     } else if (activeText === 'auth') {
       send({ id: promptId, error: { code: -32000, message: 'Authentication required' } });
+    } else if (activeText === 'media-echo') {
+      const content = message.params.prompt.find(block => block.type === 'image');
+      if (content) send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content } } });
+      send({ id: promptId, result: { stopReason: 'end_turn' } });
     } else if (activeText === 'markdown') {
-      const text = '# Fixture heading\n\n| Name | Value |\n| --- | --- |\n| example | 42 |\n\n`src/file.ts`\n\n```ts\nconst answer = 42;\n```';
+      const text = '![sample](sample.png)\n\n# Fixture heading\n\n| Name | Value |\n| --- | --- |\n| example | 42 |\n\n`src/file.ts`\n\n```ts\nconst answer = 42;\n```';
       send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
       send({ id: promptId, result: { stopReason: 'end_turn' } });
     } else if (activeText === 'steps') {

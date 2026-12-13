@@ -340,7 +340,7 @@ internal fun FloatingComposer(
                             .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (att.mimeType.startsWith("image/")) PhotoGlyph(colors.inkSoft, Modifier.size(16.dp))
+                        if (att.mimeType.startsWith("image/")) PendingPhoto(att)
                         else FileGlyph(colors.inkSoft, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(

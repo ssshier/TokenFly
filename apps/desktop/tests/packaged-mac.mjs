@@ -97,10 +97,13 @@ try {
   const coreProbe = `
     import { fileURLToPath } from 'node:url';
     import { existsSync } from 'node:fs';
-    for (const name of ['ws', 'qrcode', '@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp', '@noble/ciphers/chacha.js', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
+    for (const name of ['ws', 'qrcode', 'sharp', '@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp', '@noble/ciphers/chacha.js', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
       if (!fileURLToPath(import.meta.resolve(name)).startsWith(process.cwd() + '/node_modules/')) throw new Error(name + ' resolved outside the bundle');
     }
     if (!existsSync(fileURLToPath(new URL('./bin.js', import.meta.resolve('@openma/pi-acp'))))) throw new Error('Pi ACP executable missing');
+    const { default: sharp } = await import('sharp');
+    const preview = await sharp({ create: { width: 16, height: 8, channels: 3, background: '#079ddf' } }).webp().toBuffer();
+    if ((await sharp(preview).metadata()).format !== 'webp') throw new Error('WebP previews unavailable');
     const rtc = await import('node-datachannel');
     const peer = new rtc.default.PeerConnection('packaged-test', { iceServers: [] });
     peer.close(); rtc.default.cleanup();
@@ -213,10 +216,10 @@ try {
 
   await waitFor(`document.querySelector('.tf-context-pill')?.textContent?.includes('workspace')`, 'installed core startup');
   await evaluate(`document.querySelector('.sidebar-settings').click()`);
-  await waitFor(`Boolean(document.querySelector('.settings-modal .locale-select'))`, 'settings');
+  await waitFor(`Boolean(document.querySelector('.settings-page .locale-select'))`, 'settings');
   await evaluate(`(() => { const select = document.querySelector('.locale-select'); select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`Boolean(document.querySelector('button[title="Send"]'))`, 'English locale');
-  await evaluate(`document.querySelector('.settings-modal .pairing-modal-header button').click()`);
+  await evaluate(`document.querySelector('.settings-back').click()`);
   let connection = await evaluate('window.tokenflyDesktop.getCoreConnection()');
   assert.equal(connection.workspace, workspace);
   const pidForPort = (port) => {

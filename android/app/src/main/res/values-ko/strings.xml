@@ -9,7 +9,7 @@
     <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">연결 토큰 형식이 잘못되었습니다.</string>
     <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">세션 데이터가 너무 큽니다. 나중에 다시 시도해 주세요.</string>
     <string name="ui_connection_failed_baebb3">연결 실패(%1$s)</string>
-    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">선택한 파일이 너무 큽니다(12MiB 초과). 더 작은 파일을 선택하세요.</string>
+    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">선택한 파일이 너무 큽니다(20MiB 초과). 더 작은 파일을 선택하세요.</string>
     <string name="ui_unable_to_read_selected_file_contents_2b0437" formatted="false">선택한 파일 내용을 읽을 수 없습니다.</string>
     <string name="ui_the_file_exceeds_the_2_mib_limit_pleas_97dfa4" formatted="false">파일이 2MiB 제한을 초과했습니다. 2MiB 이내의 파일을 선택하세요.</string>
     <string name="ui_unable_to_parse_image_file_0f31a0" formatted="false">이미지 파일을 구문 분석할 수 없습니다.</string>
@@ -485,4 +485,15 @@
     <string name="device_clear_all_title" formatted="false">로컬 데이터를 모두 지우시겠습니까?</string>
     <string name="device_clear_all_body" formatted="false">연결을 끊고 모든 페어링된 PC, 세션 캐시, 고정 항목, 별칭을 삭제하며 이 기기의 ID와 E2EE 키를 초기화합니다. 되돌릴 수 없습니다.</string>
     <string name="device_clear_confirm" formatted="false">지우기</string>
+    <string name="media_save">원본 저장</string>
+    <string name="media_retry">다시 시도</string>
+    <string name="media_upload">업로드 %1$d%% · 취소</string>
+    <string name="media_cancelled">업로드 취소됨</string>
+    <string name="media_original">원본</string>
+    <string name="media_offline">오프라인</string>
+    <string name="media_close">닫기</string>
+    <string name="media_pdf">PDF 열기</string>
+    <string name="media_failed">다운로드 실패</string>
+    <string name="media_copy">경로 복사</string>
+    <string name="media_quote">대화에 추가</string>
 </resources>

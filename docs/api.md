@@ -28,6 +28,7 @@ TokenFly 有三个不同的接口边界：桌面应用使用本机控制 API，�
 | `GET /api/sessions/:id/sync`、`GET /api/sessions/:id/history` | 当前投影增量/快照和更早历史页 |
 | `POST /api/sessions/:id/prompt`、`POST /api/sessions/:id/cancel`、`POST /api/sessions/:id/force-stop`、`POST /api/sessions/:id/close`、`POST /api/sessions/:id/resume` | 提示、取消、终止、关闭和恢复 |
 | `POST /api/sessions/:id/config`、`POST /api/sessions/:id/permission`、`POST /api/sessions/:id/approvals/:approvalId` | 运行配置、权限模式与审批 |
+| `POST /api/media` | 文件元数据、预览、分块上传与下载，见下文 |
 | `GET /api/workspace/files`、`GET /api/workspace/file`、`GET /api/workspace/diff` | 工作区目录、文件和 Git 差异 |
 
 需要请求体的接口使用 JSON。`POST /api/sessions/:id/prompt` 需要 `operationId` 和 `text`，可带附件；创建会话也可提供 `operationId`。这些操作使用 ID 去重，结果未知时不应无条件使用新 ID 重试。桌面客户端示例见 [api.ts](../apps/desktop/src/renderer/api.ts)，本地 API 行为测试见 [server.test.ts](../tests/api/server.test.ts)。
@@ -52,8 +53,26 @@ TokenFly 有三个不同的接口边界：桌面应用使用本机控制 API，�
 响应通过同一个 `requestId` 关联请求，包含 `ok` 和 `result`，失败时包含 `error.code`、`error.message`。服务端还可推送 `session.updated` 与 `transport.webrtcCandidate`（Trickle ICE 候选地址）事件。方法按功能分为：
 
 - `system.hello`、`transport.webrtcConfig`、`transport.webrtcOffer`、`transport.webrtcCandidate`：设备信息与能力声明（如 `webrtc`、`trickleIce`）、ICE 服务器获取及直连协商（`webrtcOffer` 支持 `trickle` 与 `directOnly`）。
-- `agents.options`、`workspaces.*`、`workspace.*`：Agent 配置、工作区与只读文件浏览。
+- `agents.options`、`workspaces.*`、`workspace.*`：Agent 配置、工作区浏览与文件传输。
 - `sessions.*`：创建、删除、恢复、配置、原生历史导入和历史同步。
 - `turns.prompt`、`turns.cancel`、`turns.forceStop`、`approvals.respond`：执行与审批。
 
 并非所有方法的 HTTP 路径都与 RPC 方法名一一对应。历史分页字段、默认值及保留限制见 [会话历史与同步](session-history-sync.md)。这是一套项目内部协议；变更方法或字段时，应同时更新 Android、桌面调用方和对应测试。
+
+
+## 媒体传输
+
+远端复用加密 RPC。本地使用带认证的 `POST /api/media`，请求体为 `{method, ...params}`，响应直接返回结果。图像和文件内容不进入会话分页，手机按需读取。
+
+| 方法 | 输入和结果 |
+| --- | --- |
+| `workspace.fileStat` | 传 `workspace, path` 或 `sessionId, path`，获取 `size, version`。会话 ID 优先，实际根目录由核心确定。 |
+| `session.attachment` | 用 `sessionId, attachmentId` 查询本条会话的附件、版本和大小。下列两个读取方法也接受此组合。 |
+| `workspace.thumbnail` | 指定 `edge` 为 480 或 1600，结果为 WebP 的 `dataBase64`。可以带 `version` 拒绝变更后的文件。原始输入不超过 24 MiB、4000 万像素。 |
+| `workspace.readBytes` | 按 `version, offset, length` 读取，返回 `offset, version, size, eof, dataBase64`。单块原始字节不超过 512 KiB，原文件最大 100 MiB。 |
+| `workspace.upload.open` | 传 `sessionId, name, mimeType, size` 和可选的 `resumeKey`。返回 `uploadId, chunkBytes, received`，从已接收的字节数继续。 |
+| `workspace.upload.chunk` | 传 `sessionId, uploadId, offset, dataBase64`。返回累计 `received`。仅最后一次完全一致的块允许重复确认。 |
+| `workspace.upload.commit` | 传 `sessionId, uploadId` 和可选的原文件 `sha256`。提交后在 `turns.prompt` 的 `attachments` 中引用 `{uploadId}`。 |
+| `workspace.upload.abort` | 传 `sessionId, uploadId`，清理未提交的临时文件。已发布的文件不删除。 |
+
+上传记录按已配对设备和会话隔离，闲置 10 分钟后失效，核心重启后不能续传。单个远端上传上限 20 MiB，本地 100 MiB。不得把整个文件的 Base64 拼入加密 RPC，完整消息仍受 4 MiB 限制。旧内联接口每个附件最多 2 MiB。

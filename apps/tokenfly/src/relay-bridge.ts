@@ -130,9 +130,9 @@ export class RemoteRpcDispatcher {
     return instance;
   }
 
-  async dispatch(request: RemoteRpcRequest): Promise<RemoteRpcResponse> {
+  async dispatch(request: RemoteRpcRequest, owner = 'remote'): Promise<RemoteRpcResponse> {
     try {
-      const result = await this.execute(request);
+      const result = await this.execute(request, owner);
       return { kind: 'response', requestId: request.requestId, ok: true, result };
     } catch (error) {
       const message = error instanceof Error ? error.message.slice(0, 300) : 'Request failed';
@@ -141,7 +141,7 @@ export class RemoteRpcDispatcher {
     }
   }
 
-  private async execute(request: RemoteRpcRequest): Promise<unknown> {
+  private async execute(request: RemoteRpcRequest, owner: string): Promise<unknown> {
     const p = request.params;
     switch (request.method) {
       case 'system.hello':
@@ -251,6 +251,7 @@ export class RemoteRpcDispatcher {
           String(p.operationId),
           String(p.text),
           Array.isArray(p.attachments) ? p.attachments as PromptAttachment[] : [],
+          owner,
         );
       case 'turns.cancel':
         this.manager.cancel(String(p.sessionId));
@@ -261,6 +262,15 @@ export class RemoteRpcDispatcher {
       case 'approvals.respond':
         this.manager.approve(String(p.sessionId), String(p.approvalId), String(p.optionId));
         return { accepted: true };
+      case 'workspace.fileStat':
+      case 'workspace.readBytes':
+      case 'workspace.thumbnail':
+      case 'session.attachment':
+      case 'workspace.upload.open':
+      case 'workspace.upload.chunk':
+      case 'workspace.upload.commit':
+      case 'workspace.upload.abort':
+        return this.manager.media(request.method, p, owner);
       case 'workspace.files':
         return { entries: await this.browser(p.workspace).list(typeof p.path === 'string' ? p.path : '') };
       case 'workspace.file':
@@ -979,7 +989,7 @@ export class DaemonRelayBridge {
       request.method !== 'transport.webrtcOffer' &&
       request.method !== 'transport.webrtcCandidate'
     ) {
-      return this.dispatcher.dispatch(request);
+      return this.dispatcher.dispatch(request, 'peer:' + entry.session?.getAuthorizedClient()?.clientId);
     }
     let negotiatingDirect: DirectEntry | undefined;
     try {
@@ -1054,7 +1064,7 @@ export class DaemonRelayBridge {
       this.sendDirectFrames(direct, result.outgoing);
       if (result.businessMessage) {
         const request = parseRemoteRequest(result.businessMessage);
-        const response = await this.dispatcher.dispatch(request);
+        const response = await this.dispatcher.dispatch(request, 'peer:' + direct.expectedClientId);
         if (entry.direct === direct && direct.session.getPhase() === 'authorized') {
           this.sendDirectFrames(direct, direct.session.sendBusinessMessage(Buffer.from(JSON.stringify(response), 'utf8')));
         }

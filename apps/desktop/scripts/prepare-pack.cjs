@@ -157,6 +157,9 @@ module.exports = async function preparePack(context) {
     join('node_modules', '@agentclientprotocol', 'sdk'),
     join('node_modules', '@agentclientprotocol', 'codex-acp'),
     join('node_modules', '@noble', 'ciphers'),
+    join('node_modules', 'sharp'),
+    join('node_modules', '@img', `sharp-darwin-${process.arch}`),
+    join('node_modules', '@img', `sharp-libvips-darwin-${process.arch}`),
     join('node_modules', '@node-datachannel', `darwin-${process.arch}`),
   ]) {
     if (!relativePaths.includes(required)) {

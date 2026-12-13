@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { basename, delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { Uploads, cleanFileName, rasterMime, readMedia, type MediaAttachment } from './media.ts';
 import { SkillCatalog, type AgentSkill } from './agent-skills.ts';
 import { enrichAgentPath, extraCliBinDirs, resolveExternalAgentCommand } from './agent-cli.ts';
 import { AcpClient, type PermissionRequest } from '../../acp-client/src/client.ts';
@@ -24,6 +25,7 @@ const MAX_SYNC_PAGE_BYTES = 256 * 1024;
 const DEFAULT_SYNC_PAGE_SIZE = 50;
 const NATIVE_DISCOVERY_CACHE_MS = 15_000;
 export interface TimelineItem {
+  attachments?: MediaAttachment[];
   id: string;
   sequence: number;
   kind: 'user' | 'assistant' | 'thought' | 'tool' | 'notice';
@@ -145,6 +147,7 @@ type LiveSession = {
   client?: AcpClient;
   skills?: SkillCatalog;
   agentSessionId: string;
+  acceptsImages?: boolean;
   minRetainedRevision: number;
   creationOperationId?: string;
   activeRunId?: string;
@@ -576,6 +579,7 @@ export class SessionManager {
       this.flush(live);
       const init = asObject(await client.initialize());
       if (init?.protocolVersion !== 1) throw new Error('Agent does not support ACP v1');
+      live.acceptsImages = asObject(asObject(init.agentCapabilities)?.promptCapabilities)?.image !== false;
       creationDispatched = true;
       const created = asObject(await client.request('session/new', { cwd: targetWorkspace, mcpServers: [] }, 20_000));
       if (typeof created?.sessionId !== 'string' || !created.sessionId) throw new Error('Agent did not return a session ID');
@@ -905,6 +909,7 @@ export class SessionManager {
       if (asObject(init.agentCapabilities)?.loadSession !== true) {
         throw new Error('当前 Agent 不支持导入历史会话');
       }
+      live.acceptsImages = asObject(asObject(init.agentCapabilities)?.promptCapabilities)?.image !== false;
       live.replay = { ...this.copy(view), timeline: [], historyTruncated: false };
       const loaded = asObject(await client.request('session/load', {
         sessionId: params.agentSessionId,
@@ -1007,6 +1012,7 @@ export class SessionManager {
         unsupported = true;
         throw new Error('Agent does not support loading sessions');
       }
+      session.acceptsImages = asObject(asObject(init.agentCapabilities)?.promptCapabilities)?.image !== false;
       session.replay = { ...this.copy(session.view), timeline: [], historyTruncated: false };
       loadDispatched = true;
       await client.request('session/load', { sessionId: session.agentSessionId, cwd: session.view.workspace, mcpServers: [] }, 20_000);
@@ -1014,6 +1020,15 @@ export class SessionManager {
       const replay = session.replay;
       session.replay = undefined;
       if (replay && replay.timeline.length > 0) {
+        // ACP backends may replay only the text that contained our generated upload paths.
+        for (const old of session.view.timeline) {
+          if (!old.attachments?.length || old.kind !== 'user') continue;
+          const match = replay.timeline.find(item => item.kind === 'user' && old.attachments!.every(a => item.text.includes(a.relativePath)));
+          if (match) {
+            match.attachments = old.attachments;
+            match.text = old.text;
+          }
+        }
         session.view.timeline = replay.timeline;
         session.view.historyTruncated = replay.historyTruncated;
         session.view.projectionEpoch = (session.view.projectionEpoch ?? 1) + 1;
@@ -1040,7 +1055,40 @@ export class SessionManager {
     }
   }
 
-  prompt(id: string, operationId: string, text: string, attachments: PromptAttachment[] = []): { runId: string; accepted: true } {
+  private readonly uploads = new Uploads();
+
+  async media(method: string, p: Record<string, unknown>, owner = 'local') {
+    const sessionId = String(p.sessionId ?? '');
+    const session = sessionId ? this.require(sessionId).view : undefined;
+    if (!session && !p.workspace) throw new Error('Media scope required');
+    const workspace = this.resolveWorkspace(session?.workspace ?? String(p.workspace));
+    if (method.startsWith('workspace.upload.')) {
+      if (!session || session.permissionMode === 'read_only') throw new Error('Cannot upload in this session');
+      const id = String(p.uploadId);
+      switch (method) {
+        case 'workspace.upload.open':
+          return this.uploads.open(workspace, sessionId, owner, p.name as string, p.mimeType as string, p.size as number, p.resumeKey);
+        case 'workspace.upload.chunk':
+          if (typeof p.dataBase64 !== 'string' || p.dataBase64.length > 700_000) throw new Error('Invalid chunk');
+          const chunk = Buffer.from(p.dataBase64, 'base64');
+          if (chunk.toString('base64') !== p.dataBase64) throw new Error('Invalid upload encoding');
+          return this.uploads.chunk(id, sessionId, owner, p.offset as number, chunk);
+        case 'workspace.upload.commit':
+          return this.uploads.finish(id, sessionId, owner, p.sha256);
+        case 'workspace.upload.abort':
+          return this.uploads.abort(id, sessionId, owner);
+        default: throw new Error('Unsupported upload operation');
+      }
+    }
+    if (p.attachmentId !== undefined || method === 'session.attachment') {
+      const attachment = session?.timeline.flatMap(item => item.attachments ?? []).find(item => item.id === p.attachmentId);
+      if (!attachment) throw new Error('Unknown session attachment');
+      return readMedia(workspace, method, p, attachment);
+    }
+    return readMedia(workspace, method, p);
+  }
+
+  prompt(id: string, operationId: string, text: string, attachments: (PromptAttachment | { uploadId: string })[] = [], owner = 'local'): { runId: string; accepted: true } {
     const session = this.require(id);
     if (!/^[A-Za-z0-9_-]{8,128}$/.test(operationId)) throw new Error('Invalid operation ID');
     if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 64 * 1024) throw new Error('Invalid message');
@@ -1048,21 +1096,25 @@ export class SessionManager {
     if (!text.trim() && attachments.length === 0) throw new Error('Invalid message');
 
     const normalizedAttachments = attachments.map((att) => {
+      if (att && typeof att === 'object' && 'uploadId' in att) {
+        const { bytes, ...saved } = this.uploads.staged(att.uploadId, id, owner, session.view.workspace);
+        return { name: saved.name, mimeType: saved.mimeType, bytes, saved };
+      }
       if (!att || typeof att.name !== 'string' || typeof att.mimeType !== 'string' || typeof att.dataBase64 !== 'string') {
         throw new Error('Invalid attachment');
       }
-      const cleanName = basename(att.name).replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 120) || 'attachment.bin';
+      const cleanName = cleanFileName(att.name);
       const mimeType = att.mimeType.slice(0, 128) || 'application/octet-stream';
       const bytes = Buffer.from(att.dataBase64, 'base64');
       if (bytes.byteLength === 0 || bytes.byteLength > 2 * 1024 * 1024) {
         throw new Error(`附件 ${cleanName} 大小超出 2 MiB 限制`);
       }
-      return { name: cleanName, mimeType, dataBase64: bytes.toString('base64'), bytes };
+      return { name: cleanName, mimeType, bytes, saved: undefined };
     });
 
     const hash = createHash('sha256').update(text, 'utf8');
     for (const att of normalizedAttachments) {
-      hash.update(`|${att.name}|${att.mimeType}|`).update(att.bytes);
+      hash.update(`|${att.name}|${att.mimeType}|`).update(att.saved && att.saved.size > 2 * 1024 * 1024 ? 'sha256:' + att.saved.sha256 : att.bytes);
     }
     const textHash = hash.digest('hex');
     const previous = session.operations.get(operationId);
@@ -1086,26 +1138,21 @@ export class SessionManager {
     if (text.trim()) {
       promptBlocks.push({ type: 'text', text });
     }
+    const media: MediaAttachment[] = [];
     if (normalizedAttachments.length > 0) {
-      const uploadsDir = join(session.view.workspace, '.tokenfly-uploads');
-      mkdirSync(uploadsDir, { recursive: true, mode: 0o755 });
-      const resolvedUploadsDir = realpathSync(uploadsDir);
+      this.resolveWorkspace(session.view.workspace);
       for (const att of normalizedAttachments) {
-        const destName = `${runId.slice(0, 8)}-${att.name}`;
-        const destPath = resolve(resolvedUploadsDir, destName);
-        if (!currentPlatform.isPathInside(resolvedUploadsDir, destPath)) {
-          throw new Error('Invalid attachment destination');
-        }
-        writeFileSync(destPath, att.bytes);
-        const relPath = `.tokenfly-uploads/${destName}`;
-        stagedSummaries.push(`${att.name} -> ${relPath} (${att.mimeType}, ${att.bytes.byteLength} bytes)`);
-        if (att.mimeType.startsWith('image/')) {
-          promptBlocks.push({ type: 'image', mimeType: att.mimeType, data: att.dataBase64 });
+        const file = att.saved ?? this.uploads.save(session.view.workspace, att.name, att.mimeType, att.bytes, 'upload');
+        media.push(file);
+        stagedSummaries.push(`${att.name} -> ${file.relativePath} (${att.mimeType}, ${file.size} bytes)`);
+        const mimeType = rasterMime(att.bytes);
+        if (session.acceptsImages !== false && att.mimeType.startsWith('image/') && mimeType) {
+          promptBlocks.push({ type: 'image', mimeType, data: att.bytes.toString('base64') });
         }
       }
       promptBlocks.push({
         type: 'text',
-        text: `已附带手机端上传文件（保存在工作区）：\n${stagedSummaries.map((line) => `- ${line}`).join('\n')}`,
+        text: `已附带上传文件（保存在工作区）：\n${stagedSummaries.map((line) => `- ${line}`).join('\n')}`,
       });
     }
 
@@ -1123,7 +1170,7 @@ export class SessionManager {
     if (session.view.title === '新会话') {
       session.view.title = (text.trim() || normalizedAttachments[0]?.name || '新会话').replace(/\s+/g, ' ').slice(0, 60);
     }
-    this.append(session, 'user', visibleUserText);
+    this.appendView(session.view, 'user', visibleUserText, () => this.touch(session), false, session, { attachments: media });
     try {
       // Persist both the operation ID and the visible prompt before dispatching to ACP.
       this.flush(session);
@@ -1380,6 +1427,7 @@ export class SessionManager {
   }
 
   close(): void {
+    this.uploads.close();
     this.closing = true;
     for (const session of this.sessions.values()) session.client?.close();
     for (const session of this.sessions.values()) {
@@ -1397,7 +1445,7 @@ export class SessionManager {
 
   private startAgent(session: LiveSession): AcpClient {
     const config = this.commands[session.view.agent];
-    const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.env });
+    const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.env, maxLineBytes: 12 * 1024 * 1024 });
     session.client = client;
     session.skills = new SkillCatalog(client, session.view.agent);
     client.on('update', (params: unknown) => this.onUpdate(session, params));
@@ -1467,7 +1515,7 @@ export class SessionManager {
     changed: () => void,
     mergeUser = false,
     live?: LiveSession,
-    meta?: { code?: string; params?: Record<string, string> },
+    meta?: { attachments?: MediaAttachment[]; code?: string; params?: Record<string, string> },
   ): void {
     const itemLimit = 64 * 1024;
     const totalLimit = 1024 * 1024;
@@ -1476,7 +1524,7 @@ export class SessionManager {
       if (end < text.length && /[\uD800-\uDBFF]/.test(text[end - 1])) end--;
       const part = text.slice(offset, end);
       const last = view.timeline.at(-1);
-      if (!meta?.code && (kind === 'assistant' || kind === 'thought' || (kind === 'user' && mergeUser)) && last?.kind === kind && last.text.length + part.length <= itemLimit) {
+      if (!meta?.code && !meta?.attachments?.length && !last?.attachments?.length && (kind === 'assistant' || kind === 'thought' || (kind === 'user' && mergeUser)) && last?.kind === kind && last.text.length + part.length <= itemLimit) {
         last.text += part;
         last.sequence = view.revision + 1;
       } else {
@@ -1485,6 +1533,7 @@ export class SessionManager {
           sequence: view.revision + 1,
           kind,
           text: part,
+          ...(offset === 0 && meta?.attachments?.length ? { attachments: meta.attachments } : {}),
           ...(meta?.code ? { code: meta.code } : {}),
           ...(meta?.params && Object.keys(meta.params).length > 0 ? { params: meta.params } : {}),
         });
@@ -1514,6 +1563,27 @@ export class SessionManager {
     if (outer?.sessionId !== session.agentSessionId) return;
     const update = asObject(outer.update);
     if (!update) return;
+    const block = asObject(update.content);
+    if (block?.type === 'image' && (update.sessionUpdate === 'agent_message_chunk' ||
+        (session.replay && update.sessionUpdate === 'user_message_chunk'))) {
+      if (!session.replay && !session.activeRunId) return;
+      const view = session.replay ?? session.view;
+      const changed = session.replay ? () => { view.revision++; } : () => this.touch(session);
+      const kind = update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant';
+      try {
+        if (typeof block.data !== 'string' || block.data.length > 12 * 1024 * 1024 ||
+            typeof block.mimeType !== 'string' || !/^image\/(png|jpeg|webp|gif)$/.test(block.mimeType)) throw new Error();
+        const bytes = Buffer.from(block.data, 'base64');
+        if (bytes.length > 8 * 1024 * 1024 || rasterMime(bytes) !== block.mimeType) throw new Error();
+        const sha = createHash('sha256').update(bytes).digest('hex');
+        const file = (session.replay && session.view.timeline.flatMap(i => i.attachments ?? []).find(a => a.sha256 === sha))
+          ?? this.uploads.save(this.resolveWorkspace(view.workspace), 'image.' + block.mimeType.slice(6), block.mimeType, bytes, 'agent');
+        this.appendView(view, kind, '[附件: ' + file.name + ']', changed, false, session.replay ? undefined : session, { attachments: [file] });
+      } catch {
+        this.appendView(view, 'notice', 'Image unavailable', changed);
+      }
+      return;
+    }
     if (session.replay) {
       const replay = session.replay;
       const content = asObject(update.content);

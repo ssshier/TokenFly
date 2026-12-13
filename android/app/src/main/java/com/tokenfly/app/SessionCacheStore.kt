@@ -102,7 +102,8 @@ internal class SessionCacheStore(
         return File(directory, "$name.enc")
     }
 
-    private fun getOrCreateKey(): SecretKey {
+    @Synchronized
+    internal fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(keyAlias, null) as? SecretKey)?.let { return it }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
@@ -178,6 +179,12 @@ internal class SessionCacheStore(
                             .put("sequence", item.sequence)
                             .put("kind", item.kind)
                             .put("text", item.text)
+                            .put("attachments", JSONArray().apply {
+                                item.attachments.forEach { file ->
+                                    put(JSONObject().put("id", file.id).put("name", file.name)
+                                        .put("mimeType", file.mimeType).put("size", file.size).put("sha256", file.sha256))
+                                }
+                            })
                             .apply {
                                 item.code?.let { put("code", it) }
                                 if (item.params.isNotEmpty()) {

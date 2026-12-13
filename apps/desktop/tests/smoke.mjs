@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import electron from 'electron';
+import sharp from 'sharp';
 
 const desktop = fileURLToPath(new URL('../', import.meta.url));
 const fixture = fileURLToPath(new URL('./fixture-core.mjs', import.meta.url));
@@ -16,6 +17,7 @@ const dataDir = join(scratch, 'data');
 const config = join(scratch, 'config.toml');
 await mkdir(workspace);
 await mkdir(dataDir);
+await sharp({ create: { width: 800, height: 480, channels: 3, background: '#079ddf' } }).png().toFile(join(workspace, 'sample.png'));
 await mkdir(join(workspace, 'src'));
 await writeFile(join(workspace, 'smoke.txt'), 'desktop fixture');
 await writeFile(join(workspace, 'src', 'file.ts'), 'export const answer = 42;');
@@ -104,12 +106,16 @@ try {
   };
 
   await waitFor(`document.querySelector('.tf-context-pill')?.textContent?.includes('workspace')`, 'core startup');
+  await setDraft('draft before settings');
   await evaluate(`document.querySelector('.sidebar-settings').click()`);
-  await waitFor(`Boolean(document.querySelector('.settings-modal .locale-select'))`, 'settings');
+  await waitFor(`Boolean(document.querySelector('.settings-page .locale-select'))`, 'settings');
   await evaluate(`(() => { const select = document.querySelector('.locale-select'); select.value = 'en'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`);
   await waitFor(`Boolean(document.querySelector('button[title="Send"]'))`, 'English locale');
-  assert.ok(await evaluate(`Boolean(document.querySelector('.settings-modal .settings-import') && document.querySelector('.settings-modal .theme-select'))`));
-  const settingsSelects = await evaluate(`[...document.querySelectorAll('.settings-select select')].map(select => {
+  const click = async (selector) => {
+    await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+    await delay(55);
+  };
+  const selectField = async () => evaluate(`[document.querySelector('.settings-select select')].map(select => {
     const style = getComputedStyle(select);
     const box = select.getBoundingClientRect();
     const icon = select.nextElementSibling.getBoundingClientRect();
@@ -122,6 +128,26 @@ try {
       clickable: document.elementFromPoint(icon.left + icon.width / 2, icon.top + icon.height / 2) === select
     };
   })`);
+  const settingsSelects = await selectField();
+  assert.equal(await evaluate(`Boolean(document.querySelector('.modal-backdrop'))`), false);
+  await click('[data-tab=themeLabel]');
+  settingsSelects.push(...await selectField());
+  await evaluate(`(() => { const field = document.querySelector('#ui-family'); field.value = 'custom'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`!!document.querySelector('.font-row input')`, 'custom font name');
+  await evaluate(`(() => {
+    const field = document.querySelector('.font-row input');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Arial');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  })()`);
+  await evaluate(`(() => { const field = document.querySelectorAll('.font-size')[1]; field.value = '16'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+  await waitFor(`getComputedStyle(document.querySelector('.font-preview code')).fontSize === '16px'
+    && getComputedStyle(document.querySelector('textarea')).fontFamily.includes('Arial')
+    && JSON.parse(localStorage.getItem('tokenfly.desktop.typography')).codeSize === 16`, 'live and saved font settings');
+  await click('.reset-fonts');
+  await click('[data-tab=workspaceTab]');
+  assert.ok(await evaluate(`!!document.querySelector('.settings-import')`));
+  await click('[data-tab=diagnosticsTab]');
+  assert.ok(await evaluate(`!!document.querySelector('.diagnostics-grid')`));
   assert.equal(settingsSelects.length, 2);
   for (const field of settingsSelects) {
     assert.equal(field.left, settingsSelects[0].left);
@@ -129,12 +155,15 @@ try {
     assert.ok(field.height >= 32 && field.start >= 12 && field.top >= 6, 'settings select padding');
     assert.ok(field.gap >= 10 && field.inset >= 10 && field.centered && field.clickable, 'settings chevron spacing and hit area');
   }
-  await evaluate(`document.querySelector('.settings-modal .pairing-modal-header button').click()`);
+  await evaluate(`document.querySelector('.settings-back').click()`);
   await waitFor(`document.querySelectorAll('.empty-agent-pill img.agent-glyph').length === 4 &&
     [...document.querySelectorAll('.empty-agent-pill img')].every((img) => img.naturalWidth > 0)`, 'four brand icons');
   const logos = await evaluate(`Object.fromEntries([...document.querySelectorAll('.empty-agent-pill')].map(
     (pill) => [pill.textContent, pill.querySelector('img').src]))`);
   assert.equal(new Set(Object.values(logos)).size, 4);
+  assert.equal(await evaluate(`document.querySelector('textarea').value`), 'draft before settings');
+  await evaluate(`document.querySelector('textarea').focus()`);
+  assert.ok(await evaluate(`getComputedStyle(document.querySelector('.composer-card')).borderColor === getComputedStyle(document.body).color`));
   await setDraft('$des');
   await waitFor(`document.querySelector('.skill-results button')?.textContent.includes('$design')`, 'Codex skills');
   await evaluate(`[...document.querySelectorAll('.empty-agent-pill')].find((pill) => pill.textContent === 'Pi Agent').click()`);
@@ -160,6 +189,41 @@ try {
   };
   await checkToolbar();
   assert.match(await evaluate(`getComputedStyle(document.body).fontFamily`), /^system-ui/);
+  await click('.model-pill');
+  await waitFor(`document.querySelector('.model-menu:popover-open .effort-track input')?.value === '1'`, 'initial effort');
+  assert.ok(await evaluate(`(() => {
+    const menu = document.querySelector('.model-menu').getBoundingClientRect();
+    const pill = document.querySelector('.model-pill').getBoundingClientRect();
+    return menu.top > 0 && menu.bottom <= pill.top && Math.abs(menu.right - pill.right) < 1;
+  })()`));
+  // Exercise Chromium's range control, including pointer capture and drag release.
+  const effort = async (index) => {
+    const { left, y, width, current, max } = await evaluate(`(() => {
+      const input = document.querySelector('.effort-track input');
+      const rect = input.getBoundingClientRect();
+      return { left: rect.left + 14, y: rect.top + rect.height / 2, width: rect.width - 28,
+        current: input.valueAsNumber, max: Number(input.max) };
+    })()`);
+    const mouse = (type, level) => new Promise((resolve, reject) => {
+      const id = ++requestId;
+      requests.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method: 'Input.dispatchMouseEvent',
+        params: { type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
+          clickCount: 1, x: left + width * level / max, y } }));
+    });
+    await mouse('mousePressed', current);
+    await mouse('mouseMoved', index);
+    await mouse('mouseReleased', index);
+  };
+  await effort(0);
+  await waitFor(`document.querySelector('.model-pill').innerText.includes('Low')`, 'low effort');
+  await click('.effort-reset');
+  assert.ok(await evaluate(`document.querySelector('.model-pill').innerText.includes('Medium')`));
+  await click('.model-name');
+  await click('.model-choice:last-child');
+  await effort(2);
+  await waitFor(`document.querySelector('.model-pill').textContent.includes('Model BHigh')`, 'new model and effort');
+  await click('.model-pill');
   await evaluate(`document.querySelector('.permission-trigger').click()`);
   await waitFor(`Boolean(document.querySelector('.permission-menu:popover-open'))`, 'permission popover');
   assert.equal(await evaluate(`document.querySelectorAll('.permission-choice small').length`), 4);
@@ -185,6 +249,22 @@ try {
   await evaluate(`document.querySelector('.send-btn').click()`);
   await waitFor(`document.body.innerText.includes('/skill:inspect check this')`, 'submitted native skill');
   await waitFor(`document.body.innerText.includes('Turn completed')`, 'skill completion');
+  await waitFor(`document.querySelector('.model-pill')?.textContent.includes('Model BHigh') && !document.querySelector('.model-pill').disabled`, 'applied session config');
+  await click('.model-pill');
+  await effort(1);
+  await waitFor(`document.querySelector('.model-pill').textContent.includes('Model BMedium') && !document.querySelector('.model-pill').disabled`, 'update current session effort');
+  await click('.model-pill');
+  await click('.agent-filter');
+  assert.ok(await evaluate(`document.querySelector('.agent-filter-menu button:first-child').ariaPressed === 'true'`));
+  await click('.agent-filter-menu button:nth-child(2)');
+  assert.ok(await evaluate(`!document.querySelector('.session-row') && !!document.querySelector('.filter-empty')`));
+  await click('.group-mode-btn:last-child');
+  assert.ok(await evaluate(`!document.querySelector('.session-row') && !!document.querySelector('.filter-empty')`));
+  await click('.agent-filter-menu button:last-child');
+  assert.ok(await evaluate(`!!document.querySelector('.session-row') && document.querySelectorAll('.agent-filter-menu [aria-pressed=true]').length === 2`));
+  await click('.group-mode-btn:first-child');
+  await click('.agent-filter-menu button:first-child');
+  await click('.agent-filter');
   await send('desktop smoke');
   await waitFor(`document.body.innerText.includes('你好，完成。') && (document.body.innerText.match(/Turn completed/g) || []).length >= 2`, 'agent response');
   assert.equal(await evaluate(`document.querySelector('.composer-toolbar .static-pill img')?.src`), logos.OMP);
@@ -195,6 +275,10 @@ try {
   await waitFor(`document.querySelector('textarea').value === '/skill:style '`, 'skill keyboard selection');
   await send('markdown');
   await waitFor(`Boolean(document.querySelector('.md-root table') && document.querySelector('.md-shiki-wrap .shiki span[style]'))`, 'GFM and highlighted Markdown');
+  await waitFor(`document.querySelector('.md-root .media-tile img')?.naturalWidth === 480`, 'Markdown thumbnail');
+  await evaluate(`document.querySelector('.md-root .media-tile').click()`);
+  await waitFor(`document.querySelector('.media-viewer img')?.naturalWidth === 800`, 'HD preview');
+  await evaluate(`document.querySelector('.media-tools button:last-child').click()`);
   const themeColors = await evaluate(`(() => {
     const token = document.querySelector('.md-shiki-wrap .shiki span[style]');
     const previous = document.documentElement.dataset.theme;
@@ -258,6 +342,12 @@ try {
   await setDraft('');
   await delay(500);
 
+  await send('wait');
+  await waitFor(`document.querySelector('.send-btn')?.title === 'Stop task'`, 'running task');
+  assert.equal(await evaluate(`document.querySelectorAll('.send-btn').length`), 1);
+  await click('.send-btn');
+  await waitFor(`document.querySelector('.send-btn')?.title === 'Send'`, 'cancelled task');
+
   const pid = Number(await readFile(join(dataDir, 'fixture.pid'), 'utf8'));
   assert.ok(Number.isInteger(pid) && pid > 0);
   process.kill(pid, 'SIGKILL');
@@ -266,7 +356,44 @@ try {
   const newPid = Number(await readFile(join(dataDir, 'fixture.pid'), 'utf8'));
   assert.notEqual(newPid, pid);
   await waitFor(`document.body.innerText.includes('desktop smoke') && document.body.innerText.includes('你好，完成。')`, 'restored conversation');
-  console.log('Desktop smoke passed: settings, approvals menu, skills, agent logos, OMP, toolbar alignment, Markdown, theme, code copy, file links, collapsed steps, sessions, approval, drafts and core recovery.');
+  // Exercise the same registration path that the native directory picker uses.
+  const outside = join(scratch, '.另一个 project', 'workspace');
+  await mkdir(outside, { recursive: true });
+  await writeFile(join(outside, 'outside.txt'), 'outside the original root');
+  const canonical = await realpath(outside);
+  const original = await realpath(workspace);
+  const submitFolder = async (directory) => {
+    await evaluate(`(() => {
+      const field = document.querySelector('.workspace-menu input');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(directory)});
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`);
+    await click('.workspace-menu form button');
+  };
+  await setDraft('work in other directory');
+  await click('.workspace-trigger');
+  await waitFor(`Boolean(document.querySelector('.workspace-menu:popover-open .workspace-browse'))`, 'workspace picker');
+  await submitFolder(join(outside, 'outside.txt'));
+  await waitFor(`!!document.querySelector('.workspace-menu [role=alert]')`, 'reject non-directory');
+  assert.ok(await evaluate(`document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(original)})`));
+  await submitFolder(outside);
+  await waitFor(`document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})
+    && !document.querySelector('.workspace-menu:popover-open') && !document.querySelector('.composer-toolbar .static-pill')
+    && document.querySelector('.inspector')?.innerText.includes('outside.txt')`, 'switch root and reset inspector');
+  assert.equal(await evaluate(`document.querySelector('textarea').value`), 'work in other directory');
+  await click('.workspace-trigger');
+  assert.equal(await evaluate(`document.querySelectorAll('.workspace-choices button').length`), 2);
+  await click('.workspace-choices button:first-child');
+  await waitFor(`document.querySelector('.inspector')?.innerText.includes('smoke.txt')`, 'switch back to original folder');
+  await click('.workspace-trigger');
+  await click('.workspace-choices button:last-child');
+  await waitFor(`!!document.querySelector('.model-pill') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})`, 'select saved workspace');
+  await click('.send-btn');
+  await waitFor(`document.body.innerText.includes('Turn completed') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})
+    && document.querySelector('.composer-toolbar .static-pill img')?.src === ${JSON.stringify(logos.OMP)}`, 'session in new directory');
+  await evaluate(`[...document.querySelectorAll('.session-row')].find(row => row.textContent.includes('skill:inspect')).click()`);
+  await waitFor(`document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(original)}) && document.body.innerText.includes('desktop smoke')`, 'original session retained its own workspace');
+  console.log('Desktop smoke passed: arbitrary workspace selection, settings page, font preferences, model and effort, agent filter, stop, approvals menu, skills, agent logos, OMP, toolbar alignment, Markdown, theme, code copy, file links, collapsed steps, sessions, approval, drafts and core recovery.');
 } finally {
   socket?.close();
   try {

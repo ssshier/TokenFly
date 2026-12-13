@@ -690,7 +690,9 @@ class UiRenderingTest {
                 workspace = "/tmp/a",
                 status = "idle",
                 revision = 5L,
-                timeline = listOf(TimelineItem("i2", "user", "第二条", 2L)),
+                timeline = listOf(TimelineItem("i2", "user", "第二条", 2L, attachments = listOf(
+                    TimelineAttachment("f1", "图.png", "image/png", 128L, "a".repeat(64))
+                ))),
                 historyTruncated = false,
                 canAttemptResume = false,
                 approvals = emptyList(),
@@ -705,6 +707,7 @@ class UiRenderingTest {
             assertEquals(99L, loaded.lastTombstoneCursor)
             assertEquals(listOf("s-recent"), loaded.sessions.map { it.id })
 
+            assertEquals(activeSession.timeline, loaded.sessions.single().timeline)
             val deltaMerged = SessionCacheStore.mergeDeltaTimeline(
                 loaded.sessions.first().timeline,
                 listOf(TimelineItem("i2", "user", "第二条已更新", 3L), TimelineItem("i3", "assistant", "新回复", 5L)),

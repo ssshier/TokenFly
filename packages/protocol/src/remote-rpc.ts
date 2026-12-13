@@ -6,7 +6,19 @@ const REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{4,128}$/;
 const UUID_OR_ID_REGEX = /^[0-9a-f-]{8,64}$/;
 const OPERATION_ID_REGEX = /^[A-Za-z0-9_-]{8,128}$/;
 
+export const MEDIA_METHODS = [
+  'workspace.fileStat',
+  'workspace.readBytes',
+  'workspace.thumbnail',
+  'session.attachment',
+  'workspace.upload.open',
+  'workspace.upload.chunk',
+  'workspace.upload.commit',
+  'workspace.upload.abort',
+] as const;
+
 export type RemoteRpcMethod =
+  | typeof MEDIA_METHODS[number]
   | 'system.hello'
   | 'transport.webrtcConfig'
   | 'transport.webrtcOffer'
@@ -91,6 +103,7 @@ const ALLOWED_METHODS = new Set<string>([
   'turns.cancel',
   'turns.forceStop',
   'approvals.respond',
+  ...MEDIA_METHODS,
   'workspace.files',
   'workspace.file',
   'workspace.diff',
@@ -300,6 +313,10 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
         }
         for (const item of params.attachments) {
           const att = asRecord(item);
+          if (att.uploadId !== undefined) {
+            requireString(att, 'uploadId', UUID_OR_ID_REGEX, 64);
+            continue;
+          }
           requireString(att, 'name', undefined, 255);
           requireString(att, 'mimeType', undefined, 128);
           requireString(att, 'dataBase64', undefined, 3_000_000);
@@ -311,6 +328,27 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
       requireString(params, 'approvalId', UUID_OR_ID_REGEX, 64);
       if (typeof params.optionId !== 'string' || params.optionId.length < 1 || params.optionId.length > 256) {
         throw new Error('Invalid optionId');
+      }
+      break;
+    case 'workspace.upload.open':
+    case 'workspace.upload.chunk':
+    case 'workspace.upload.commit':
+    case 'workspace.upload.abort':
+      requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      if (method !== 'workspace.upload.open') requireString(params, 'uploadId', UUID_OR_ID_REGEX, 64);
+      if (method === 'workspace.upload.chunk') requireString(params, 'dataBase64', undefined, 700_000);
+      break;
+    case 'workspace.fileStat':
+    case 'workspace.readBytes':
+    case 'workspace.thumbnail':
+    case 'session.attachment':
+      if (params.sessionId !== undefined) requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+      if (params.attachmentId !== undefined || method === 'session.attachment') {
+        requireString(params, 'sessionId', UUID_OR_ID_REGEX, 64);
+        requireString(params, 'attachmentId', UUID_OR_ID_REGEX, 64);
+      } else {
+        requireString(params, 'path', undefined, 4096);
+        if (params.workspace !== undefined) requireString(params, 'workspace', undefined, 4096);
       }
       break;
     case 'workspace.files':

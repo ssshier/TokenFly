@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -11,6 +12,10 @@ const fixture = fileURLToPath(new URL('./fake-agent.mjs', import.meta.url));
 const command = { command: process.execPath, args: process.argv.includes('--ignore-cancel') ? [fixture, 'ignore-term'] : [fixture] };
 const workspace = mkdtempSync(join(tmpdir(), 'tokenfly-android-demo-'));
 mkdirSync(join(workspace, 'src'));
+await sharp({ create: { width: 900, height: 480, channels: 3, background: '#079ddf' } })
+  .png().toFile(join(workspace, 'sample.png'));
+await sharp({ create: { width: 320, height: 640, channels: 3, background: '#10a37f' } })
+  .png().toFile(join(workspace, 'second.png'));
 writeFileSync(join(workspace, 'README.md'), '# TokenFly 演示\n\n这是用于界面验证的临时文件。\n');
 writeFileSync(join(workspace, 'src', 'app.ts'), 'export const status = "ready";\n');
 const gitEnv = { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' };

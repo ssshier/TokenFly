@@ -17,7 +17,7 @@ npm ci
 npm --prefix apps/desktop ci
 ```
 
-打包 macOS 时，根目录依赖必须包含当前架构的可选原生依赖，不要使用 `--omit=optional`。锁文件分别是根目录和 `apps/desktop` 下的 `package-lock.json`。
+媒体缩略图由 `sharp` 在工作电脑上生成。安装包测试会用随包提供的 Node 运行时实际编码、解码 WebP。打包 macOS 时，根目录依赖必须包含当前架构的可选原生依赖，不要使用 `--omit=optional`。锁文件分别是根目录和 `apps/desktop` 下的 `package-lock.json`。
 
 ## 执行核心与中继
 
@@ -120,6 +120,7 @@ adb -s DEVICE_SERIAL shell am instrument -w -r \
 
 | 测试 | 在仓库根目录启动 | 默认本机端口 |
 | --- | --- | --- |
+| `MediaRenderingTest` | `node tests/fixtures/android-demo.ts` | 8787 |
 | `ConnectionRecoveryTest`、`RelayE2eeEndToEndTest` | `node tests/fixtures/relay-daemon-android.ts` | 8792、8793 |
 | `RelayIdentityInteropTest` | `node tests/fixtures/relay-android.ts` | 8789 |
 | `E2eePairingInteropTest` | `node tests/fixtures/e2ee-pairing-android.ts` | 18790、18791 |

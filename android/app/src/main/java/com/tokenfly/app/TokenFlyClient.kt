@@ -11,7 +11,7 @@ internal data class PendingAttachment(
     val name: String,
     val mimeType: String,
     val sizeBytes: Int,
-    val dataBase64: String,
+    val open: () -> java.io.InputStream,
 )
 
 internal enum class TransportMode {
@@ -165,11 +165,13 @@ internal interface TokenFlyClient {
     suspend fun setSessionConfig(sessionId: String, configId: String, value: String): Session
     suspend fun setPermissionMode(sessionId: String, mode: String): Session =
         throw UnsupportedOperationException(tr(R.string.ui_switching_permission_mode_is_not_suppo_c80381))
+    suspend fun media(method: String, params: JSONObject): JSONObject
     suspend fun prompt(
         sessionId: String,
         operationId: String,
         text: String,
         attachments: List<PendingAttachment> = emptyList(),
+        progress: (Int) -> Unit = {},
     )
     suspend fun cancel(sessionId: String)
     suspend fun closeSession(sessionId: String)
@@ -259,6 +261,13 @@ internal object SessionJsonParser {
             sequence = item.optLong("sequence", 0L),
             code = item.optString("code").takeIf { it.isNotBlank() && it != "null" },
             params = params,
+            attachments = item.optJSONArray("attachments")?.let { files ->
+                List(files.length()) { i ->
+                    val file = files.getJSONObject(i)
+                    TimelineAttachment(file.getString("id"), file.getString("name"), file.getString("mimeType"),
+                        file.getLong("size"), file.getString("sha256"))
+                }
+            }.orEmpty(),
         )
     }
 

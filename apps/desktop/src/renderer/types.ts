@@ -12,6 +12,7 @@ export type SessionStatus =
 export type PermissionMode = 'default' | 'auto_approve' | 'read_only' | 'full_access';
 
 export interface TimelineItem {
+  attachments?: Array<{ id: string; name: string; mimeType: string; relativePath: string; size: number; sha256: string }>;
   id: string;
   sequence: number;
   kind: 'user' | 'assistant' | 'thought' | 'tool' | 'notice';

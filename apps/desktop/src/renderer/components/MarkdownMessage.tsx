@@ -6,10 +6,11 @@ import { Check, Copy } from 'lucide-react';
 
 interface MarkdownMessageProps {
   text: string;
+  renderImage?: (path: string) => React.ReactNode;
   onOpenFilePath?: (filePath: string) => void;
 }
 
-const FILE_PATH_PATTERN = /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|kt|java|json|toml|yaml|yml|md|css|html|sh|py|rs|go|xml|gradle)$/;
+const FILE_PATH_PATTERN = /^(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:ts|tsx|js|jsx|mjs|cjs|kt|java|json|toml|yaml|yml|md|css|html|sh|py|rs|go|xml|gradle|png|jpg|jpeg|gif|webp)$/;
 const REMARK_PLUGINS = [remarkGfm];
 const highlightCache = new Map<string, string>();
 
@@ -100,8 +101,14 @@ function ShikiCodeBlock({ language, code }: { language: string; code: string }) 
 }
 
 /** Markdown renderer built with react-markdown + remark-gfm + shiki. */
-export function MarkdownMessage({ text, onOpenFilePath }: MarkdownMessageProps) {
+export function MarkdownMessage({ text, onOpenFilePath, renderImage }: MarkdownMessageProps) {
   const components = useMemo<Components>(() => ({
+    img: ({ src, alt }) => {
+      if (typeof src === 'string' && src && !/^(?:[a-z][\w+.-]*:|\/\/)/i.test(src) && renderImage) {
+        try { return <>{renderImage(decodeURIComponent(src))}</>; } catch { /* malformed path */ }
+      }
+      return <span>{alt}</span>;
+    },
     pre: ({ children }) => <>{children}</>,
     code: ({ className, children, ...props }) => {
       const match = /language-([\w-]+)/.exec(className ?? '');
@@ -147,7 +154,7 @@ export function MarkdownMessage({ text, onOpenFilePath }: MarkdownMessageProps) 
         </a>
       );
     },
-  }), [onOpenFilePath]);
+  }), [onOpenFilePath, renderImage]);
 
   return (
     <div className="md-root">

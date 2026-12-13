@@ -10,6 +10,8 @@ import java.net.URLEncoder
 
 class ApiException(val status: Int, message: String) : Exception(message)
 
+data class TimelineAttachment(val id: String, val name: String, val mimeType: String, val size: Long, val sha256: String)
+
 data class TimelineItem(
     val id: String,
     val kind: String,
@@ -17,6 +19,7 @@ data class TimelineItem(
     val sequence: Long = 0L,
     val code: String? = null,
     val params: Map<String, String> = emptyMap(),
+    val attachments: List<TimelineAttachment> = emptyList(),
 )
 data class ApprovalOption(val id: String, val name: String, val kind: String)
 data class Approval(val id: String, val details: String, val options: List<ApprovalOption>)
@@ -148,25 +151,17 @@ internal class ApiClient(endpoint: DevEndpoint, port: Int, private val token: St
             request("POST", "/api/sessions/$sessionId/permission", JSONObject().put("mode", mode)).getJSONObject("session")
         )
 
+    override suspend fun media(method: String, params: JSONObject): JSONObject = request("POST", "/api/media", params.put("method", method))
+
     override suspend fun prompt(
         sessionId: String,
         operationId: String,
         text: String,
         attachments: List<PendingAttachment>,
+        progress: (Int) -> Unit,
     ) {
         val body = JSONObject().put("operationId", operationId).put("text", text)
-        if (attachments.isNotEmpty()) {
-            val arr = JSONArray()
-            attachments.forEach { att ->
-                arr.put(
-                    JSONObject()
-                        .put("name", att.name)
-                        .put("mimeType", att.mimeType)
-                        .put("dataBase64", att.dataBase64)
-                )
-            }
-            body.put("attachments", arr)
-        }
+        if (attachments.isNotEmpty()) body.put("attachments", uploadMedia(sessionId, operationId, attachments, progress))
         request("POST", "/api/sessions/$sessionId/prompt", body)
     }
 

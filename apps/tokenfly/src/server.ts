@@ -3,11 +3,12 @@ import { timingSafeEqual } from 'node:crypto';
 import { hostname } from 'node:os';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { isPermissionMode, type PromptAttachment, type SessionManager } from '../../../packages/core/src/sessions.ts';
+import { MEDIA_METHODS } from '../../../packages/protocol/src/remote-rpc.ts';
 import { AGENT_IDS, isAgentKind } from '../../../packages/protocol/src/agents.ts';
 import { browseHostDirectories, WorkspaceBrowser } from '../../../packages/workspace/src/browser.ts';
 
 const MAX_BODY_BYTES = 72 * 1024;
-const MAX_PROMPT_BODY_BYTES = 12 * 1024 * 1024;
+const MAX_PROMPT_BODY_BYTES = 15 * 1024 * 1024;
 
 export type LocalControlEvent =
   | { type: 'session.updated'; sessionId: string; revision: number; status: string }
@@ -306,6 +307,10 @@ export function createDevServer(
         const workspace = typeof body.workspace === 'string' ? body.workspace : undefined;
         const refresh = body.refresh === true;
         reply(200, await manager.importAllNative({ agent, workspace, refresh }));
+      } else if (request.method === 'POST' && url.pathname === '/api/media') {
+        const body = await readBody(request, 720_000);
+        if (!MEDIA_METHODS.some(method => method === body.method)) throw new Error('Unsupported media operation');
+        reply(200, await manager.media(String(body.method), body));
       } else if (request.method === 'GET' && url.pathname === '/api/workspace/files') {
         reply(200, { entries: await browserFor(url.searchParams.get('workspace')).list(url.searchParams.get('path') ?? '') });
       } else if (request.method === 'GET' && url.pathname === '/api/workspace/file') {

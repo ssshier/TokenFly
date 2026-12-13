@@ -36,6 +36,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +93,9 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
             }
             workspace.error != null -> {
                 ErrorBanner(workspace.error, modifier = Modifier.padding(horizontal = 16.dp))
+                workspace.filePath?.let { path ->
+                    MediaTile(MediaContext(model, state.activeDeviceId, state.connection, activeRoot), path)
+                }
             }
             workspace.tab == "diff" -> {
                 val diff = workspace.diff
@@ -110,7 +115,25 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
                 }
             }
             workspace.filePath != null -> {
-                BoundedTextLines(workspace.fileContent.orEmpty(), isDiff = false, modifier = Modifier.weight(1f))
+                val media = MediaContext(model, state.activeDeviceId, state.connection, activeRoot)
+                val clipboard = LocalClipboardManager.current
+                Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { clipboard.setText(AnnotatedString(workspace.filePath)) }) {
+                        Text(tr(R.string.media_copy))
+                    }
+                    state.sessions.firstOrNull { it.id == state.selectedId && it.workspace == activeRoot }?.let { session ->
+                        TextButton(onClick = { model.quoteWorkspaceFile(session.id, workspace.filePath) }) {
+                            Text(tr(R.string.media_quote))
+                        }
+                    }
+                }
+                val images = remember(workspace.entries) {
+                    workspace.entries.filter { it.kind == "file" && isImagePath(it.path) }.map { it.path }
+                }
+                MediaTile(media, workspace.filePath, inspector = true, gallery = images)
+                if (workspace.fileContent?.isNotEmpty() == true) {
+                    BoundedTextLines(workspace.fileContent, isDiff = false, modifier = Modifier.weight(1f))
+                }
             }
             workspace.entries.isEmpty() -> {
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
@@ -134,7 +157,7 @@ internal fun WorkspaceScreen(state: AppState, workspace: WorkspaceState, model: 
                                 imageVector = when (entry.kind) {
                                     "directory" -> AppIcons.Folder
                                     "symlink" -> AppIcons.FileLink
-                                    else -> AppIcons.FileText
+                                    else -> if (isImagePath(entry.name)) AppIcons.Image else AppIcons.FileText
                                 },
                                 contentDescription = null,
                                 tint = if (enabled) colors.muted else colors.faint,

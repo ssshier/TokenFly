@@ -9,7 +9,7 @@
     <string name="ui_connection_token_format_is_incorrect_2221e4" formatted="false">接続トークンの形式が正しくありません</string>
     <string name="ui_session_data_is_too_large_please_try_a_bb55c4" formatted="false">セッション データが大きすぎます。後でもう一度お試しください。</string>
     <string name="ui_connection_failed_baebb3">接続に失敗しました (%1$s)</string>
-    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">選択したファイルが大きすぎます (12 MiB 以上)。より小さいファイルを選択してください</string>
+    <string name="ui_the_selected_file_is_too_large_more_th_702bd8" formatted="false">選択したファイルが大きすぎます (20 MiB 以上)。より小さいファイルを選択してください</string>
     <string name="ui_unable_to_read_selected_file_contents_2b0437" formatted="false">選択したファイルの内容を読み取れません</string>
     <string name="ui_the_file_exceeds_the_2_mib_limit_pleas_97dfa4" formatted="false">ファイルは 2 MiB 制限を超えています。2 MiB 以内のファイルを選択してください</string>
     <string name="ui_unable_to_parse_image_file_0f31a0" formatted="false">画像ファイルを解析できません</string>
@@ -485,4 +485,15 @@
     <string name="device_clear_all_title" formatted="false">ローカルデータをすべて消去しますか？</string>
     <string name="device_clear_all_body" formatted="false">接続を解除し、すべてのペアリング済み PC、セッションキャッシュ、ピン留め、別名を削除し、端末 ID と E2EE 鍵をリセットします。元に戻せません。</string>
     <string name="device_clear_confirm" formatted="false">消去する</string>
+    <string name="media_save">元ファイルを保存</string>
+    <string name="media_retry">再試行</string>
+    <string name="media_upload">送信中 %1$d%% · キャンセル</string>
+    <string name="media_cancelled">送信を中止しました</string>
+    <string name="media_original">原寸</string>
+    <string name="media_offline">オフライン</string>
+    <string name="media_close">閉じる</string>
+    <string name="media_pdf">PDF を開く</string>
+    <string name="media_failed">ダウンロード失敗</string>
+    <string name="media_copy">パスをコピー</string>
+    <string name="media_quote">会話に追加</string>
 </resources>

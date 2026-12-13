@@ -20,7 +20,6 @@ import {
   Laptop,
   Loader2,
   MessageSquareQuote,
-  OctagonX,
   PanelLeft,
   PanelRight,
   Paperclip,
@@ -44,11 +43,16 @@ import { AGENT_IDS } from '../../../../packages/protocol/src/agents';
 import tokenflyLogo from './assets/tokenfly-icon.svg';
 import { TokenFlyApiClient } from './api';
 import { DiffViewer } from './components/DiffViewer';
+import { MediaFile, imagePath } from './components/MediaFile';
 import { MarkdownMessage } from './components/MarkdownMessage';
 import { NativeImportModal } from './components/NativeImportModal';
 import { SkillPicker } from './components/SkillPicker';
+import { WorkspacePicker } from './components/WorkspacePicker';
 import { PermissionPicker } from './components/PermissionPicker';
-import { SettingsModal } from './components/SettingsModal';
+import { SettingsPage } from './components/SettingsPage';
+import { useTypography } from './typography';
+import { AgentFilter } from './components/AgentFilter';
+import { ModelPicker, splitConfigOptions } from './components/ModelPicker';
 import {
   AgentIcon,
   ConfigOptionIcon,
@@ -83,13 +87,13 @@ interface PendingAttachment {
   name: string;
   mimeType: string;
   size: number;
-  dataBase64: string;
+  file: File;
 }
 
 type SessionGroupBy = 'agent_workspace' | 'workspace_agent';
 
 const MAX_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
 const THEME_STORAGE_KEY = 'tokenfly.desktop.theme';
 const GROUP_BY_STORAGE_KEY = 'tokenfly.desktop.groupBy';
 const AGENT_ORDER = Object.fromEntries(AGENT_IDS.map((id, index) => [id, index]));
@@ -126,7 +130,7 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function readFileAsBase64(file: File): Promise<string> {
+function readFileAsBase64(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -134,9 +138,20 @@ function readFileAsBase64(file: File): Promise<string> {
       const comma = result.indexOf(',');
       resolve(comma >= 0 ? result.slice(comma + 1) : result);
     };
-    reader.onerror = () => reject(new Error(`Failed to read file: ${file.name}`));
+    reader.onerror = () => reject(new Error('Failed to read file'));
     reader.readAsDataURL(file);
   });
+}
+
+function AttachmentIcon({ file }: { file: File }) {
+  const [uri, setUri] = useState('');
+  useEffect(() => {
+    if (!/^image\/(png|jpeg|webp|gif)$/i.test(file.type)) return;
+    const url = URL.createObjectURL(file);
+    setUri(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  return uri ? <img alt={file.name} src={uri} /> : <Paperclip size={11} />;
 }
 
 type TimelineBlock =
@@ -219,6 +234,9 @@ export function App() {
   const [sessionMenu, setSessionMenu] = useState<{ session: SessionSummary; x: number; y: number } | null>(null);
   const [activeBlockId, setActiveBlockId] = useState<string | null>(null);
   const [nativeImportOpen, setNativeImportOpen] = useState(false);
+  const [fonts, setFonts] = useTypography();
+  const [agentFilter, setAgentFilter] = useState<AgentKind[]>([]);
+  const [configBusy, setConfigBusy] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
@@ -230,9 +248,12 @@ export function App() {
   // Composer & New Session Options
   const [availableAgents, setAvailableAgents] = useState<AgentKind[]>([...AGENT_IDS]);
   const [draft, setDraft] = useState('');
+  const uploadRef = useRef<AbortController | null>(null);
+  const [uploadProgress, setUploadProgress] = useState('');
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [newAgent, setNewAgent] = useState<AgentKind>('codex');
+  const [choosingWorkspace, setChoosingWorkspace] = useState(false);
   const [newWorkspace, setNewWorkspace] = useState('');
   const [newPermission, setNewPermission] = useState<PermissionMode>('default');
   const [newSessionOptions, setNewSessionOptions] = useState<SessionConfigOption[]>([]);
@@ -435,9 +456,17 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
+      if (settingsOpen) {
+        if (event.key === 'Escape' && !nativeImportOpen) setSettingsOpen(false);
+        return;
+      }
       if (!mod) return;
       const key = event.key.toLowerCase();
-      if (key === 'k') {
+      if (key === ',' && !document.querySelector('.modal-backdrop')) {
+        event.preventDefault();
+        document.querySelectorAll<HTMLElement>(':popover-open').forEach((element) => element.hidePopover());
+        setSettingsOpen(true);
+      } else if (key === 'k') {
         event.preventDefault();
         setSidebarOpen(true);
         setSearchOpen(true);
@@ -455,7 +484,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigateToSession]);
+  }, [navigateToSession, settingsOpen, nativeImportOpen]);
 
   // Bootstrap connection to TokenFly execution core
   useEffect(() => {
@@ -589,31 +618,63 @@ export function App() {
 
   // Load inspector data & @file mention entries
   const activeWorkspace = activeSession?.workspace || newWorkspace || defaultWorkspace;
+  const previewRequest = useRef(0);
   useEffect(() => {
-    if (!client || !activeWorkspace) {
-      setMentionEntries([]);
-      return;
-    }
-    void client.listFiles(activeWorkspace, '').then((r) => setMentionEntries(r.entries)).catch(() => setMentionEntries([]));
+    // A workspace change invalidates relative paths and in-flight reads from the previous root.
+    previewRequest.current++;
+    setFilePath('');
+    setPreviewFile(null);
+    setFileEntries([]);
+    setDiffData(null);
+    setMentionEntries([]);
+    if (!client || !activeWorkspace) return;
+    let cancelled = false;
+    void client.listFiles(activeWorkspace, '').then(({ entries }) => {
+      if (!cancelled) setMentionEntries(entries);
+    }).catch(() => {});
+    return () => { cancelled = true; };
   }, [client, activeWorkspace]);
 
   useEffect(() => {
     if (!client || !inspectorOpen || !activeWorkspace) return;
+    let cancelled = false;
     if (inspectorTab === 'changes') {
-      void client.getDiff(activeWorkspace).then(setDiffData).catch(() => setDiffData({ staged: '', unstaged: '' }));
+      void client.getDiff(activeWorkspace).then((diff) => {
+        if (!cancelled) setDiffData(diff);
+      }).catch(() => { if (!cancelled) setDiffData(null); });
     } else {
-      void client.listFiles(activeWorkspace, filePath).then((r) => setFileEntries(r.entries)).catch(() => setFileEntries([]));
+      void client.listFiles(activeWorkspace, filePath).then(({ entries }) => {
+        if (!cancelled) setFileEntries(entries);
+      }).catch(() => { if (!cancelled) setFileEntries([]); });
     }
+    return () => { cancelled = true; };
   }, [client, inspectorOpen, inspectorTab, activeWorkspace, filePath, activeSession?.revision]);
+
+  const showImage = useCallback((path: string) => client && imagePath.test(path)
+    ? <MediaFile key={path} client={client} workspace={activeWorkspace} sessionId={activeSession?.id} path={path} locale={locale} />
+    : null, [client, activeWorkspace, activeSession?.id, locale]);
+  const showAttachments = (item: TimelineItem) => client && item.attachments?.map(file => (
+    <MediaFile key={file.id} client={client} workspace={activeWorkspace} sessionId={activeSession?.id}
+      path={file.relativePath} attachment={file} locale={locale} />
+  ));
+  const messageBody = (item: TimelineItem) => item.attachments?.length
+    ? item.text.replace(/(?:\n\n)?\[附件: [^\n]*\]$/, '') : item.text;
 
   const handleOpenInspectorFile = useCallback(async (targetPath: string) => {
     if (!client || !activeWorkspace) return;
+    const request = ++previewRequest.current;
     setInspectorOpen(true);
     setInspectorTab('files');
     try {
+      if (imagePath.test(targetPath) || /\.(pdf|zip|docx?|xlsx?|pptx?)$/i.test(targetPath)) {
+        setPreviewFile({ path: targetPath, content: '' });
+        return;
+      }
       const res = await client.readFile(activeWorkspace, targetPath.replace(/^\/+/, ''));
-      setPreviewFile({ path: res.path, content: res.content });
+      if (request === previewRequest.current) setPreviewFile({ path: res.path, content: res.content });
     } catch (error) {
+      if (request !== previewRequest.current) return;
+      setPreviewFile({ path: targetPath, content: '' });
       setErrorBanner(error instanceof Error ? error.message : `Failed to open ${targetPath}`);
     }
   }, [client, activeWorkspace]);
@@ -631,13 +692,12 @@ export function App() {
         setErrorBanner(`${file.name}: ${t(locale, 'attachTooltip')}`);
         continue;
       }
-      const dataBase64 = await readFileAsBase64(file);
       next.push({
         id: crypto.randomUUID(),
         name: file.name || `paste-${Date.now()}.png`,
         mimeType: file.type || 'application/octet-stream',
         size: file.size,
-        dataBase64,
+        file,
       });
     }
     if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
@@ -674,6 +734,7 @@ export function App() {
       return;
     }
     let cancelled = false;
+    setNewSessionOptions([]);
     setLoadingNewOptions(true);
     client.probeAgentOptions(newAgent, targetNewWorkspace)
       .then((res) => {
@@ -723,10 +784,13 @@ export function App() {
     }
   }, [client, refreshSessions]);
 
+  const filteredSessions = useMemo(() => agentFilter.length
+    ? sessions.filter((session) => agentFilter.includes(session.agent)) : sessions, [sessions, agentFilter]);
+
   // Group sessions matching Android SessionOrganization (Pinned + 2-level Agent/Workspace or Workspace/Agent)
   const { pinnedSessions, sessionGroups } = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const visible = sessions.filter((s) =>
+    const visible = filteredSessions.filter((s) =>
       !s.archived && (
         !q
         || s.title.toLowerCase().includes(q)
@@ -792,7 +856,7 @@ export function App() {
     } else {
       const byWs = new Map<string, SessionSummary[]>();
       for (const ws of workspaces) {
-        if (!q || ws.toLowerCase().includes(q)) byWs.set(ws, []);
+        if (!agentFilter.length && (!q || ws.toLowerCase().includes(q))) byWs.set(ws, []);
       }
       for (const s of remaining) {
         const list = byWs.get(s.workspace) ?? [];
@@ -830,14 +894,14 @@ export function App() {
       }
     }
     return { pinnedSessions: pinned, sessionGroups: groups };
-  }, [sessions, workspaces, searchQuery, groupBy]);
+  }, [filteredSessions, agentFilter, workspaces, searchQuery, groupBy]);
 
   const archivedSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return sessions
+    return filteredSessions
       .filter((s) => s.archived && (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q)))
       .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-  }, [sessions, searchQuery]);
+  }, [filteredSessions, searchQuery]);
 
   const backgroundApprovals = useMemo(
     () => sessions.filter((s) => !s.archived && s.status === 'waiting_approval' && s.id !== selectedId),
@@ -1040,7 +1104,7 @@ export function App() {
   }, [client, activeSession, navigateToSession, refreshSessions]);
 
   const handleSend = async () => {
-    if (!client || (!draft.trim() && attachments.length === 0) || sending || isReadOnly) return;
+    if (!client || (!draft.trim() && attachments.length === 0) || sending || choosingWorkspace || configBusy || isReadOnly) return;
     if (draft.trim() === '/skills') {
       setDraft('');
       setSkillsOpen(true);
@@ -1051,7 +1115,7 @@ export function App() {
     const rawText = draft.trim();
     const matchedSlash = SLASH_COMMANDS.find((item) => item.cmd === rawText.toLowerCase());
     const text = matchedSlash && selectedSkill.current !== rawText ? matchedSlash.prompt : rawText;
-    const payloadAttachments = attachments.map(({ name, mimeType, dataBase64 }) => ({ name, mimeType, dataBase64 }));
+    const payloadAttachments: Array<{ uploadId: string }> = [];
     const sentAttachmentIds = new Set(attachments.map((attachment) => attachment.id));
     try {
       let targetId = selectedId;
@@ -1072,6 +1136,29 @@ export function App() {
         setActiveSession(created.session);
         await refreshSessions(client);
       }
+      for (const attachment of attachments) {
+        const { name, mimeType, size, file } = attachment;
+        const sessionId = targetId;
+        const controller = new AbortController();
+        uploadRef.current = controller;
+        const { uploadId, chunkBytes, received } = await client.media<{ uploadId: string; chunkBytes: number; received: number }>(
+          'workspace.upload.open', { sessionId, name, mimeType, size, resumeKey: attachment.id }, controller.signal);
+        try {
+          for (let offset = received; offset < size; offset += chunkBytes) {
+            setUploadProgress(name + ' · ' + Math.round(offset * 100 / size) + '%');
+            const dataBase64 = await readFileAsBase64(file.slice(offset, offset + chunkBytes));
+            await client.media('workspace.upload.chunk', { sessionId, uploadId, offset, dataBase64 }, controller.signal);
+          }
+          await client.media('workspace.upload.commit', { sessionId, uploadId }, controller.signal);
+          payloadAttachments.push({ uploadId });
+        } catch (error) {
+          if (controller.signal.aborted) {
+            await client.media('workspace.upload.abort', { sessionId, uploadId }).catch(() => {});
+          }
+          throw error;
+        }
+      }
+      setUploadProgress('');
       await client.sendPrompt(targetId, text, payloadAttachments);
       setDraft((current) => current === draft ? '' : current);
       setAttachments((current) => current.filter((attachment) => !sentAttachmentIds.has(attachment.id)));
@@ -1079,6 +1166,8 @@ export function App() {
     } catch (error) {
       setErrorBanner(error instanceof Error ? error.message : 'Send failed');
     } finally {
+      setUploadProgress('');
+      uploadRef.current = null;
       setSending(false);
     }
   };
@@ -1096,17 +1185,30 @@ export function App() {
     }
   };
 
-  const handleAddWorkspace = async () => {
-    if (!client || !window.tokenflyDesktop) return;
-    const picked = await window.tokenflyDesktop.pickDirectory();
-    if (!picked) return;
+  // The native picker and typed paths can point outside every known workspace.
+  // Register the chosen root before probing the agent or opening its file browser.
+  const chooseWorkspace = async (directory?: string, fromSettings = false) => {
+    if (!client || choosingWorkspace) return false;
+    setChoosingWorkspace(true);
     try {
+      const picked = directory ?? await window.tokenflyDesktop?.pickDirectory();
+      if (!picked) return false;
       const res = await client.registerWorkspace(picked);
       setWorkspaces(res.workspaces);
-      setNewWorkspace(res.workspace);
-    } catch (error) {
-      setErrorBanner(error instanceof Error ? error.message : 'Failed to add workspace');
+      if (!fromSettings && activeSession) {
+        startNewChatIn({ workspace: res.workspace, agent: activeSession.agent });
+      } else {
+        setNewWorkspace(res.workspace);
+      }
+      return true;
+    } finally {
+      setChoosingWorkspace(false);
     }
+  };
+
+  const handleAddWorkspace = (fromSettings = false) => {
+    void chooseWorkspace(undefined, fromSettings).catch((error) =>
+      setErrorBanner(error instanceof Error ? error.message : t(locale, 'folderError')));
   };
 
   const handleRemoveWorkspace = async (targetPath: string) => {
@@ -1208,24 +1310,15 @@ export function App() {
   const isReadOnly = currentPermission === 'read_only';
   const canAttach = Boolean(client) && !sending && !isReadOnly && attachments.length < MAX_ATTACHMENTS;
   const currentConfigOptions = activeSession ? (activeSession.configOptions ?? []) : newSessionOptions;
-  const primaryModelOption = currentConfigOptions.find((opt) => opt.category === 'model') ?? currentConfigOptions[0] ?? null;
-  const secondaryConfigOptions = currentConfigOptions.filter((opt) => opt.id !== primaryModelOption?.id);
-  const inlineSecondaryCandidates = secondaryConfigOptions.filter((opt) => {
-    const key = `${opt.id} ${opt.name}`.toLowerCase();
-    if (/(fast|collaboration|collab|approval|sandbox|\bmode\b)/i.test(key)) return false;
-    return opt.category === 'thought_level' || /(reason|effort|thought|thinking)/i.test(key);
-  });
+  const { model, effort, speed, other } = splitConfigOptions(activeSession ? currentConfigOptions :
+    currentConfigOptions.map((opt) => ({ ...opt, currentValue: newConfigValues[opt.id] ?? opt.currentValue })));
+  const configDisabled = configBusy || sending || (activeSession !== null && activeSession.status !== 'idle');
   const showPermissionInline = toolbarWidth >= 360;
   const showNewAgentInline = !activeSession && toolbarWidth >= 460;
-  const showWorkspaceInline = !activeSession && workspaces.length > 0 && toolbarWidth >= 580;
   const showActiveAgentInline = Boolean(activeSession) && toolbarWidth >= 520;
-  const showInlineSecondary = inlineSecondaryCandidates.length > 0
-    && (activeSession ? toolbarWidth >= 580 : toolbarWidth >= 680);
-  const inlineSecondaryOptions = showInlineSecondary ? inlineSecondaryCandidates.slice(0, 1) : [];
-  const hasCollapsedControls = (!activeSession && workspaces.length > 0 && !showWorkspaceInline)
-    || (!activeSession && !showNewAgentInline)
+  const hasCollapsedControls = (!activeSession && !showNewAgentInline)
     || (Boolean(activeSession) && !showActiveAgentInline)
-    || inlineSecondaryOptions.length < secondaryConfigOptions.length;
+    || other.length > 0;
   const handlePermissionChange = (mode: PermissionMode) => {
     if (!activeSession) {
       setNewPermission(mode);
@@ -1238,10 +1331,13 @@ export function App() {
   };
   const handleConfigOptionChange = (optionId: string, nextVal: string) => {
     if (activeSession) {
-      if (!client) return;
+      if (!client || configDisabled) return;
+      setConfigBusy(true);
       void client.setConfigOption(activeSession.id, optionId, nextVal)
-        .then((r) => setActiveSession(r.session))
-        .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'));
+        .then(({ session }) => setActiveSession((current) => current?.id === session.id
+          ? { ...current, configOptions: session.configOptions } : current))
+        .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'))
+        .finally(() => setConfigBusy(false));
     } else {
       setNewConfigValues((prev) => ({ ...prev, [optionId]: nextVal }));
     }
@@ -1258,11 +1354,12 @@ export function App() {
   ));
 
   return (
-    <div className="app-shell">
+    <div className={settingsOpen ? 'app-shell in-settings' : 'app-shell'}>
       {/* Left Sidebar */}
       {sidebarOpen && (
         <aside className="sidebar">
           <div className="sidebar-drag-header">
+            <AgentFilter locale={locale} value={agentFilter} onChange={setAgentFilter} />
             <button className="icon-btn" title={t(locale, 'collapseSidebar')} onClick={() => setSidebarOpen(false)}>
               <PanelLeft size={16} />
             </button>
@@ -1374,7 +1471,7 @@ export function App() {
                   {t(locale, 'groupByWorkspace')}
                 </button>
               </div>
-              <button className="icon-btn small" title={t(locale, 'addWorkspace')} onClick={() => void handleAddWorkspace()}>
+              <button className="icon-btn small" title={t(locale, activeSession ? 'newInFolder' : 'addWorkspace')} disabled={!client || sending || choosingWorkspace} onClick={() => handleAddWorkspace()}>
                 <FolderPlus size={14} />
               </button>
             </div>
@@ -1494,6 +1591,12 @@ export function App() {
               );
             })}
 
+            {!!agentFilter.length && !sessionGroups.length && !pinnedSessions.length && !archivedSessions.length && (
+              <div className="filter-empty">
+                {t(locale, 'noFilteredSessions')}
+                <button onClick={() => setAgentFilter([])}>{t(locale, 'filterAll')}</button>
+              </div>
+            )}
             {archivedSessions.length > 0 && (
               <div className="archived-section">
                 <div
@@ -1740,7 +1843,7 @@ export function App() {
                           ref={(el) => { if (el) blockRefs.current.set(blockId, el); else blockRefs.current.delete(blockId); }}
                           className="timeline-user"
                         >
-                          {item.text}
+                          {showAttachments(item)}{messageBody(item)}
                         </div>
                       );
                     }
@@ -1762,9 +1865,11 @@ export function App() {
                         className="timeline-assistant"
                       >
                         <MarkdownMessage
-                          text={item.text}
+                          text={messageBody(item)}
+                          renderImage={showImage}
                           onOpenFilePath={handleOpenInspectorFile}
                         />
+                        {showAttachments(item)}
                       </div>
                     );
                   })}
@@ -1902,9 +2007,10 @@ export function App() {
               >
                 {attachments.length > 0 && (
                   <div className="attachment-strip">
+                    {uploadProgress && <button className="attachment-chip" onClick={() => uploadRef.current?.abort()}>{uploadProgress}<X size={14}/></button>}
                     {attachments.map((att) => (
                       <span key={att.id} className="attachment-chip">
-                        <Paperclip size={11} />
+                        <AttachmentIcon file={att.file} />
                         <span>{att.name}</span>
                         <span style={{ color: 'var(--text-muted)' }}>({formatBytes(att.size)})</span>
                         <button
@@ -2057,29 +2163,10 @@ export function App() {
                             </>
                           )}
 
-                          <div className="composer-menu-divider" />
-                          <div className="composer-menu-section">{t(locale, 'modelsAndConfigs')}</div>
-
-                          {!activeSession && workspaces.length > 0 && !showWorkspaceInline && (
-                            <div className="composer-menu-config-row">
-                              <span className="composer-menu-config-label">
-                                <Folder size={14} />
-                                <span>{t(locale, 'workspaceLabel')}</span>
-                              </span>
-                              <span className="tf-pill-control">
-                                <select
-                                  className="inline-select"
-                                  value={newWorkspace}
-                                  onChange={(e) => setNewWorkspace(e.target.value)}
-                                >
-                                  {workspaces.map((ws) => (
-                                    <option key={ws} value={ws}>{basename(ws)}</option>
-                                  ))}
-                                </select>
-                                <ChevronDown size={12} className="pill-chevron" />
-                              </span>
-                            </div>
-                          )}
+                          {hasCollapsedControls && <>
+                            <div className="composer-menu-divider" />
+                            <div className="composer-menu-section">{t(locale, 'modelsAndConfigs')}</div>
+                          </>}
 
                           {!activeSession && !showNewAgentInline && (
                             <div className="composer-menu-config-row">
@@ -2114,7 +2201,7 @@ export function App() {
                             </div>
                           )}
 
-                          {currentConfigOptions.map((opt) => (
+                          {other.map((opt) => (
                             <div key={`menu-${opt.id}`} className="composer-menu-config-row">
                               <span className="composer-menu-config-label" title={opt.description || opt.name}>
                                 <ConfigOptionIcon category={opt.category} id={opt.id} size={14} />
@@ -2123,8 +2210,8 @@ export function App() {
                               <span className="tf-pill-control">
                                 <select
                                   className="inline-select"
-                                  value={activeSession ? opt.currentValue : (newConfigValues[opt.id] ?? opt.currentValue)}
-                                  disabled={activeSession !== null && activeSession.status !== 'idle'}
+                                  value={opt.currentValue}
+                                  disabled={configDisabled}
                                   onChange={(e) => handleConfigOptionChange(opt.id, e.target.value)}
                                 >
                                   {opt.options.map((choice) => (
@@ -2145,21 +2232,11 @@ export function App() {
                       locale={locale} onChange={handlePermissionChange}
                     />
 
-                    {showWorkspaceInline && (
-                      <span className="tf-pill-control">
-                        <Folder size={13} />
-                        <select
-                          className="inline-select"
-                          value={newWorkspace}
-                          onChange={(e) => setNewWorkspace(e.target.value)}
-                        >
-                          {workspaces.map((ws) => (
-                            <option key={ws} value={ws}>{basename(ws)}</option>
-                          ))}
-                        </select>
-                        <ChevronDown size={12} className="pill-chevron" />
-                      </span>
-                    )}
+                    <WorkspacePicker
+                      locale={locale} current={activeWorkspace} basename={basename} workspaces={workspaces}
+                      compact={Boolean(activeSession) || toolbarWidth < 660} inSession={Boolean(activeSession)}
+                      disabled={!client || sending} busy={choosingWorkspace} onChoose={chooseWorkspace}
+                    />
                   </div>
 
                   <div className="composer-toolbar-group composer-toolbar-right">
@@ -2191,70 +2268,21 @@ export function App() {
                         <Loader2 size={12} className="spin" />
                         <span>{t(locale, 'loadingModels')}</span>
                       </span>
-                    ) : (
-                      <>
-                        {primaryModelOption && (
-                          <span
-                            key={primaryModelOption.id}
-                            className="tf-pill-control model-pill"
-                            title={primaryModelOption.description || primaryModelOption.name}
-                          >
-                            <ConfigOptionIcon category={primaryModelOption.category} id={primaryModelOption.id} size={13} />
-                            <select
-                              className="inline-select"
-                              value={activeSession ? primaryModelOption.currentValue : (newConfigValues[primaryModelOption.id] ?? primaryModelOption.currentValue)}
-                              disabled={activeSession !== null && activeSession.status !== 'idle'}
-                              onChange={(e) => handleConfigOptionChange(primaryModelOption.id, e.target.value)}
-                            >
-                              {primaryModelOption.options.map((choice) => (
-                                <option key={choice.value} value={choice.value}>{choice.name}</option>
-                              ))}
-                            </select>
-                            <ChevronDown size={12} className="pill-chevron" />
-                          </span>
-                        )}
-                        {inlineSecondaryOptions.map((opt) => (
-                          <span key={opt.id} className="tf-pill-control" title={opt.description || opt.name}>
-                            <ConfigOptionIcon category={opt.category} id={opt.id} size={13} />
-                            <select
-                              className="inline-select"
-                              value={activeSession ? opt.currentValue : (newConfigValues[opt.id] ?? opt.currentValue)}
-                              disabled={activeSession !== null && activeSession.status !== 'idle'}
-                              onChange={(e) => handleConfigOptionChange(opt.id, e.target.value)}
-                            >
-                              {opt.options.map((choice) => (
-                                <option key={choice.value} value={choice.value}>{choice.name}</option>
-                              ))}
-                            </select>
-                            <ChevronDown size={12} className="pill-chevron" />
-                          </span>
-                        ))}
-                      </>
+                    ) : (model || effort || speed) && (
+                      <ModelPicker key={activeSession?.id ?? newAgent} model={model} effort={effort} speed={speed}
+                        locale={locale} disabled={configDisabled} onChange={handleConfigOptionChange} />
                     )}
 
                     {(isRunning || activeSession?.status === 'cancelling') && activeSession && client ? (
-                      <div className="stop-btn-group">
-                        {isRunning && (
-                          <button
-                            className="send-btn"
-                            title={t(locale, 'stop')}
-                            onClick={() => void client.cancelSession(activeSession.id)}
-                          >
-                            <Square size={12} fill="currentColor" />
-                          </button>
-                        )}
-                        <button
-                          className="send-btn force-stop-btn"
-                          title={t(locale, 'forceStop')}
-                          onClick={() => void client.forceStopSession(activeSession.id)}
-                        >
-                          <OctagonX size={14} />
-                        </button>
-                      </div>
+                      <button className="send-btn" disabled={!isRunning}
+                        title={t(locale, isRunning ? 'stop' : 'statusCancelling')}
+                        onClick={() => void client.cancelSession(activeSession.id).catch((err) => setErrorBanner(err.message))}>
+                        {isRunning ? <Square size={12} fill="currentColor" /> : <Loader2 size={14} className="spin" />}
+                      </button>
                     ) : (
                       <button
                         className="send-btn"
-                        disabled={(!draft.trim() && attachments.length === 0) || sending || !client || isReadOnly}
+                        disabled={(!draft.trim() && attachments.length === 0) || sending || choosingWorkspace || configBusy || !client || isReadOnly}
                         title={t(locale, 'send')}
                         onClick={() => void handleSend()}
                       >
@@ -2310,7 +2338,8 @@ export function App() {
                       </button>
                     </div>
                     <div style={{ fontSize: 12, fontWeight: 600 }}>{previewFile.path}</div>
-                    <pre className="code-block">{previewFile.content}</pre>
+                    {client && <MediaFile key={previewFile.path} inspector client={client} workspace={activeWorkspace} path={previewFile.path} locale={locale} />}
+                    {previewFile.content && <pre className="code-block">{previewFile.content}</pre>}
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
@@ -2688,18 +2717,22 @@ export function App() {
           if (client) void refreshSessions(client);
           if (sessionId) {
             setNativeImportOpen(false);
+            setSettingsOpen(false);
             navigateToSession(sessionId);
           }
         }}
       />
 
-      <SettingsModal
-        open={settingsOpen}
+      {settingsOpen && <SettingsPage
+        fonts={fonts}
+        onFontsChange={setFonts}
+        error={errorBanner}
+        onDismissError={() => setErrorBanner(null)}
         themeMode={themeMode}
         localePref={localePref}
         onLocaleChange={setLocalePref}
         onThemeChange={setThemeMode}
-        onImport={() => { setSettingsOpen(false); setNativeImportOpen(true); }}
+        onImport={() => setNativeImportOpen(true)}
         locale={locale}
         deviceName={deviceName}
         corePort={corePort}
@@ -2711,10 +2744,10 @@ export function App() {
         onToggleKeepAwake={() => {
           void window.tokenflyDesktop?.toggleKeepAwake().then(setKeepAwake);
         }}
-        onAddWorkspace={() => void handleAddWorkspace()}
+        onAddWorkspace={() => handleAddWorkspace(true)}
         onRemoveWorkspace={(ws) => void handleRemoveWorkspace(ws)}
         onClose={() => setSettingsOpen(false)}
-      />
+      />}
     </div>
   );
 }

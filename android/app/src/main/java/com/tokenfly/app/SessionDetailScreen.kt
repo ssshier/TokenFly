@@ -254,6 +254,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                     val isLiveTail = isActiveTurn && index == timelineEntries.lastIndex
                     when (entry) {
                         is TimelineEntry.Single -> TimelineRow(
+                            media = MediaContext(model, state.activeDeviceId, state.connection, session.workspace, session.id),
                             item = entry.item,
                             expanded = entry.item.id in expandedSet,
                             isLiveActive = isLiveTail,
@@ -412,6 +413,9 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                         )
                     }
 
+                    state.uploadPercent?.let { percent ->
+                        TextButton(onClick = model::cancelUpload) { Text(tr(R.string.media_upload, percent)) }
+                    }
                     FloatingComposer(
                         session = session,
                         draft = draft,
@@ -821,6 +825,7 @@ private fun formatNoticeText(item: TimelineItem): String {
 
 @Composable
 private fun TimelineRow(
+    media: MediaContext,
     item: TimelineItem,
     expanded: Boolean,
     isLiveActive: Boolean = false,
@@ -828,6 +833,13 @@ private fun TimelineRow(
     onOpenCodePreview: (String, String) -> Unit,
 ) {
     val colors = LocalTokenFlyColors.current
+    val body = if (item.attachments.isEmpty()) item.text else item.text.substringBeforeLast("[附件: ").trimEnd()
+    if (item.attachments.isNotEmpty()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = if (item.kind == "user") Alignment.End else Alignment.Start) {
+            item.attachments.forEach { MediaTile(media, it.name, it) }
+        }
+        if (body.isBlank()) return
+    }
     when (item.kind) {
         "user" -> {
             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -835,7 +847,7 @@ private fun TimelineRow(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     SelectionContainer {
                         Text(
-                            text = sanitizeRenderText(item.text),
+                            text = sanitizeRenderText(body),
                             color = colors.userBubbleText,
                             fontSize = 15.sp,
                             lineHeight = 23.sp,
@@ -880,8 +892,8 @@ private fun TimelineRow(
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                SafeMarkdownText(
-                    rawText = item.text,
+                MediaMarkdown(
+                    media = media, rawText = body,
                     modifier = Modifier.fillMaxWidth(),
                     onOpenCodePreview = onOpenCodePreview,
                 )
@@ -891,7 +903,7 @@ private fun TimelineRow(
                             .padding(top = 4.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                clipboard.setText(AnnotatedString(sanitizeRenderText(item.text)))
+                                clipboard.setText(AnnotatedString(sanitizeRenderText(body)))
                                 copied = true
                             }
                             .padding(horizontal = 6.dp, vertical = 4.dp)

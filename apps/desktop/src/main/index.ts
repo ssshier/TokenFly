@@ -173,7 +173,9 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('dialog:pick-directory', async () => {
     const result = await dialog.showOpenDialog(mainWindow ?? undefined as unknown as BrowserWindow, {
-      properties: ['openDirectory'],
+      properties: process.platform === 'darwin'
+        ? ['openDirectory', 'createDirectory', 'showHiddenFiles', 'treatPackageAsDirectory']
+        : ['openDirectory', 'showHiddenFiles'],
       title: '选择工作区目录',
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);
