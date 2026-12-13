@@ -415,13 +415,6 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
-                    } else if (isActiveTurn) {
-                        Text(
-                            text = tr(R.string.ui_the_agent_is_running_and_the_current_i_4cdddc),
-                            color = colors.muted,
-                            fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        )
                     } else if (!isOnline) {
                         Text(
                             text = tr(R.string.ui_currently_offline_you_can_continue_edi_2a6574),
@@ -754,13 +747,6 @@ private fun IntermediateGroupRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (isLiveActive) {
-                    RunningStatusGlyph(
-                        color = colors.statusRunning,
-                        contentDescription = tr(R.string.ui_running_1f0eb9),
-                        size = 14.dp,
-                    )
-                }
                 Text(headerLabel, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 if (!groupExpanded && latestSummary.isNotEmpty()) {
                     Text(
@@ -829,13 +815,6 @@ private fun IntermediateStepCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (isLiveActive) {
-                    RunningStatusGlyph(
-                        color = colors.statusRunning,
-                        contentDescription = tr(R.string.ui_running_1f0eb9),
-                        size = 14.dp,
-                    )
-                }
                 Text(label, color = colors.statusAccentText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 if (!expanded) {
                     Text(

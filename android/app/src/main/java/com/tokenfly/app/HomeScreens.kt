@@ -1,5 +1,6 @@
 package com.tokenfly.app
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -94,6 +95,7 @@ private data class NewSessionSeed(
 internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
     val colors = LocalTokenFlyColors.current
     var activeTab by remember { mutableStateOf(HomeTab.Active) }
+    var previousTab by remember { mutableStateOf(HomeTab.Active) }
     var filter by remember { mutableStateOf(SessionFilter.All) }
     var selectedAgentFilter by remember { mutableStateOf<String?>(null) }
     var showAgentMenu by remember { mutableStateOf(false) }
@@ -138,8 +140,18 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
         groupSessions(visibleSessions, state.pinnedSessionIds, state.sessionGroupBy)
     }
 
+    fun openDevices() {
+        if (activeTab != HomeTab.Devices) previousTab = activeTab
+        activeTab = HomeTab.Devices
+    }
+
+    BackHandler(enabled = activeTab == HomeTab.Devices) {
+        activeTab = previousTab
+    }
+
     ModalNavigationDrawer(
         drawerState = drawer,
+        gesturesEnabled = activeTab != HomeTab.Devices,
         drawerContent = {
             ModalDrawerSheet(modifier = Modifier.width(300.dp), drawerContainerColor = if (colors.isDark) colors.raisedSurface else colors.canvas) {
                 Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 18.dp)) {
@@ -197,7 +209,11 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         Row(
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
                                 .background(if (activeTab == tab) colors.subtle else Color.Transparent)
-                                .clickable { activeTab = tab; filter = SessionFilter.All; scope.launch { drawer.close() } }
+                                .clickable {
+                                    if (tab == HomeTab.Devices) openDevices() else activeTab = tab
+                                    filter = SessionFilter.All
+                                    scope.launch { drawer.close() }
+                                }
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -287,7 +303,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         state = state,
                         model = model,
                         onRename = { renamingDeviceId = it },
-                        onBackToSessions = { activeTab = HomeTab.Active },
+                        onBackToSessions = { activeTab = previousTab },
                         onAddDevice = { model.startAddDevice() },
                         onSync = { showNativeSync = true; model.discoverNativeSessions(refresh = false) },
                         modifier = Modifier.fillMaxSize(),
@@ -329,7 +345,7 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                             )
                             DeviceEnvPill(
                                 state = state,
-                                onClick = { activeTab = HomeTab.Devices },
+                                onClick = { openDevices() },
                             )
                         }
                     }
@@ -528,72 +544,90 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                     .background(Brush.verticalGradient(listOf(colors.canvas.copy(alpha = 0.90f), colors.canvas.copy(alpha = 0.0f))))
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FloatingIconButton(AppIcons.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
-
-                    Box(modifier = Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                        val currentAgentFilter = selectedAgentFilter
-                        val agentDisplay = if (currentAgentFilter == null) tr(R.string.ui_all_agents_faac9c) else agentLabel(currentAgentFilter)
-                        Row(
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .floatingSurface(CircleShape)
-                                .clickable { showAgentMenu = true }
-                                .testTag("agent_filter_button")
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            if (currentAgentFilter != null) AgentIcon(currentAgentFilter)
-                            Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                            Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
-                        }
-                        TokenFlyPopupMenu(
-                            expanded = showAgentMenu,
-                            onDismissRequest = { showAgentMenu = false },
-                            modifier = Modifier.widthIn(min = 210.dp),
-                        ) {
-                            TokenFlyPopupRow(
-                                title = tr(R.string.ui_all_agents_faac9c),
-                                trailing = if (selectedAgentFilter == null) {
-                                    { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
-                                } else null,
-                                onClick = { selectedAgentFilter = null; showAgentMenu = false },
-                            )
-                            AGENT_IDS.filter { it in state.availableAgents || state.sessions.any { s -> s.agent == it } }.forEach { agentId ->
-                                TokenFlyPopupRow(
-                                    title = agentLabel(agentId),
-                                    leading = { AgentIcon(agentId) },
-                                    trailing = if (selectedAgentFilter == agentId) {
-                                        { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
-                                    } else null,
-                                    onClick = { selectedAgentFilter = agentId; showAgentMenu = false },
-                                )
-                            }
-                        }
-                    }
-
+                if (activeTab == HomeTab.Devices) {
                     Row(
-                        modifier = Modifier
-                            .height(44.dp)
-                            .floatingSurface(CircleShape)
-                            .padding(horizontal = 4.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        IconButton(
-                            onClick = { searchVisible = !searchVisible },
-                            modifier = Modifier.size(40.dp),
+                        BackIconButton(tr(R.string.ui_return_to_session_acd04a), onClick = { activeTab = previousTab })
+                        Text(
+                            text = tr(R.string.pairing_details),
+                            color = colors.ink,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        FloatingIconButton(AppIcons.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
+
+                        Box(modifier = Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                            val currentAgentFilter = selectedAgentFilter
+                            val agentDisplay = if (currentAgentFilter == null) tr(R.string.ui_all_agents_faac9c) else agentLabel(currentAgentFilter)
+                            Row(
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .floatingSurface(CircleShape)
+                                    .clickable { showAgentMenu = true }
+                                    .testTag("agent_filter_button")
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (currentAgentFilter != null) AgentIcon(currentAgentFilter)
+                                Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
+                            }
+                            TokenFlyPopupMenu(
+                                expanded = showAgentMenu,
+                                onDismissRequest = { showAgentMenu = false },
+                                modifier = Modifier.widthIn(min = 210.dp),
+                            ) {
+                                TokenFlyPopupRow(
+                                    title = tr(R.string.ui_all_agents_faac9c),
+                                    trailing = if (selectedAgentFilter == null) {
+                                        { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                                    } else null,
+                                    onClick = { selectedAgentFilter = null; showAgentMenu = false },
+                                )
+                                AGENT_IDS.filter { it in state.availableAgents || state.sessions.any { s -> s.agent == it } }.forEach { agentId ->
+                                    TokenFlyPopupRow(
+                                        title = agentLabel(agentId),
+                                        leading = { AgentIcon(agentId) },
+                                        trailing = if (selectedAgentFilter == agentId) {
+                                            { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                                        } else null,
+                                        onClick = { selectedAgentFilter = agentId; showAgentMenu = false },
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .height(44.dp)
+                                .floatingSurface(CircleShape)
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(
-                                AppIcons.Search,
-                                contentDescription = tr(R.string.ui_search_session_feb955),
-                                tint = if (searchVisible) colors.statusAccentText else colors.ink,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            IconButton(
+                                onClick = { searchVisible = !searchVisible },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    AppIcons.Search,
+                                    contentDescription = tr(R.string.ui_search_session_feb955),
+                                    tint = if (searchVisible) colors.statusAccentText else colors.ink,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -627,49 +661,51 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
             }
 
             // Bottom Floating Composer Pill only (no 3-button bottom bar)
-            val composerEnabled = !state.busy && state.connection == ConnectionStatus.Online
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(colors.canvas.copy(alpha = 0.0f), colors.canvas.copy(alpha = 0.90f))))
-                    .padding(horizontal = 42.dp, vertical = 12.dp),
-            ) {
-                Row(
+            if (activeTab != HomeTab.Devices) {
+                val composerEnabled = !state.busy && state.connection == ConnectionStatus.Online
+                Box(
                     modifier = Modifier
+                        .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(50.dp)
-                        .floatingSurface(CircleShape)
-                        .clickable(enabled = composerEnabled) {
-                            newSessionSeed = NewSessionSeed(agent = selectedAgentFilter)
-                        }
-                        .semantics { contentDescription = tr(R.string.ui_new_session_58e21b) }
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(Brush.verticalGradient(listOf(colors.canvas.copy(alpha = 0.0f), colors.canvas.copy(alpha = 0.90f))))
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
-                    Box(
-                        modifier = Modifier.size(36.dp).clip(CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(AppIcons.Add, contentDescription = null, tint = if (composerEnabled) colors.ink else colors.faint, modifier = Modifier.size(22.dp))
-                    }
-                    val targetName = selectedAgentFilter?.let { agentLabel(it) } ?: "Agent"
-                    Text(
-                        text = tr(R.string.ui_ask_a_question_create_a_new_task_e6e526, targetName),
-                        color = colors.muted,
-                        fontSize = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
-                    )
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (composerEnabled) colors.subtle else colors.canvas),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .floatingSurface(CircleShape)
+                            .clickable(enabled = composerEnabled) {
+                                newSessionSeed = NewSessionSeed(agent = selectedAgentFilter)
+                            }
+                            .semantics { contentDescription = tr(R.string.ui_new_session_58e21b) }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ComposeBoxGlyph(if (composerEnabled) colors.ink else colors.faint)
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(AppIcons.Add, contentDescription = null, tint = if (composerEnabled) colors.ink else colors.faint, modifier = Modifier.size(22.dp))
+                        }
+                        val targetName = selectedAgentFilter?.let { agentLabel(it) } ?: "Agent"
+                        Text(
+                            text = tr(R.string.ui_ask_a_question_create_a_new_task_e6e526, targetName),
+                            color = colors.muted,
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(horizontal = 6.dp),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (composerEnabled) colors.subtle else colors.canvas),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ComposeBoxGlyph(if (composerEnabled) colors.ink else colors.faint)
+                        }
                     }
                 }
             }
@@ -983,13 +1019,15 @@ internal fun DevicesPanel(
     var confirmClearAllData by remember { mutableStateOf(false) }
     Column(modifier = modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Spacer(Modifier.height(if (embedded) 8.dp else 68.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BackIconButton(tr(if (embedded) R.string.ui_return_572cf4 else R.string.ui_return_to_session_acd04a), onBackToSessions)
-            Text(tr(R.string.pairing_details), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        if (embedded) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BackIconButton(tr(R.string.ui_return_572cf4), onBackToSessions)
+                Text(tr(R.string.pairing_details), color = colors.ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         if (state.localDeviceId.isNotBlank()) {
             Column(
@@ -1240,7 +1278,7 @@ internal fun DevicesPanel(
                 }
             }
         }
-        Spacer(Modifier.height(84.dp))
+        Spacer(Modifier.height(24.dp))
     }
     pendingClearCacheDeviceId?.let { targetDeviceId ->
         TokenFlySheetDialog(

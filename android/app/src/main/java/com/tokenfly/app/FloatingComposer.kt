@@ -1,7 +1,6 @@
 package com.tokenfly.app
 
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -314,11 +313,10 @@ internal fun FloatingComposer(
     }
 
     val shape = RoundedCornerShape(if (expanded) 24.dp else 50.dp)
-    val horizontalPad by animateDpAsState(targetValue = if (expanded) 14.dp else 44.dp, label = "composerHorizontalPad")
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = horizontalPad, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .animateContentSize()
             .floatingSurface(shape),
     ) {

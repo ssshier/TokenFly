@@ -84,7 +84,6 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
     var renamingId by remember { mutableStateOf<String?>(null) }
     var qrUri by remember { mutableStateOf("") }
     var registrationToken by remember { mutableStateOf("") }
-    var relayAddress by remember { mutableStateOf(state.configuredRelayUrl) }
     var scanFeedback by remember { mutableStateOf<String?>(null) }
     var cameraError by remember { mutableStateOf<String?>(null) }
     var torchEnabled by remember { mutableStateOf(false) }
@@ -132,7 +131,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
         qrUri = text
         scanFeedback = null
         cameraError = null
-        model.pairAndConnect(text, registrationToken, relayAddress.trim())
+        model.pairAndConnect(text, registrationToken)
     }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -282,16 +281,6 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                     scanFeedback?.let { Text(it, color = colors.errorText, fontSize = 12.sp) }
                 }
 
-                OutlinedTextField(
-                    value = relayAddress,
-                    onValueChange = { relayAddress = it },
-                    label = { Text(tr(R.string.pairing_relay_address)) },
-                    placeholder = { Text(tr(R.string.ui_for_example_relay_example_com_32729b)) },
-                    supportingText = { Text(tr(R.string.pairing_relay_hint)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("connect_relay_domain_input"),
-                )
-
             }
             state.error?.let { error ->
                 ErrorBanner(error)
@@ -307,7 +296,7 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                 }
                 if (qrUri.isNotBlank()) {
                     Button(
-                        onClick = { model.pairAndConnect(qrUri, registrationToken, relayAddress.trim()) },
+                        onClick = { model.pairAndConnect(qrUri, registrationToken) },
                         enabled = !state.pairingRegistrationRequired || registrationToken.matches(Regex("[0-9a-f]{64}")),
                         modifier = Modifier.fillMaxWidth(), shape = CircleShape,
                     ) { Text(tr(R.string.ui_reconnect_and_pair_05612b)) }

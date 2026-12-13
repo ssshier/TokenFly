@@ -185,6 +185,8 @@ class UiRenderingTest {
         composeRule.onNodeWithText("设置").assertIsDisplayed()
         composeRule.onNodeWithText("设备").performClick()
         composeRule.onNodeWithText("当前连接").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("打开导航").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("返回会话").performClick()
         composeRule.onAllNodesWithContentDescription("新建会话")[0].performClick()
         composeRule.onNodeWithText("创建会话").assertIsDisplayed()
         composeRule.onNodeWithTag("new_session_permission_selector").performScrollTo().performClick()
@@ -511,7 +513,7 @@ class UiRenderingTest {
 
         composeRule.onNodeWithTag("qr_scan_panel").assertIsDisplayed()
         composeRule.onNodeWithTag("pick_qr_image_button").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("connect_relay_domain_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("connect_relay_domain_input").assertDoesNotExist()
         composeRule.onNodeWithTag("manual_qr_uri_input").assertDoesNotExist()
         composeRule.onNodeWithTag("development_connection_button").performScrollTo().performClick()
         composeRule.onNodeWithTag("development_connection_screen").assertIsDisplayed()

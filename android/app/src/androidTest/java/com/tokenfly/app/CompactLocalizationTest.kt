@@ -58,8 +58,7 @@ class CompactLocalizationTest {
 
         composeRule.onNodeWithTag("pick_qr_image_button").performScrollTo().assertIsDisplayed()
         assertTextFits(tr(R.string.ui_select_a_qr_code_picture_from_the_albu_934e87), "pick_qr_image_button")
-        composeRule.onNodeWithTag("connect_relay_domain_input").performScrollTo().assertIsDisplayed()
-        assertTextFits(tr(R.string.pairing_relay_address), "connect_relay_domain_input")
+        composeRule.onNodeWithTag("connect_relay_domain_input").assertDoesNotExist()
 
         composeRule.runOnIdle { state = AppState(error = "Registration required", pairingRegistrationRequired = true) }
         composeRule.onNodeWithTag("pairing_registration_token").performScrollTo().assertIsDisplayed()
