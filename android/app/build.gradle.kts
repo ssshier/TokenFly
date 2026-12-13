@@ -1,9 +1,13 @@
+import groovy.json.JsonSlurper
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val packageJson = providers.fileContents(rootProject.layout.projectDirectory.file("../package.json")).asText
+val tokenFlyVersion = (JsonSlurper().parseText(packageJson.get()) as Map<*, *>)["version"] as String
 
 android {
     namespace = "com.tokenfly.app"
@@ -13,7 +17,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0-dev"
+        versionName = tokenFlyVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures {

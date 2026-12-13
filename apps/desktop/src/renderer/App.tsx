@@ -42,6 +42,7 @@ import {
 import { AGENT_IDS } from '../../../../packages/protocol/src/agents';
 import lightLogo from './assets/tokenfly-icon.svg';
 import darkLogo from './assets/tokenfly-icon-dark.svg';
+import { groupTimeline, noticeText, turnActivity, turnLabel } from './turns';
 import { TokenFlyApiClient } from './api';
 import { DiffViewer } from './components/DiffViewer';
 import { MediaFile, imagePath } from './components/MediaFile';
@@ -156,10 +157,6 @@ function AttachmentIcon({ file }: { file: File }) {
   return uri ? <img alt={file.name} src={uri} /> : <Paperclip size={11} />;
 }
 
-type TimelineBlock =
-  | { type: 'item'; item: TimelineItem }
-  | { type: 'tools'; id: string; items: TimelineItem[] };
-
 const SLASH_COMMANDS = [
   { cmd: '/review', prompt: 'Review the current uncommitted git diff and point out bugs, risks, and improvements.' },
   { cmd: '/fix', prompt: 'Investigate and fix the current error or failing test with minimal changes.' },
@@ -174,23 +171,6 @@ function mergeTimelineItems(existing: TimelineItem[], incoming: TimelineItem[]):
   for (const item of existing) byId.set(item.id, item);
   for (const item of incoming) byId.set(item.id, item);
   return [...byId.values()].sort((a, b) => (a.sequence - b.sequence) || a.id.localeCompare(b.id));
-}
-
-function groupTimeline(items: TimelineItem[]): TimelineBlock[] {
-  const blocks: TimelineBlock[] = [];
-  for (const item of items) {
-    if (item.kind === 'tool' || item.kind === 'thought') {
-      const prev = blocks[blocks.length - 1];
-      if (prev && prev.type === 'tools') {
-        prev.items.push(item);
-      } else {
-        blocks.push({ type: 'tools', id: item.id, items: [item] });
-      }
-    } else {
-      blocks.push({ type: 'item', item });
-    }
-  }
-  return blocks;
 }
 
 export function App() {
@@ -618,7 +598,7 @@ export function App() {
     if (isNearBottomRef.current) {
       timelineEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [activeSession?.timeline.length, activeSession?.approvals.length]);
+  }, [activeSession?.timeline.length, activeSession?.approvals.length, activeSession?.status]);
 
   // Sync desktop tray status summary (active sessions, pending approvals, online mobiles)
   useEffect(() => {
@@ -1310,6 +1290,7 @@ export function App() {
     }
   };
 
+  const timelineBlocks = useMemo(() => groupTimeline(activeSession?.timeline ?? []), [activeSession?.timeline]);
   if (bootError) {
     return (
       <div className="empty-state" style={{ height: '100vh' }}>
@@ -1357,10 +1338,17 @@ export function App() {
       setNewConfigValues((prev) => ({ ...prev, [optionId]: nextVal }));
     }
   };
-  const timelineBlocks = activeSession ? groupTimeline(activeSession.timeline) : [];
+  const activity = client && activeSession && turnActivity(activeSession);
+  const renderReply = (item: TimelineItem) => (
+    <>
+      <MarkdownMessage text={messageBody(item)} renderImage={showImage} onOpenFilePath={handleOpenInspectorFile} />
+      {showAttachments(item)}
+    </>
+  );
   const minimapEntries: MinimapEntry[] = timelineBlocks.map((block) => (
     block.type === 'tools'
-      ? { id: block.id, kind: 'tools', preview: `${t(locale, 'stepsCount')} (${block.items.length})` }
+      ? { id: block.id, kind: 'tools', preview: block.durationMs === undefined
+          ? `${t(locale, 'stepsCount')} (${block.items.length})` : turnLabel(locale, block.durationMs) }
       : {
           id: block.item.id,
           kind: block.item.kind === 'user' ? 'user' : block.item.kind === 'notice' ? 'notice' : 'assistant',
@@ -1822,28 +1810,30 @@ export function App() {
                       const expanded = expandedToolGroups[block.id] ?? false;
                       const hasThought = block.items.some((entry) => entry.kind === 'thought');
                       const hasTool = block.items.some((entry) => entry.kind === 'tool');
-                      const groupLabel = hasThought && !hasTool
-                        ? t(locale, 'thoughtSteps')
-                        : hasThought && hasTool
-                          ? t(locale, 'thoughtSteps')
-                          : t(locale, 'stepsCount');
+                      const timed = block.durationMs !== undefined;
+                      const groupLabel = block.durationMs !== undefined
+                        ? turnLabel(locale, block.durationMs)
+                        : `${t(locale, hasThought ? 'thoughtSteps' : 'stepsCount')} (${block.items.length})`;
                       return (
                         <div
                           key={block.id}
                           ref={(el) => { if (el) blockRefs.current.set(blockId, el); else blockRefs.current.delete(blockId); }}
-                          className="tool-group"
+                          className={timed ? 'tool-group turn-summary' : 'tool-group'}
                         >
-                          <button
+                          {block.items.length === 0 ? <span>{groupLabel}</span> : <button
                             className="tool-group-toggle"
+                            aria-expanded={expanded}
                             onClick={() => setExpandedToolGroups((prev) => ({ ...prev, [block.id]: !expanded }))}
                           >
-                            {hasThought && !hasTool ? <Sparkles size={13} /> : <Terminal size={13} />}
-                            <span>{groupLabel} ({block.items.length})</span>
+                            {!timed && (hasThought && !hasTool ? <Sparkles size={13} /> : <Terminal size={13} />)}
+                            <span>{groupLabel}</span>
                             {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                          </button>
+                          </button>}
                           {expanded && (
                             <div className="tool-group-list">
-                              {block.items.map((entry) => (
+                              {block.items.map((entry) => entry.kind === 'assistant' ? (
+                                <div key={entry.id} className="timeline-assistant">{renderReply(entry)}</div>
+                              ) : (
                                 <div
                                   key={entry.id}
                                   className={`tool-item ${entry.kind === 'thought' ? 'thought' : ''}`}
@@ -1879,7 +1869,7 @@ export function App() {
                           ref={(el) => { if (el) blockRefs.current.set(blockId, el); else blockRefs.current.delete(blockId); }}
                           className="timeline-notice"
                         >
-                          · {item.text}
+                        · {noticeText(locale, item)}
                         </div>
                       );
                     }
@@ -1889,16 +1879,16 @@ export function App() {
                         ref={(el) => { if (el) blockRefs.current.set(blockId, el); else blockRefs.current.delete(blockId); }}
                         className="timeline-assistant"
                       >
-                        <MarkdownMessage
-                          text={messageBody(item)}
-                          renderImage={showImage}
-                          onOpenFilePath={handleOpenInspectorFile}
-                        />
-                        {showAttachments(item)}
+                        {renderReply(item)}
                       </div>
                     );
                   })}
 
+                  {activity && (
+                    <div className="turn-activity" role="status">
+                      <span>{t(locale, activity)}</span>
+                    </div>
+                  )}
                   {activeSession.canAttemptResume && client && (
                     <div>
                       <button

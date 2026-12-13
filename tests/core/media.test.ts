@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import { readMedia, Uploads } from '../../packages/core/src/media.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import { EncryptedStore } from '../../packages/storage/src/encrypted-store.ts';
+import { closeAndRemove } from '../fixtures/close-session.ts';
 
 function scratch(t: TestContext) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tf-media-')));
@@ -22,10 +23,18 @@ test('media reads reject traversal, symlinks, spoofed types and stale versions',
   const path = '中文.png';
   const image = await sharp({ create: { width: 720, height: 1400, channels: 3, background: 'blue' } }).png().toBuffer();
   writeFileSync(join(root, path), image);
-  symlinkSync(join(root, path), join(root, 'linked.png'));
+  // Windows directory junctions exercise link traversal without symlink privileges.
+  const windows = process.platform === 'win32';
+  if (windows) {
+    const outside = scratch(t);
+    writeFileSync(join(outside, path), image);
+    symlinkSync(outside, join(root, 'linked'), 'junction');
+  } else {
+    symlinkSync(join(root, path), join(root, 'linked.png'));
+  }
   const read = (p: string) => readMedia(root, 'workspace.thumbnail', { path: p });
   await assert.rejects(read('../outside.png'));
-  await assert.rejects(read('linked.png'));
+  await assert.rejects(read(windows ? 'linked/' + path : 'linked.png'));
   const thumb = await read(join(root, path));
   assert.ok('dataBase64' in thumb);
   const metadata = await sharp(Buffer.from(thumb.dataBase64, 'base64')).metadata();
@@ -68,21 +77,21 @@ test('uploads bind device and session, validate offset, digest and cleanup', t =
   assert.equal(a.sha256, b.sha256);
   const outside = scratch(t);
   const linked = scratch(t);
-  symlinkSync(outside, join(linked, '.tokenfly-uploads'));
+  symlinkSync(outside, join(linked, '.tokenfly-uploads'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.throws(() => uploads.save(linked, 'bad.txt', 'text/plain', part, 'upload'));
   assert.deepEqual(readdirSync(outside), []);
   uploads.close();
 });
 
 test('large images retain original bytes, echo a bounded ACP image and survive encrypted storage reload', async t => {
-  const root = scratch(t);
-  const data = scratch(t);
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tf-media-')));
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'tf-data-')));
   const key = randomBytes(32);
   const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
   const create = () => new SessionManager({ workspace: root, store: new EncryptedStore(data, key),
     commands: { codex: { command: process.execPath, args: [fixture] } } });
   let manager = create();
-  t.after(() => manager.close());
+  t.after(() => closeAndRemove(manager, data, root));
   const { id } = await manager.create('codex');
   const image = await sharp(randomBytes(1200 * 1200 * 3), { raw: { width: 1200, height: 1200, channels: 3 } }).png().toBuffer();
   assert.ok(image.length > 4 * 1024 * 1024);
@@ -102,6 +111,7 @@ test('large images retain original bytes, echo a bounded ACP image and survive e
   const timeline = manager.get(id).timeline;
   assert.equal(timeline[0].attachments?.[0].sha256, sha256);
   const reply = timeline.find(i => i.kind === 'assistant')?.attachments?.[0];
+  assert.equal(timeline.at(-1)?.params?.answerSequence, String(timeline.find(i => i.kind === 'assistant')?.sequence));
   assert.ok(reply && reply.size <= 2 * 1024 * 1024);
   assert.ok(JSON.stringify(timeline).length < 4096);
   manager.close();

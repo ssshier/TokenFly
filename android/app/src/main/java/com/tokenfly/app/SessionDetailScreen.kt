@@ -89,7 +89,8 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     var previewCode by remember(session.id) { mutableStateOf<Pair<String, String>?>(null) }
     var editingConfig by remember(session.id) { mutableStateOf<SessionConfigOption?>(null) }
 
-    val timelineEntries = remember(session.timeline) { groupTimelineItems(session.timeline) }
+    val expandedSet = state.expandedItems[session.id].orEmpty()
+    val timelineEntries = remember(session.timeline, expandedSet) { groupTimelineItems(session.timeline, expandedSet) }
     val savedAnchor = state.readingAnchors[session.id]
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = savedAnchor?.first ?: if (timelineEntries.isNotEmpty()) timelineEntries.size + 1 else 0,
@@ -168,7 +169,6 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     val unreadCount = (session.timeline.size - seenCount).coerceAtLeast(0)
     val draft = state.drafts[session.id].orEmpty()
     val attachments = state.attachments[session.id].orEmpty()
-    val expandedSet = state.expandedItems[session.id].orEmpty()
     val isOnline = state.connection == ConnectionStatus.Online
     val isActiveTurn = session.status in setOf("dispatching", "running", "waiting_approval", "cancelling")
 
@@ -251,8 +251,11 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                     }
                 }
                 itemsIndexed(timelineEntries, key = { _, entry -> entry.key }) { index, entry ->
-                    val isLiveTail = isActiveTurn && index == timelineEntries.lastIndex
+                    val isLiveTail = isOnline && isActiveTurn && index == timelineEntries.lastIndex
                     when (entry) {
+                        is TimelineEntry.Turn -> TurnSummary(entry, entry.key in expandedSet) {
+                            model.toggleExpandedItem(session.id, entry.key)
+                        }
                         is TimelineEntry.Single -> TimelineRow(
                             media = MediaContext(model, state.activeDeviceId, state.connection, session.workspace, session.id),
                             item = entry.item,
@@ -269,6 +272,21 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                             onToggleGroup = { model.toggleExpandedItem(session.id, entry.key) },
                             onToggleItem = { itemId -> model.toggleExpandedItem(session.id, itemId) },
                         )
+                    }
+                }
+                if (isOnline && isActiveTurn && timelineEntries.isNotEmpty()) {
+                    item(key = "turn-activity") {
+                        val label = turnActivity(session)
+                        Row(
+                            Modifier.padding(horizontal = 16.dp).testTag("turn_activity"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (session.status != "waiting_approval") {
+                                RunningStatusGlyph(color = colors.muted, contentDescription = label, size = 12.dp)
+                            }
+                            Text(label, color = colors.muted, fontSize = 13.sp)
+                        }
                     }
                 }
                 item(key = "footer-spacer") { Spacer(Modifier.height(10.dp)) }
@@ -605,39 +623,90 @@ private fun SessionFloatingHeader(
     }
 }
 
-private sealed interface TimelineEntry {
+internal sealed interface TimelineEntry {
     val key: String
     data class Single(val item: TimelineItem) : TimelineEntry {
         override val key: String get() = item.id
     }
     data class IntermediateGroup(override val key: String, val items: List<TimelineItem>) : TimelineEntry
+    data class Turn(override val key: String, val durationMs: Long, val hasSteps: Boolean) : TimelineEntry
 }
 
 private fun isIntermediateKind(kind: String): Boolean = kind == "thought" || kind == "tool"
 
-private fun groupTimelineItems(timeline: List<TimelineItem>): List<TimelineEntry> {
-    if (timeline.isEmpty()) return emptyList()
+internal fun groupTimelineItems(timeline: List<TimelineItem>, expanded: Set<String>): List<TimelineEntry> {
     val entries = mutableListOf<TimelineEntry>()
     var i = 0
-    while (i < timeline.size) {
-        val current = timeline[i]
-        if (!isIntermediateKind(current.kind)) {
-            entries.add(TimelineEntry.Single(current))
-            i++
-            continue
-        }
-        val start = i
-        while (i < timeline.size && isIntermediateKind(timeline[i].kind)) {
-            i++
-        }
-        val run = timeline.subList(start, i)
-        if (run.size == 1) {
-            entries.add(TimelineEntry.Single(run.first()))
-        } else {
-            entries.add(TimelineEntry.IntermediateGroup(key = "intermediate:${run.first().id}", items = run))
+    fun appendUntil(end: Int) {
+        while (i < end) {
+            val start = i++
+            val first = timeline[start]
+            if (isIntermediateKind(first.kind)) {
+                while (i < end && isIntermediateKind(timeline[i].kind)) i++
+            }
+            entries += if (i == start + 1) TimelineEntry.Single(first)
+                else TimelineEntry.IntermediateGroup("intermediate:${first.id}", timeline.subList(start, i))
         }
     }
+    timeline.forEachIndexed { index, end ->
+        if (end.code != "turn.end") return@forEachIndexed
+        val duration = end.params["durationMs"]?.toLongOrNull() ?: return@forEachIndexed
+        val prompt = end.params["promptSequence"]?.toLongOrNull() ?: return@forEachIndexed
+        val answer = end.params["answerSequence"]?.toLongOrNull() ?: return@forEachIndexed
+        if (duration < 0 || prompt <= 0 || answer <= prompt || answer > end.sequence) return@forEachIndexed
+        var start = index
+        while (start > i && timeline[start - 1].sequence > prompt && timeline[start - 1].kind != "user") start--
+        appendUntil(start)
+        while (i < index && timeline[i].sequence < answer) i++
+        entries += TimelineEntry.Turn(end.id, duration, i > start)
+        if (end.id in expanded) {
+            for (step in start until i) entries += TimelineEntry.Single(timeline[step])
+        }
+        appendUntil(index)
+        i++ // The elapsed label replaces the completion notice.
+    }
+    appendUntil(timeline.size)
     return entries
+}
+
+internal fun turnActivity(session: Session): String {
+    if (session.status != "running") return statusLabel(session.status)
+    val last = session.timeline.lastOrNull()
+    return when {
+        last?.kind == "thought" -> tr(R.string.turn_thinking)
+        last?.kind == "tool" && last.params["status"] !in setOf("completed", "failed", "cancelled") -> tr(R.string.turn_tool)
+        else -> tr(R.string.turn_working)
+    }
+}
+
+internal fun turnLabel(durationMs: Long): String {
+    if (durationMs < 1000) return tr(R.string.turn_under_second)
+    val seconds = durationMs / 1000
+    val duration = buildList {
+        if (seconds >= 3600) add(tr(R.string.turn_hour, seconds / 3600))
+        if (seconds >= 60) add(tr(R.string.turn_minute, seconds / 60 % 60))
+        add(tr(R.string.turn_second, seconds % 60))
+    }
+    return tr(R.string.turn_duration, duration.joinToString(" "))
+}
+
+@Composable
+private fun TurnSummary(turn: TimelineEntry.Turn, expanded: Boolean, toggle: () -> Unit) {
+    val colors = LocalTokenFlyColors.current
+    Row(
+        Modifier.padding(horizontal = 16.dp).testTag("turn_summary")
+            .then(if (turn.hasSteps) Modifier.clickable(onClick = toggle) else Modifier)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(turnLabel(turn.durationMs), color = colors.muted, fontSize = 13.sp)
+        if (turn.hasSteps) Icon(
+            imageVector = if (expanded) AppIcons.ChevronDown else AppIcons.ChevronRight,
+            contentDescription = if (expanded) tr(R.string.ui_close_afd4b7) else tr(R.string.ui_expand_00bd39),
+            tint = colors.muted, modifier = Modifier.size(14.dp),
+        )
+    }
 }
 
 @Composable

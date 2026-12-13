@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { Readable, Writable } from 'node:stream';
 import * as acp from '@agentclientprotocol/sdk';
 import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
+import { TOKENFLY_VERSION } from '../../protocol/src/version.ts';
 
 type RpcId = number | string;
 type PermissionResult = acp.RequestPermissionResponse;
@@ -88,7 +89,7 @@ export class AcpClient extends EventEmitter {
     return this.request('initialize', {
       protocolVersion: 1,
       clientCapabilities: {},
-      clientInfo: { name: 'tokenfly', title: 'TokenFly', version: '0.1.0' },
+      clientInfo: { name: 'tokenfly', title: 'TokenFly', version: TOKENFLY_VERSION },
     }, 30_000);
   }
 

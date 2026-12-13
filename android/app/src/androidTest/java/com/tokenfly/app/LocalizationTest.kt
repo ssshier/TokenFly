@@ -44,4 +44,15 @@ class LocalizationTest {
         assertEquals("2分前", resourcesFor("ja").getQuantityString(R.plurals.minutes_ago, 2, 2))
         assertEquals("2분 전", resourcesFor("ko").getQuantityString(R.plurals.minutes_ago, 2, 2))
     }
+
+    @Test fun turnDurationsUseTheAppLanguage() {
+        for ((tag, expected) in mapOf(
+            "en" to "Worked for 2m 22s", "zh-CN" to "已工作 2 分 22 秒",
+            "ja" to "作業時間 2分 22秒", "ko" to "작업 시간 2분 22초",
+        )) {
+            val res = resourcesFor(tag)
+            val duration = res.getString(R.string.turn_minute, 2L) + " " + res.getString(R.string.turn_second, 22L)
+            assertEquals(expected, res.getString(R.string.turn_duration, duration))
+        }
+    }
 }

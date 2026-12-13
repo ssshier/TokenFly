@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveExternalAgentCommand } from '../../packages/core/src/agent-cli.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
+import { closeAndRemove } from '../fixtures/close-session.ts';
 
 const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
 
@@ -13,7 +14,7 @@ async function setup(t: import('node:test').TestContext): Promise<SessionManager
   const directory = await mkdtemp(join(tmpdir(), 'tokenfly-test-'));
   const command = { command: process.execPath, args: [fixture] };
   const manager = new SessionManager({ workspace: directory, commands: { codex: command, opencode: command }, env: { ...process.env, TOKENFLY_DATA_KEY: 'private-key' } });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   return manager;
 }
 
@@ -62,13 +63,14 @@ test('only an explicit cancellation stops the active turn', async (t) => {
   manager.cancel(session.id);
   await until(() => manager.get(session.id).status === 'idle');
   assert.equal(manager.get(session.id).timeline.at(-1)?.code, 'turn.cancelled');
+  assert.ok(Number(manager.get(session.id).timeline.at(-1)?.params?.durationMs) >= 0);
   assert.equal(manager.get(session.id).timeline.at(-1)?.text, 'Task cancelled');
 });
 
 test('closing an idle session releases a slot and supports explicit history loading', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'tokenfly-slots-'));
   const manager = new SessionManager({ workspace: directory, commands: { codex: { command: process.execPath, args: [fixture, 'support-load'] } } });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   const first = await manager.create('codex');
   const second = await manager.create('codex');
   await assert.rejects(manager.create('codex'), /limit reached/);
@@ -126,7 +128,7 @@ test('OpenCode honors OPENCODE_BIN and forwards provider configuration without T
       TOKENFLY_RELAY_ADMIN_TOKEN: 'fixture-private-token',
     },
   });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   const session = await manager.create('opencode');
   manager.prompt(session.id, 'operation_provider_001', 'provider-env');
   await until(() => manager.get(session.id).status === 'idle');
@@ -143,7 +145,7 @@ for (const mode of ['legacy-model', 'legacy-model-invalid']) {
   test(`falls back to session/set_model for ${mode}`, async (t) => {
     const directory = await mkdtemp(join(tmpdir(), 'tokenfly-opencode-model-'));
     const manager = new SessionManager({ workspace: directory, commands: { opencode: { command: process.execPath, args: [fixture, mode] } } });
-    t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+    t.after(() => closeAndRemove(manager, directory));
     const session = await manager.create('opencode');
     const updated = await manager.setConfigOption(session.id, 'model', 'model-b');
     assert.equal(updated.configOptions?.find((option) => option.id === 'model')?.currentValue, 'model-b');
@@ -178,7 +180,7 @@ test('cancelling a turn with an open permission request clears that approval', a
 test('an unresponsive cancellation can be force-stopped without replaying the operation', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'tokenfly-stuck-'));
   const manager = new SessionManager({ workspace: directory, commands: { codex: { command: process.execPath, args: [fixture, 'ignore-term'] } } });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   const session = await manager.create('codex');
   const sent = manager.prompt(session.id, 'operation_stuck', 'wait');
   await until(() => manager.get(session.id).status === 'running');
@@ -194,7 +196,7 @@ test('an unresponsive cancellation can be force-stopped without replaying the op
 test('a lost session creation result remains unknown and is not repeated', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'tokenfly-create-'));
   const manager = new SessionManager({ workspace: directory, commands: { codex: { command: process.execPath, args: [fixture, 'die-on-new'] } } });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   const first = await manager.create('codex', 'create_unknown');
   assert.equal(first.status, 'unknown');
   assert.equal((await manager.create('codex', 'create_unknown')).id, first.id);
@@ -219,7 +221,7 @@ test('autoParkIdle frees the oldest idle slot and allows retrying pre-dispatch f
     autoParkIdle: true,
     commands: { codex: cmd, pi: cmd, opencode: cmd },
   });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   const first = await manager.create('opencode');
   const second = await manager.create('codex');
   // Creating a 3rd session automatically parks the oldest idle session instead of failing.
@@ -269,7 +271,7 @@ test('default codex and pi commands resolve workspace adapters without relying o
     workspace: directory,
     env: { ...process.env, PATH: '/usr/bin:/bin' },
   });
-  t.after(async () => { manager.close(); await rm(directory, { recursive: true, force: true }); });
+  t.after(() => closeAndRemove(manager, directory));
   const codexOpts = await manager.probeAgentOptions('codex', directory, true);
   const piOpts = await manager.probeAgentOptions('pi', directory, true);
   assert.ok(codexOpts.length > 0);

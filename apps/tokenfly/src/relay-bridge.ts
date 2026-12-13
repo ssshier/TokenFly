@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import WebSocket from 'ws';
 import type { AgentKind, PermissionMode, PromptAttachment, SessionManager } from '../../../packages/core/src/sessions.ts';
 import { AGENT_IDS } from '../../../packages/protocol/src/agents.ts';
+import { TOKENFLY_VERSION } from '../../../packages/protocol/src/version.ts';
 import {
   PairingConfirmationError,
   PairingManager,
@@ -147,7 +148,7 @@ export class RemoteRpcDispatcher {
       case 'system.hello':
         return {
           protocolVersion: REMOTE_PROTOCOL_VERSION,
-          daemonVersion: '0.1.0-dev',
+          daemonVersion: TOKENFLY_VERSION,
           deviceId: this.deviceId,
           deviceName: hostname(),
           workspace: this.manager.workspace,

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { closeAndRemove } from '../fixtures/close-session.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,9 +23,47 @@ async function waitUntil(fn: () => boolean, timeoutMs = 4000): Promise<void> {
   }
 }
 
+test('turn timing survives delta sync, pagination, encrypted restart and matching ACP history', async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-turn-')));
+  const key = randomBytes(32);
+  let clock = 1_800_000_000_000;
+  const open = () => new SessionManager({
+    workspace: dir, store: new EncryptedStore(dir, key), now: () => clock,
+    commands: { codex: { command: process.execPath, args: [fixture, 'support-load'] } },
+  });
+  let manager = open();
+  t.after(() => closeAndRemove(manager, dir));
+  const session = await manager.create('codex');
+  const startedAt = clock;
+  const { runId } = manager.prompt(session.id, 'timed-operation', '之前的问题');
+  const afterRevision = manager.get(session.id).revision;
+  clock += 142_000;
+  await waitUntil(() => manager.get(session.id).status === 'idle');
+  const delta = manager.syncSession(session.id, { knownEpoch: session.projectionEpoch, afterRevision });
+  assert.equal(delta.mode, 'delta');
+  const end = delta.items.at(-1)!;
+  assert.equal(end.code, 'turn.end');
+  assert.deepEqual(end.params, {
+    runId, startedAt: String(startedAt), endedAt: String(clock), durationMs: '142000',
+    promptSequence: String(afterRevision), answerSequence: String(delta.items[0].sequence),
+  });
+  assert.deepEqual(manager.syncSession(session.id, { pageSize: 1 }).items, [end]);
+  manager.close();
+  manager = open();
+  assert.deepEqual(manager.get(session.id).timeline.at(-1), end);
+  assert.deepEqual((await manager.resume(session.id)).timeline.at(-1), end);
+  manager.prompt(session.id, 'timed-operation-2', 'steps');
+  clock -= 100;
+  await waitUntil(() => manager.get(session.id).status === 'idle');
+  const timeline = manager.get(session.id).timeline;
+  assert.equal(timeline.at(-1)?.params?.durationMs, '0');
+  assert.equal(timeline.at(-1)?.params?.answerSequence, String(timeline.at(-2)?.sequence));
+  assert.equal(timeline.at(-3)?.params?.status, 'completed');
+  assert.equal(timeline.filter(item => item.code === 'turn.end').length, 2);
+});
+
 test('prunes sessions older than 30 days on load/sync while preserving active or recent sessions', async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-sync-retention-')));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const key = randomBytes(32);
   let now = 1_800_000_000_000;
 
@@ -76,7 +116,7 @@ test('prunes sessions older than 30 days on load/sync while preserving active or
     retentionDays: 30,
     now: () => now,
   });
-  t.after(() => manager.close());
+  t.after(() => closeAndRemove(manager, dir));
 
   const initialList = manager.getSyncList(0);
   assert.deepEqual(
@@ -95,12 +135,11 @@ test('prunes sessions older than 30 days on load/sync while preserving active or
 
 test('supports incremental delta sync, paged older history, and delete tombstones', async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-sync-delta-')));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const manager = new SessionManager({
     workspace: dir,
     commands: { codex: { command: process.execPath, args: [fixture] } },
   });
-  t.after(() => manager.close());
+  t.after(() => closeAndRemove(manager, dir));
 
   const dispatcher = new RemoteRpcDispatcher(manager, 'b'.repeat(32));
   const call = async (method: string, params: Record<string, unknown> = {}) => {
@@ -171,7 +210,6 @@ test('supports incremental delta sync, paged older history, and delete tombstone
 
 test('discovers and imports only native sessions active within 30 days in registered workspaces', async (t) => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-sync-native-')));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const manager = new SessionManager({
     workspace: dir,
     commands: {
@@ -181,7 +219,7 @@ test('discovers and imports only native sessions active within 30 days in regist
       omp: { command: process.execPath, args: [fixture] },
     },
   });
-  t.after(() => manager.close());
+  t.after(() => closeAndRemove(manager, dir));
 
   const dispatcher = new RemoteRpcDispatcher(manager, 'c'.repeat(32));
   const call = async (method: string, params: Record<string, unknown> = {}) => {
@@ -236,10 +274,6 @@ test('discovers and imports only native sessions active within 30 days in regist
 test('supports one-click batch import of recent native sessions without exceeding maxSessions', async (t) => {
   const dirA = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-batch-a-')));
   const dirB = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-batch-b-')));
-  t.after(() => {
-    rmSync(dirA, { recursive: true, force: true });
-    rmSync(dirB, { recursive: true, force: true });
-  });
   // Intentionally set maxSessions=1 while importing from 2 workspaces across multiple agents.
   const manager = new SessionManager({
     workspace: dirA,
@@ -252,7 +286,7 @@ test('supports one-click batch import of recent native sessions without exceedin
       omp: { command: process.execPath, args: [fixture] },
     },
   });
-  t.after(() => manager.close());
+  t.after(() => closeAndRemove(manager, dirA, dirB));
 
   const dispatcher = new RemoteRpcDispatcher(manager, 'd'.repeat(32));
   const call = async (method: string, params: Record<string, unknown> = {}) => {
@@ -262,6 +296,8 @@ test('supports one-click batch import of recent native sessions without exceedin
 
   const hello = await call('system.hello');
   assert.equal(hello.ok, true);
+  const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url), 'utf8'));
+  assert.equal((hello.result as { daemonVersion: string }).daemonVersion, manifest.version);
   assert.ok(typeof (hello.result as { deviceName?: string }).deviceName === 'string' && (hello.result as { deviceName: string }).deviceName.length > 0);
 
   const batch1 = await call('sessions.importAllNative', { refresh: true });

@@ -110,9 +110,12 @@ input.on('line', (line) => {
       const text = '![sample](sample.png)\n\n# Fixture heading\n\n| Name | Value |\n| --- | --- |\n| example | 42 |\n\n`src/file.ts`\n\n```ts\nconst answer = 42;\n```';
       send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } });
       send({ id: promptId, result: { stopReason: 'end_turn' } });
-    } else if (activeText === 'steps') {
+    } else if (activeText === 'steps' || activeText === 'thinking') {
+      send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixture progress' } } } });
       send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Fixture thought' } } } });
+      if (activeText === 'thinking') return;
       send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'tool_call', toolCallId: 'fixture-tool', title: 'Fixture tool', kind: 'read', status: 'completed' } } });
+      send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Fixture final answer' } } } });
       send({ id: promptId, result: { stopReason: 'end_turn' } });
     } else if (activeText === 'approval') {
       send({ method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '正在检查' } } } });
@@ -125,7 +128,8 @@ input.on('line', (line) => {
       }
       send({ id: promptId, result: { stopReason: 'end_turn' } });
     } else {
-      const text = activeText === 'envcheck' ? (process.env.TOKENFLY_DATA_KEY ?? 'not-forwarded')
+      const text = activeText === '之前的问题' ? '之前的回答'
+        : activeText === 'envcheck' ? (process.env.TOKENFLY_DATA_KEY ?? 'not-forwarded')
         : activeText === 'provider-env' ? JSON.stringify({ anthropic: process.env.ANTHROPIC_API_KEY, openaiBase: process.env.OPENAI_BASE_URL, awsRegion: process.env.AWS_REGION, privateToken: process.env.TOKENFLY_RELAY_ADMIN_TOKEN ?? null })
           : activeText === 'modelcheck' ? configOptions[0].currentValue : '你好，完成。';
       const frame = Buffer.from(`${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'fixture-session', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } })}\n`);

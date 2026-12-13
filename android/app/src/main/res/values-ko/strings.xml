@@ -1,4 +1,12 @@
 <resources>
+    <string name="turn_under_second">작업 시간 1초 미만</string>
+    <string name="turn_thinking">생각 중</string>
+    <string name="turn_tool">도구 사용 중</string>
+    <string name="turn_working">처리 중</string>
+    <string name="turn_duration">작업 시간 %1$s</string>
+    <string name="turn_hour">%1$d시간</string>
+    <string name="turn_minute">%1$d분</string>
+    <string name="turn_second">%1$d초</string>
     <string name="language_title">언어</string>
     <string name="language_system">시스템 설정 따르기</string>
     <string name="language_search_terms">언어 한국어 영어 중국어 일본어</string>

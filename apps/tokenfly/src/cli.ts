@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
 import { realpathSync, statSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { TOKENFLY_VERSION } from '../../../packages/protocol/src/version.ts';
 import { PairingStore } from '../../../packages/crypto/src/index.ts';
 import { currentPlatform } from '../../../packages/platform/src/index.ts';
 import { AuthenticatedRelayClient } from '../../../packages/relay-client/src/client.ts';
@@ -22,20 +21,10 @@ import {
 import { runDoctor } from './doctor.ts';
 import { startTokenFlyCore } from './runtime.ts';
 
-function readCliVersion(): string {
-  try {
-    const pkgPath = fileURLToPath(new URL('../../../package.json', import.meta.url));
-    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
-    return parsed.version ?? '0.1.0';
-  } catch {
-    return '0.1.0';
-  }
-}
-
 function printUsage(): void {
   const defaultConfig = getDefaultConfigPath(currentPlatform);
   const defaultDataDir = currentPlatform.getDefaultDataDir();
-  console.log(`tokenfly v${readCliVersion()} — TokenFly Execution Core CLI
+  console.log(`tokenfly v${TOKENFLY_VERSION} — TokenFly Execution Core CLI
 
 Usage:
   tokenfly [start] [options]
@@ -84,7 +73,7 @@ if (firstArg === 'help' || rawArgs.includes('--help') || rawArgs.includes('-h'))
 }
 
 if (firstArg === 'version' || rawArgs.includes('--version') || rawArgs.includes('-v')) {
-  const version = readCliVersion();
+  const version = TOKENFLY_VERSION;
   if (jsonOutput) console.log(JSON.stringify({ name: 'tokenfly', version, platform: currentPlatform.id }));
   else console.log(`tokenfly ${version} (${currentPlatform.id})`);
   process.exit(0);

@@ -1,4 +1,12 @@
 <resources>
+    <string name="turn_under_second">耗时不到 1 秒</string>
+    <string name="turn_thinking">思考中</string>
+    <string name="turn_tool">正在使用工具</string>
+    <string name="turn_working">处理中</string>
+    <string name="turn_duration">已工作 %1$s</string>
+    <string name="turn_hour">%1$d 小时</string>
+    <string name="turn_minute">%1$d 分</string>
+    <string name="turn_second">%1$d 秒</string>
     <string name="language_title">语言</string>
     <string name="language_system">跟随系统</string>
     <string name="language_search_terms">语言 中文 英语 日语 韩语</string>

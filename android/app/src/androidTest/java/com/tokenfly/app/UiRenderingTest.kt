@@ -391,6 +391,32 @@ class UiRenderingTest {
         assertEquals(200, code.lineCount)
     }
 
+    @Test fun timedTurnsFoldProgressAndKeepTheWholeAnswerVisibleAcrossPages() {
+        val end = TimelineItem("done", "notice", "Turn completed", 8, "turn.end", mapOf(
+            "durationMs" to "142000", "promptSequence" to "1", "answerSequence" to "6",
+        ))
+        val items = listOf(
+            TimelineItem("question", "user", "Q", 1),
+            TimelineItem("progress", "assistant", "Progress", 2),
+            TimelineItem("thought", "thought", "Summary", 3),
+            TimelineItem("tool", "tool", "Check", 5),
+            TimelineItem("answer", "assistant", "First", 6),
+            TimelineItem("more", "assistant", "Second", 7),
+            end,
+        )
+        assertEquals("耗时不到 1 秒", turnLabel(999))
+        assertEquals("已工作 2 分 22 秒", turnLabel(142000))
+        val folded = groupTimelineItems(items, emptySet())
+        assertEquals(listOf("question", "done", "answer", "more"), folded.map { it.key })
+        assertEquals(TimelineEntry.Turn("done", 142000, true), folded[1])
+        assertEquals(listOf("done", "progress", "thought", "tool", "answer", "more"),
+            groupTimelineItems(items.drop(1), setOf("done")).map { it.key })
+        assertEquals(TimelineEntry.Turn("done", 142000, false), groupTimelineItems(items.takeLast(3), emptySet()).first())
+        for (notice in listOf(end.copy(params = emptyMap()), end.copy(code = "turn.cancelled"))) {
+            assertEquals(TimelineEntry.Single(notice), groupTimelineItems(listOf(notice), emptySet()).single())
+        }
+    }
+
     @Test fun rendersCollapsibleThoughtToolCardsLongCodeAndOfflineBanner() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
         val model = TokenFlyViewModel(context)

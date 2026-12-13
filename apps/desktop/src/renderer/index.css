@@ -807,6 +807,33 @@ button {
   color: var(--text-primary);
 }
 
+.turn-summary, .turn-activity {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.turn-summary {
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+
+.turn-summary .tool-group-toggle { align-self: flex-start; }
+.turn-summary .tool-group-toggle:focus-visible { text-decoration: underline; }
+.turn-summary .timeline-assistant { color: var(--text-secondary); }
+
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .turn-activity span {
+    background: linear-gradient(110deg, var(--text-muted) 33%, var(--text-primary) 50%, var(--text-muted) 67%) 100% / 250% 100%;
+    background-clip: text;
+    color: transparent;
+    animation: turn-shimmer 2s linear infinite;
+  }
+}
+
+@keyframes turn-shimmer { to { background-position: -66% center; } }
+
 .tool-group-list {
   display: flex;
   flex-direction: column;

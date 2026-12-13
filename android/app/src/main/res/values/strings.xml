@@ -1,4 +1,12 @@
 <resources>
+    <string name="turn_under_second">Worked for less than 1s</string>
+    <string name="turn_thinking">Thinking</string>
+    <string name="turn_tool">Using tools</string>
+    <string name="turn_working">Working</string>
+    <string name="turn_duration">Worked for %1$s</string>
+    <string name="turn_hour">%1$dh</string>
+    <string name="turn_minute">%1$dm</string>
+    <string name="turn_second">%1$ds</string>
     <string name="language_title">Language</string>
     <string name="language_system">Follow system</string>
     <string name="language_search_terms">language locale english chinese japanese korean</string>

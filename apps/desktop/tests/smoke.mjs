@@ -324,7 +324,7 @@ try {
   await waitFor(`document.querySelector('textarea').value === '/skill:inspect check this'`, 'skill with draft');
   await evaluate(`document.querySelector('.send-btn').click()`);
   await waitFor(`document.body.innerText.includes('/skill:inspect check this')`, 'submitted native skill');
-  await waitFor(`document.body.innerText.includes('Turn completed')`, 'skill completion');
+  await waitFor(`document.body.innerText.includes('Worked for ')`, 'skill completion');
   await waitFor(`document.querySelector('.model-pill')?.textContent.includes('Model BHigh') && !document.querySelector('.model-pill').disabled`, 'applied session config');
   await click('.model-pill');
   await effort(1);
@@ -342,7 +342,7 @@ try {
   await click('.agent-filter-menu button:first-child');
   await click('.agent-filter');
   await send('desktop smoke');
-  await waitFor(`document.body.innerText.includes('你好，完成。') && (document.body.innerText.match(/Turn completed/g) || []).length >= 2`, 'agent response');
+  await waitFor(`document.body.innerText.includes('你好，完成。') && document.querySelectorAll('.turn-summary').length >= 2`, 'agent response');
   assert.equal(await evaluate(`document.querySelector('.composer-toolbar .static-pill img')?.src`), logos.OMP);
   await checkToolbar();
   for (const [mode, sidebar, bubble, text] of [
@@ -379,16 +379,31 @@ try {
   await waitFor(`window.__copiedFixture === 'const answer = 42;'`, 'code copy');
   await evaluate(`[...document.querySelectorAll('.md-file-link')].find((item) => item.textContent === 'src/file.ts').click()`);
   await waitFor(`document.querySelector('.inspector pre')?.textContent.includes('export const answer = 42;')`, 'Markdown file link');
-  await waitFor(`(document.body.innerText.match(/Turn completed/g) || []).length >= 3`, 'Markdown completion');
+  await waitFor(`document.querySelectorAll('.turn-summary').length >= 3`, 'Markdown completion');
   await send('steps');
-  await waitFor(`Boolean(document.querySelector('.tool-group-toggle'))`, 'tool group');
+  await waitFor(`Boolean(document.querySelector('.turn-summary .tool-group-toggle'))`, 'completed turn group');
+  assert.ok(await evaluate(`document.body.innerText.includes('Fixture final answer')
+    && !document.body.innerText.includes('Fixture progress') && !document.body.innerText.includes('Turn completed')`));
   assert.equal(await evaluate(`document.querySelectorAll('.tool-group .tool-item').length`), 0, 'thinking and tool calls start collapsed');
-  await evaluate(`document.querySelector('.tool-group-toggle').click()`);
+  await click('.turn-summary .tool-group-toggle');
+  assert.ok(await evaluate(`document.body.innerText.includes('Fixture progress')`));
   await waitFor(`document.querySelectorAll('.tool-group .tool-item').length === 2`, 'expanded thinking and tool calls');
   assert.equal(await evaluate(`document.querySelectorAll('.tool-group .tool-item.thought').length`), 1);
-  await waitFor(`(document.body.innerText.match(/Turn completed/g) || []).length >= 4`, 'tool completion');
+  await waitFor(`document.querySelectorAll('.turn-summary').length >= 4`, 'tool completion');
+  await click('.turn-summary .tool-group-toggle');
+  await click('.sidebar-settings');
+  for (const [lang, prefix] of [['zh', '已工作 |耗时不到 '], ['ja', '作業時間 '], ['ko', '작업 시간 '], ['en', 'Worked for ']]) {
+    await evaluate(`(() => {
+      const field = document.querySelector('.locale-select');
+      field.value = '${lang}';
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    await waitFor(`/^(${prefix})/.test(document.querySelector('.turn-summary')?.textContent)`, 'localized duration ' + lang);
+  }
+  await click('.settings-back');
   await send('approval');
   await waitFor(`document.body.innerText.includes('Tool approval required')`, 'tool approval');
+  await waitFor(`document.querySelector('.turn-activity')?.innerText === 'Needs approval'`, 'approval status');
   await evaluate(`(() => {
     const input = document.querySelector('input[type=file]');
     const files = new DataTransfer();
@@ -405,7 +420,7 @@ try {
   await setDraft('');
   await evaluate(`[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '仅本次允许').click()`);
   await waitFor(`document.body.innerText.includes('已处理')`, 'approval response');
-  await waitFor(`(document.body.innerText.match(/Turn completed/g) || []).length >= 5`, 'approval completion');
+  await waitFor(`document.querySelectorAll('.turn-summary').length >= 5`, 'approval completion');
   await evaluate(`(() => {
     const originalFetch = window.fetch;
     window.fetch = async (...args) => {
@@ -443,8 +458,13 @@ try {
   await setDraft('');
   await delay(500);
 
+  await send('thinking');
+  await waitFor(`document.querySelector('.turn-activity')?.innerText === 'Thinking'`, 'thought status');
+  await click('.send-btn');
+  await waitFor(`!document.querySelector('.turn-activity') && document.body.innerText.includes('Task cancelled')`, 'cancel thinking');
   await send('wait');
   await waitFor(`document.querySelector('.send-btn')?.title === 'Stop task'`, 'running task');
+  await waitFor(`document.querySelector('.turn-activity')?.innerText === 'Working'`, 'generic activity without thought events');
   assert.equal(await evaluate(`document.querySelectorAll('.send-btn').length`), 1);
   await click('.send-btn');
   await waitFor(`document.querySelector('.send-btn')?.title === 'Send'`, 'cancelled task');
@@ -490,7 +510,7 @@ try {
   await click('.workspace-choices button:last-child');
   await waitFor(`!!document.querySelector('.model-pill') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})`, 'select saved workspace');
   await click('.send-btn');
-  await waitFor(`document.body.innerText.includes('Turn completed') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})
+  await waitFor(`document.body.innerText.includes('Worked for ') && document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(canonical)})
     && document.querySelector('.composer-toolbar .static-pill img')?.src === ${JSON.stringify(logos.OMP)}`, 'session in new directory');
   await evaluate(`[...document.querySelectorAll('.session-row')].find(row => row.textContent.includes('skill:inspect')).click()`);
   await waitFor(`document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(original)}) && document.body.innerText.includes('desktop smoke')`, 'original session retained its own workspace');

@@ -32,6 +32,43 @@ export interface TimelineItem {
   code?: string;
   params?: Record<string, string>;
 }
+
+// Keep the range on the terminal notice so an incremental sync never rewrites
+// earlier items. Both clients can project a partial history page independently.
+function turnRange(timeline: TimelineItem[], promptSequence: number, endSequence: number) {
+  let answerSequence = endSequence;
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const item = timeline[i];
+    if (item.sequence <= promptSequence || item.kind === 'user') break;
+    if (item.kind === 'assistant') answerSequence = item.sequence;
+    else if (answerSequence !== endSequence) break;
+  }
+  return { promptSequence: String(promptSequence), answerSequence: String(answerSequence) };
+}
+
+// ACP session/load can omit local notices and intermediate steps. Keep the
+// original projection only when the replay confirms the same conversation.
+function matchesTimedHistory(view: SessionView, replay: SessionView): boolean {
+  if (view.historyTruncated || replay.historyTruncated ||
+      !view.timeline.some(item => item.code === 'turn.end' && item.params?.durationMs)) return false;
+  const message = (item: TimelineItem) => item.kind === 'user' || item.kind === 'assistant';
+  const replayText = (item: TimelineItem) => item.kind === 'tool' && item.params?.status
+    ? item.text.slice(0, -` · ${item.params.status}`.length) : item.text;
+  const hashes = (item: TimelineItem) => item.attachments?.map(file => file.sha256).join();
+  let cursor = 0;
+  for (const incoming of replay.timeline) {
+    const matches = (item: TimelineItem) => item.kind === incoming.kind &&
+      replayText(item) === incoming.text && hashes(item) === hashes(incoming);
+    while (cursor < view.timeline.length && !matches(view.timeline[cursor])) {
+      if (message(view.timeline[cursor])) return false;
+      cursor++;
+    }
+    if (cursor === view.timeline.length) return false;
+    cursor++;
+  }
+  return replay.timeline.some(message) && !view.timeline.slice(cursor).some(message);
+}
+
 export interface PromptAttachment {
   name: string;
   mimeType: string;
@@ -1008,11 +1045,13 @@ export class SessionManager {
             match.text = old.text;
           }
         }
-        session.view.timeline = replay.timeline;
-        session.view.historyTruncated = replay.historyTruncated;
-        session.view.projectionEpoch = (session.view.projectionEpoch ?? 1) + 1;
-        session.minRetainedRevision = replay.timeline[0]?.sequence ? replay.timeline[0].sequence - 1 : 0;
-        session.view.revision = Math.max(session.view.revision, replay.revision);
+        if (!matchesTimedHistory(session.view, replay)) {
+          session.view.timeline = replay.timeline;
+          session.view.historyTruncated = replay.historyTruncated;
+          session.view.projectionEpoch = (session.view.projectionEpoch ?? 1) + 1;
+          session.minRetainedRevision = replay.timeline[0]?.sequence ? replay.timeline[0].sequence - 1 : 0;
+          session.view.revision = Math.max(session.view.revision, replay.revision);
+        }
       } else if (session.view.timeline.length > 0) {
         session.view.error = 'Agent 未返回历史，已保留本地缓存';
       }
@@ -1150,6 +1189,8 @@ export class SessionManager {
       session.view.title = (text.trim() || normalizedAttachments[0]?.name || '新会话').replace(/\s+/g, ' ').slice(0, 60);
     }
     this.appendView(session.view, 'user', visibleUserText, () => this.touch(session), false, session, { attachments: media });
+    const promptSequence = session.view.revision;
+    const startedAt = this.now();
     try {
       // Persist both the operation ID and the visible prompt before dispatching to ACP.
       this.flush(session);
@@ -1184,7 +1225,11 @@ export class SessionManager {
       } else {
         session.view.status = 'idle';
         const notice = notices[stopReason];
-        this.appendNotice(session, notice.code, notice.text);
+        const endedAt = Math.max(startedAt, this.now());
+        this.appendNotice(session, notice.code, notice.text, {
+          runId, startedAt: String(startedAt), endedAt: String(endedAt), durationMs: String(endedAt - startedAt),
+          ...turnRange(session.view.timeline, promptSequence, session.view.revision + 1),
+        });
       }
     }).catch((error: unknown) => {
       if (session.activeRunId !== runId) return;
@@ -1609,7 +1654,9 @@ export class SessionManager {
     } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
       const title = typeof update.title === 'string' ? update.title : '工具调用';
       const state = typeof update.status === 'string' ? ` · ${update.status}` : '';
-      this.append(session, 'tool', `${title}${state}`);
+      this.appendView(session.view, 'tool', `${title}${state}`, () => this.touch(session), false, session, {
+        params: typeof update.status === 'string' ? { status: update.status } : undefined,
+      });
     } else {
       this.touch(session);
     }
