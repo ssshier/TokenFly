@@ -94,7 +94,13 @@ npm --prefix apps/desktop run test:mac-package -- /absolute/path/to/TokenFly.dmg
 
 打包脚本会检查架构，复制精简后的核心生产依赖、Codex/Pi 适配器和本平台原生依赖，并复用 Electron 内置的 Node.js 运行时。安装包不包含 Codex、OpenCode 或 OMP 可执行文件，使用时需在工作电脑自行安装。Electron 的加密实现缺少 ChaCha20-Poly1305 时，Noise 协议使用兼容实现，保持手机协议不变。安装包测试在隔离目录验证内置运行时、本地会话、中继登录、扫码加密配对及核心重启恢复。没有配置 Apple 签名和公证时，不应将产物视为已完成正式分发。
 
-`dist:win` 和 `dist:linux` 是现有构建入口；当前核心依赖的自包含打包步骤只针对 macOS，不能据此假设 Windows/Linux 安装包已具备相同的独立运行能力。
+### Windows 安装包
+
+在 Windows x64 上使用 x64 版 Node.js 24+，按上文安装依赖后，在仓库根目录运行 `npm run package:win`。保留 npm 可选依赖，打包脚本会检查并复制本平台的 Sharp 和 WebRTC 原生模块。
+
+安装程序位于 `apps/desktop/dist/TokenFly Setup <版本>.exe`。也可直接运行 `apps/desktop/dist/win-unpacked/TokenFly.exe`，移动时需保留整个 `win-unpacked` 目录。应用复用 Electron 内置的 Node.js，使用 Codex、OpenCode 或 OMP 时仍需单独安装相应的命令行工具。
+
+Linux 的 `dist:linux` 入口尚未包含上述核心依赖打包步骤。
 
 ## Android
 

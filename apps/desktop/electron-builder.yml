@@ -39,6 +39,9 @@ mac:
   hardenedRuntime: true
 win:
   icon: build/icon.png
+  extraResources:
+    - from: .packaging/core/node_modules
+      to: tokenfly-core/node_modules
   target:
     - nsis
 nsis:

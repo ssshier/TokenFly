@@ -128,10 +128,11 @@ function normalizeDependencyLinks(directory, sourceModules, stagedModules) {
 }
 
 module.exports = async function preparePack(context) {
-  if (context.electronPlatformName !== 'darwin') return;
+  const platform = context.electronPlatformName;
+  if (platform !== 'darwin' && platform !== 'win32') return;
   const expectedArch = process.arch === 'arm64' ? Arch.arm64 : process.arch === 'x64' ? Arch.x64 : undefined;
-  if (process.platform !== 'darwin' || expectedArch === undefined || context.arch !== expectedArch) {
-    throw new Error('Build macOS packages on the target architecture: native dependencies must match.');
+  if (process.platform !== platform || expectedArch === undefined || context.arch !== expectedArch) {
+    throw new Error(`Build on ${platform} with the target architecture: native dependencies must match.`);
   }
 
   let paths;
@@ -158,9 +159,10 @@ module.exports = async function preparePack(context) {
     join('node_modules', '@agentclientprotocol', 'codex-acp'),
     join('node_modules', '@noble', 'ciphers'),
     join('node_modules', 'sharp'),
-    join('node_modules', '@img', `sharp-darwin-${process.arch}`),
-    join('node_modules', '@img', `sharp-libvips-darwin-${process.arch}`),
-    join('node_modules', '@node-datachannel', `darwin-${process.arch}`),
+    join('node_modules', '@img', `sharp-${platform}-${process.arch}`),
+    // Windows sharp packages include libvips alongside the native module.
+    ...(platform === 'darwin' ? [join('node_modules', '@img', `sharp-libvips-darwin-${process.arch}`)] : []),
+    join('node_modules', '@node-datachannel', `${platform}-${process.arch}${platform === 'win32' ? '-msvc' : ''}`),
   ]) {
     if (!relativePaths.includes(required)) {
       throw new Error(`Required production dependency ${required} is missing. Run npm ci in the repository root with optional dependencies enabled.`);
@@ -188,7 +190,7 @@ module.exports = async function preparePack(context) {
   );
   const savedMiB = (pruned.removedBytes / (1024 * 1024)).toFixed(1);
   console.log(
-    `Bundled ${relativePaths.length} production dependencies for macOS ${process.arch} `
+    `Bundled ${relativePaths.length} production dependencies for ${platform} ${process.arch} `
     + `(reusing Electron Node runtime, excluded bundled Codex binary, pruned ${pruned.removedFiles} non-runtime files / ${savedMiB} MiB).`,
   );
 };

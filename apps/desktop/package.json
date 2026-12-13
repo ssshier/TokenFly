@@ -1,6 +1,9 @@
 {
   "name": "@tokenfly/desktop",
   "version": "0.1.0",
+  "author": {
+    "name": "TokenFly"
+  },
   "private": true,
   "description": "TokenFly Electron Desktop Client (Codex-style Workbench)",
   "main": "./out/main/index.js",

@@ -1369,7 +1369,7 @@ export function App() {
   ));
 
   return (
-    <div className={settingsOpen ? 'app-shell in-settings' : 'app-shell'}>
+    <div className={settingsOpen ? 'app-shell in-settings' : 'app-shell'} data-platform={window.tokenflyDesktop?.platform}>
       {/* Left Sidebar */}
       {sidebarOpen && (
         <aside className="sidebar">

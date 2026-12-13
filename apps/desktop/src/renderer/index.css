@@ -640,6 +640,20 @@ button {
   padding-left: 78px;
 }
 
+/* Windows caption buttons occupy the right edge of the overlay. */
+[data-platform='win32'] .sidebar-drag-header {
+  padding-left: 2px;
+  flex-shrink: 0;
+}
+
+[data-platform='win32'] .topbar {
+  height: 44px;
+  padding-left: 14px;
+  padding-right: calc(14px + 100vw - env(titlebar-area-width, calc(100vw - 138px)));
+}
+
+[data-platform='win32'] .topbar-title-input { min-width: 0; }
+
 .topbar-left,
 .topbar-right {
   display: flex;
@@ -2457,7 +2471,8 @@ button {
 .attachment-chip img { width: 32px; height: 32px; border-radius: 6px; object-fit: cover; }
 
 /* Shared popovers use the triggering control as their anchor. */
-.agent-filter-menu, .model-menu, .workspace-menu {
+.agent-filter-menu, .model-menu, .workspace-menu,
+[data-platform='win32'] .inline-select::picker(select) {
   position: fixed;
   inset: auto;
   margin: 0;
@@ -2469,6 +2484,47 @@ button {
   border-radius: 16px;
   box-shadow: 0 8px 28px rgb(0 0 0 / 10%), 0 2px 4px rgb(0 0 0 / 4%);
   font-size: 13px;
+}
+
+/* Keep native select keyboard support while rendering the Windows picker inside the window. */
+[data-platform='win32'] {
+  .tf-pill-control:has(> .inline-select) {
+    position: relative;
+    padding: 0;
+  }
+
+  .inline-select, .inline-select::picker(select) { appearance: base-select; }
+  .inline-select::picker-icon { display: none; }
+  .inline-select {
+    height: 100%;
+    padding: 0 26px 0 10px;
+    align-items: center;
+    border-radius: inherit;
+  }
+  .agent-glyph + .inline-select { padding-left: 29px; }
+  .tf-pill-control:has(> .inline-select) > .agent-glyph {
+    position: absolute;
+    left: 10px;
+    pointer-events: none;
+  }
+  .inline-select + .pill-chevron { position: absolute; right: 10px; }
+  .inline-select::picker(select) {
+    right: anchor(right);
+    bottom: calc(anchor(top) + 8px);
+    min-width: 180px;
+    max-width: min(300px, 100vw - 20px);
+    max-height: min(360px, anchor(top) - 20px);
+  }
+  .inline-select option {
+    min-height: 34px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+  }
+  .inline-select option::checkmark { order: 1; margin-left: auto; }
+  .inline-select option:checked { background: var(--bg-subtle); font-weight: 600; }
+  .inline-select option:is(:hover, :focus-visible) { background: var(--bg-hover); outline: none; }
 }
 
 .agent-filter {

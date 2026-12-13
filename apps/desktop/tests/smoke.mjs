@@ -115,6 +115,12 @@ try {
     await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
     await delay(55);
   };
+  const mouse = (type, x, y) => new Promise((resolve, reject) => {
+    const id = ++requestId;
+    requests.set(id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method: 'Input.dispatchMouseEvent',
+      params: { type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, x, y } }));
+  });
   const selectField = async () => evaluate(`[document.querySelector('.settings-select select')].map(select => {
     const style = getComputedStyle(select);
     const box = select.getBoundingClientRect();
@@ -186,6 +192,37 @@ try {
   await evaluate(`document.querySelector('.settings-back').click()`);
   await waitFor(`document.querySelectorAll('.empty-agent-pill img.agent-glyph').length === 4 &&
     [...document.querySelectorAll('.empty-agent-pill img')].every((img) => img.naturalWidth > 0)`, 'four brand icons');
+  if (process.platform === 'win32') {
+    const checkCaption = async (leftControl) => {
+      assert.ok(await evaluate(`(() => {
+        const left = document.querySelector('${leftControl}').getBoundingClientRect();
+        const right = document.querySelector('.topbar-right').getBoundingClientRect();
+        const area = navigator.windowControlsOverlay.getTitlebarAreaRect();
+        return left.x < 32 && right.right <= area.right && area.right < innerWidth;
+      })()`), 'Windows header uses the left edge and clears caption buttons');
+    };
+    await checkCaption('.agent-filter');
+    await click('.sidebar-drag-header .icon-btn');
+    await checkCaption('.topbar-left .icon-btn');
+    await click('.topbar-left .icon-btn');
+    const { x, y } = await evaluate(`(() => {
+      const arrow = document.querySelector('.composer-toolbar-right .inline-select + .pill-chevron').getBoundingClientRect();
+      return { x: arrow.left + arrow.width / 2, y: arrow.top + arrow.height / 2 };
+    })()`);
+    await mouse('mousePressed', x, y);
+    await mouse('mouseReleased', x, y);
+    await waitFor(`document.querySelector('.inline-select:open')?.lastElementChild.getBoundingClientRect().height > 0`, 'Windows agent picker');
+    assert.ok(await evaluate(`(() => {
+      const picker = document.querySelector('.inline-select:open');
+      const first = picker.firstElementChild.getBoundingClientRect();
+      const last = picker.lastElementChild.getBoundingClientRect();
+      return first.top > 0 && first.left >= 0 && last.right <= innerWidth && last.bottom < picker.getBoundingClientRect().top;
+    })()`), 'agent choices open above the composer within the window');
+    const selected = await evaluate(`document.querySelector('.inline-select:open option:checked').getBoundingClientRect().toJSON()`);
+    await mouse('mousePressed', selected.left + 12, selected.top + 12);
+    await mouse('mouseReleased', selected.left + 12, selected.top + 12);
+    await waitFor(`!document.querySelector('.inline-select:open')`, 'Windows agent selection');
+  }
   for (const theme of ['dark', 'light']) {
     await click('.topbar-right .theme-toggle');
     await waitFor(`document.documentElement.dataset.theme === '${theme}'
@@ -205,8 +242,11 @@ try {
     (pill) => [pill.textContent, pill.querySelector('img').src]))`);
   assert.equal(new Set(Object.values(logos)).size, 4);
   assert.equal(await evaluate(`document.querySelector('textarea').value`), 'draft before settings');
+  const composerBorder = await evaluate(`getComputedStyle(document.querySelector('.composer-card')).borderColor`);
   await evaluate(`document.querySelector('textarea').focus()`);
-  assert.ok(await evaluate(`getComputedStyle(document.querySelector('.composer-card')).borderColor === getComputedStyle(document.body).color`));
+  assert.ok(await evaluate(`document.activeElement === document.querySelector('textarea')
+    && getComputedStyle(document.querySelector('.composer-card')).borderColor === ${JSON.stringify(composerBorder)}
+    && getComputedStyle(document.body).color !== ${JSON.stringify(composerBorder)}`), 'composer keeps its neutral border on focus');
   await setDraft('$des');
   await waitFor(`document.querySelector('.skill-results button')?.textContent.includes('$design')`, 'Codex skills');
   await evaluate(`[...document.querySelectorAll('.empty-agent-pill')].find((pill) => pill.textContent === 'Pi Agent').click()`);
@@ -247,16 +287,9 @@ try {
       return { left: rect.left + 14, y: rect.top + rect.height / 2, width: rect.width - 28,
         current: input.valueAsNumber, max: Number(input.max) };
     })()`);
-    const mouse = (type, level) => new Promise((resolve, reject) => {
-      const id = ++requestId;
-      requests.set(id, { resolve, reject });
-      socket.send(JSON.stringify({ id, method: 'Input.dispatchMouseEvent',
-        params: { type, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1,
-          clickCount: 1, x: left + width * level / max, y } }));
-    });
-    await mouse('mousePressed', current);
-    await mouse('mouseMoved', index);
-    await mouse('mouseReleased', index);
+    await mouse('mousePressed', left + width * current / max, y);
+    await mouse('mouseMoved', left + width * index / max, y);
+    await mouse('mouseReleased', left + width * index / max, y);
   };
   await effort(0);
   await waitFor(`document.querySelector('.model-pill').innerText.includes('Low')`, 'low effort');
