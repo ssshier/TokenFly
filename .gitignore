@@ -19,3 +19,7 @@ android/.idea/
 android/*.iml
 *.jks
 *.keystore
+wrangler.local.toml
+.dev.vars
+.dev.vars.*
+.wrangler/

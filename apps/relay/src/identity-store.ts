@@ -1,7 +1,8 @@
 import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { PBKDF2_ITERATIONS, PBKDF2_PREFIX } from './core/crypto.ts';
 
 export type AccountRole = 'admin' | 'user';
 export type DeviceRole = 'host' | 'client' | '';
@@ -67,11 +68,23 @@ function hashToken(raw: string): string {
 }
 
 function hashPassword(password: string, salt = randomBytes(16).toString('hex')): { salt: string; hash: string } {
-  const derived = scryptSync(password, salt, 64).toString('hex');
-  return { salt, hash: derived };
+  const derived = pbkdf2Sync(password, salt, PBKDF2_ITERATIONS, 32, 'sha256').toString('hex');
+  return { salt, hash: `${PBKDF2_PREFIX}${PBKDF2_ITERATIONS}$${derived}` };
 }
 
 function verifyPassword(password: string, salt: string, expectedHash: string): boolean {
+  if (expectedHash.startsWith(PBKDF2_PREFIX)) {
+    const parts = expectedHash.split('$');
+    if (parts.length !== 3) return false;
+    const iterations = Number(parts[1]);
+    const hex = parts[2] ?? '';
+    if (!Number.isSafeInteger(iterations) || iterations < 10_000 || iterations > 600_000 || !HEX_32.test(hex)) {
+      return false;
+    }
+    const actual = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
+    const expected = Buffer.from(hex, 'hex');
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  }
   const actual = scryptSync(password, salt, 64);
   const expected = Buffer.from(expectedHash, 'hex');
   return actual.length === expected.length && timingSafeEqual(actual, expected);

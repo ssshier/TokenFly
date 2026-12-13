@@ -1,0 +1,37 @@
+name = "tokenfly-relay"
+main = "../../apps/relay/src/cloudflare/worker.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# 1. D1 数据库（账号、设备公钥、会话、注册令牌、ICE 配置）
+# 先执行 `npx wrangler d1 create tokenfly-relay`，把返回的 database_id 填到下方
+[[d1_databases]]
+binding = "RELAY_DB"
+database_name = "tokenfly-relay"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# 2. Durable Object（实时房间、Host 多路复用、WebSocket 休眠、在线状态与踢下线）
+[[durable_objects.bindings]]
+name = "RELAY_HUB"
+class_name = "RelayHubDO"
+
+# 使用 SQLite-backed Durable Object（Cloudflare Free 计划也支持）
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayHubDO"]
+
+[vars]
+# 可选：部署到自定义域名后取消注释并填写（例如 https://relay.example.com）
+# TOKENFLY_RELAY_PUBLIC_URL = "https://relay.example.com"
+# TOKENFLY_RELAY_ALLOWED_HOSTS = "relay.example.com"
+TOKENFLY_RELAY_ADMIN_EMAIL = "admin@tokenfly.local"
+TOKENFLY_RELAY_ADMIN_DISPLAY_NAME = "管理员"
+TOKENFLY_RELAY_API_RATE_LIMIT = "240"
+TOKENFLY_RELAY_UPGRADE_RATE_LIMIT = "60"
+TOKENFLY_RELAY_MAX_FRAMES_PER_10S = "240"
+TOKENFLY_RELAY_MAX_CLIENTS = "500"
+
+# 敏感配置请通过 `wrangler secret put` 写入，不要明文提交到仓库：
+# - TOKENFLY_RELAY_ADMIN_TOKEN   (必填，64位十六进制，例如 `openssl rand -hex 32`)
+# - TOKENFLY_RELAY_ADMIN_PASSWORD (可选，首次启动自动创建管理员账号，12位以上)
