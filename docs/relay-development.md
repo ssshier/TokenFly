@@ -1,6 +1,12 @@
 # 认证中继与部署
 
-认证中继提供邮箱账号、设备登记、配对授权、Web 管理控制台和加密数据转发。实现见 [authenticated.ts](../apps/relay/src/authenticated.ts)、[authenticated-cli.ts](../apps/relay/src/authenticated-cli.ts) 和 [identity-store.ts](../apps/relay/src/identity-store.ts)。
+认证中继提供邮箱账号、设备登记、配对授权、Web 管理控制台和加密数据转发，支持 **VPS（Node + SQLite）** 与 **Cloudflare（Workers + D1 + Durable Objects）** 双模式部署，客户端零改动无缝连接。
+
+代码结构：
+
+- 共享核心：`apps/relay/src/core/`（Web Crypto 验签与 PBKDF2、统一 `RelayStore` 接口、ICE/TURN 签发、标准 Fetch HTTP 路由器）
+- VPS / Node 实现：[authenticated.ts](../apps/relay/src/authenticated.ts)、[authenticated-cli.ts](../apps/relay/src/authenticated-cli.ts)、[identity-store.ts](../apps/relay/src/identity-store.ts)
+- Cloudflare 实现：[worker.ts](../apps/relay/src/cloudflare/worker.ts)、[d1-store.ts](../apps/relay/src/cloudflare/d1-store.ts)、[hub-do.ts](../apps/relay/src/cloudflare/hub-do.ts)
 
 公网部署应通过 TLS 反向代理提供 HTTPS/WSS，不要把未加密的中继端口直接开放到公网。以下域名和邮箱均为示例。
 
@@ -32,17 +38,48 @@ npm run relay:authenticated -- --host 127.0.0.1 --port 8789 --data-dir /absolute
 
 1. 将中继域名解析到服务器，准备好可用的 80/443 端口。
 2. 首次部署时复制 [deploy/.env.example](../deploy/.env.example) 到 `deploy/.env`，设置域名、管理员邮箱、管理员密码和随机管理令牌。示例中的密码和令牌留空，未填写时 Compose 会拒绝启动；可用 `openssl rand -hex 32` 生成服务端令牌。**升级已有服务时不要覆盖已有 `.env`、卷或密码。**
-3. 在 `deploy/` 目录启动并检查：
+3. 在仓库根目录执行快捷部署脚本（自动校验 `deploy/.env`、`docker compose config -q`、构建启动并探测 `/healthz`）：
 
 ```sh
-cd deploy
-docker compose config -q
-docker compose up -d --build
-docker compose ps
-curl --fail --show-error https://relay.example.com/healthz
+npm run deploy:relay:vps
+# 仅升级中继容器不重启 Caddy：
+bash scripts/deploy-relay-vps.sh --no-deps
 ```
 
-通过 `https://relay.example.com/` 登录管理控制台，创建普通邮箱账号供工作电脑使用。修改示例域名为自己的实际域名；不要把真实 `.env`、数据库或密钥提交到仓库。
+也可以在 `deploy/` 目录手动执行 `docker compose up -d --build`。部署完成后通过 `https://relay.example.com/` 登录管理控制台，创建普通邮箱账号供工作电脑使用。不要把真实 `.env`、数据库或密钥提交到仓库。
+
+## Cloudflare Workers + D1 + Durable Objects 部署
+
+零 VPS 运维方案，内置全球 HTTPS/WSS 边缘节点，**支持 Cloudflare Free 计划**（基于 SQLite-backed Durable Object `new_sqlite_classes` 与 WebSocket Hibernation 休眠 API）。完整步骤见 [deploy/cloudflare/README.md](../deploy/cloudflare/README.md)。
+
+| 维度 | VPS / Docker 模式 | Cloudflare 模式 |
+| --- | --- | --- |
+| 持久化 | 本地 SQLite (`relay.sqlite`) | Cloudflare D1 (`RELAY_DB`) |
+| 实时房间与多路复用 | Node `ws` 进程内存 | Durable Object `RelayHubDO`（SQLite 存储 + WebSocket Hibernation） |
+| 密码哈希 | 默认写入 `pbkdf2$`（兼容验证历史 `scrypt`） | Web Crypto `PBKDF2-SHA256`（100,000 次迭代） |
+| 防重放与挑战状态 | 内存 Map | DO SQLite (`ctx.storage.sql`)，休眠重启不丢失 |
+
+快速部署命令：
+
+```sh
+# 1. 创建 D1 数据库并把返回的 database_id 填入 deploy/cloudflare/wrangler.toml
+cd deploy/cloudflare && wrangler d1 create tokenfly-relay
+
+# 2. 写入服务端 Secret
+openssl rand -hex 32 | wrangler secret put TOKENFLY_RELAY_ADMIN_TOKEN
+wrangler secret put TOKENFLY_RELAY_ADMIN_PASSWORD
+
+# 3. 回到仓库根目录一键执行远端 D1 迁移并部署
+npm run deploy:relay:cf
+
+# 本地模拟运行（含本地 D1 迁移）
+npm run relay:cf:dev
+```
+
+Free 计划优化与注意事项：
+
+- `/healthz` 与控制台静态资源直接由 Worker 响应，不查 D1、不唤醒 DO；管理员初始化仅在 `POST /api/v1/auth/login` 首次按需触发。
+- 若从旧版 VPS `relay.sqlite` 直接迁移存量 `scrypt` 账号到 D1，迁移后需在管理员后台或通过 `TOKENFLY_RELAY_ADMIN_PASSWORD` 重置一次密码。
 
 ### 可信代理
 

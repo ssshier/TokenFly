@@ -23,3 +23,4 @@ wrangler.local.toml
 .dev.vars
 .dev.vars.*
 .wrangler/
+dist-release/

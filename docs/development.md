@@ -10,12 +10,36 @@
 | Agent | Codex 和 Pi 的 ACP 适配器由根目录依赖提供。OpenCode 和 OMP 分别调用本机的 `opencode acp` 和 `omp acp`。 |
 | 真实 Agent 请求 | 需要对应服务商登录或密钥，可能产生网络请求和费用 |
 
-从仓库根目录安装依赖：
+从仓库根目录安装依赖（可使用快捷脚本 `npm run setup`）：
 
 ```sh
-npm ci
-npm --prefix apps/desktop ci
+npm run setup
+# 等价于：
+# npm ci && npm --prefix apps/desktop ci
 ```
+
+## 统一工程脚本速查
+
+仓库根目录 `package.json` 与 `scripts/` 目录封装了日常研发、测试、打包、部署与发布入口：
+
+| 命令 | 说明 |
+| --- | --- |
+| `npm run setup` | 安装根目录与 `apps/desktop` 依赖 |
+| `npm run verify` | 运行 `scripts/verify.sh`：`git diff --check` + 核心/中继/桌面端 `typecheck` 与测试；支持 `--skip-desktop`、`--with-mac-package`、`--with-android` |
+| `npm run typecheck:all` | 并行/依次检查核心、中继与桌面端 TypeScript 类型 |
+| `npm run test:all` | 运行核心、中继测试与桌面端冒烟测试 |
+| `npm run test:relay` | 仅运行中继相关测试（`tests/relay-*.test.ts`） |
+| `npm run test:desktop` | 运行桌面端冒烟测试 |
+| `npm run test:mac-package` | 验证已打包的 macOS DMG |
+| `npm run build:desktop` | 构建桌面端渲染与主进程产物 |
+| `npm run package:mac` / `package:win` / `package:linux` | 打包桌面客户端安装包 |
+| `npm run package:android` / `package:android:debug` | 调用 `scripts/build-android.sh` 构建 Android Release / Debug APK（macOS 下未设 `JAVA_HOME` 时自动探测 Android Studio JBR） |
+| `npm run package:relay:docker` | 构建中继生产 Docker 镜像（`deploy/Dockerfile`） |
+| `npm run relay:cf:dev` | 使用 Wrangler 启动本地 Cloudflare Workers + D1 + DO 中继开发环境 |
+| `npm run relay:cf:migrate:local` / `relay:cf:migrate:remote` | 执行 `deploy/cloudflare/migrations/` 中的 D1 数据库迁移 |
+| `npm run deploy:relay:vps` | 调用 `scripts/deploy-relay-vps.sh` 校验 `deploy/.env`、执行 Docker Compose 构建部署并探测 `/healthz`（支持 `--build-only`、`--no-deps`、`--skip-health`、`--dry-run`） |
+| `npm run deploy:relay:cf` | 调用 `scripts/deploy-relay-cf.sh` 检查 `database_id`、执行 D1 迁移并部署到 Cloudflare Workers（支持 `--skip-migrate`、`--local`、`--dry-run`） |
+| `npm run release -- --target <target>` | 调用 `scripts/release.sh` 执行发布前校验、构建目标（`mac`、`android`、`relay-docker`、`relay-cf`、`all`）、归集产物到 `dist-release/` 并生成 `SHA256SUMS.txt`（支持 `--out-dir`、`--skip-tests`、`--dry-run`） |
 
 媒体缩略图由 `sharp` 在工作电脑上生成。安装包测试会用随包提供的 Node 运行时实际编码、解码 WebP。打包 macOS 时，根目录依赖必须包含当前架构的可选原生依赖，不要使用 `--omit=optional`。锁文件分别是根目录和 `apps/desktop` 下的 `package-lock.json`。
 
