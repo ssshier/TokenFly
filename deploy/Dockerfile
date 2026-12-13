@@ -3,6 +3,7 @@ FROM node:24-alpine
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+ARG NPM_CONFIG_REGISTRY
 RUN npm ci --omit=dev --ignore-scripts
 
 COPY apps/relay ./apps/relay
