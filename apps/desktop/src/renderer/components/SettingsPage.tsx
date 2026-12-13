@@ -48,59 +48,6 @@ const categories = [
   ['diagnosticsTab', Activity],
 ] as const;
 
-const suggestions = {
-  ui: ['Helvetica Neue', 'Arial', 'PingFang SC', 'Songti SC', 'Microsoft YaHei', 'Segoe UI', 'Noto Sans', 'Georgia', 'Inter', 'Verdana'],
-  code: ['Menlo', 'Monaco', 'SF Mono', 'Consolas', 'JetBrains Mono', 'Fira Code', 'Source Code Pro', 'Courier New'],
-};
-
-function FontRow({ kind, locale, fonts, onFontsChange }:
-  Pick<SettingsPageProps, 'locale' | 'fonts' | 'onFontsChange'> & { kind: 'ui' | 'code' }) {
-  const [families, setFamilies] = useState<string[]>([]);
-  const [editing, setEditing] = useState(false);
-  const sizeKey = kind === 'ui' ? 'uiSize' : 'codeSize';
-  const label = t(locale, kind === 'ui' ? 'uiFont' : 'codeFont');
-  const custom = editing || (fonts[kind] && !families.includes(fonts[kind]));
-
-  useEffect(() => {
-    // Only suggest faces available locally. Users can enter any other installed family.
-    void Promise.all(suggestions[kind].map(async (name) => {
-      try {
-        // FontFace.local accepts full and PostScript names, not just the family name.
-        const faces = [name, name + ' Regular', name.replaceAll(' ', '') + '-Regular'];
-        await new FontFace(name, faces.map((face) => 'local("' + face + '")').join(', ')).load();
-        return name;
-      } catch {
-        return '';
-      }
-    })).then((names) => setFamilies(names.filter(Boolean)));
-  }, [kind]);
-
-  return (
-    <div className="pairing-device-row font-row">
-      <label htmlFor={kind + '-family'}>{label}</label>
-      <div className="font-family-fields">
-        <SettingsSelect id={kind + '-family'} value={custom ? 'custom' : fonts[kind]}
-          onChange={(event) => {
-            const next = event.target.value;
-            setEditing(next === 'custom');
-            if (next !== 'custom') onFontsChange({ ...fonts, [kind]: next });
-          }}>
-          <option value="">{t(locale, 'systemFont')}</option>
-          {families.map((name) => <option key={name} value={name}>{name}</option>)}
-          <option value="custom">{t(locale, 'customFont')}</option>
-        </SettingsSelect>
-        {custom && <input aria-label={label} maxLength={80} spellCheck={false}
-          placeholder={t(locale, 'enterFont')} value={fonts[kind]}
-          onChange={(event) => onFontsChange({ ...fonts, [kind]: event.target.value })} />}
-      </div>
-      <SettingsSelect className="font-size" aria-label={label + ' · ' + t(locale, 'fontSize')} value={fonts[sizeKey]}
-        onChange={(event) => onFontsChange({ ...fonts, [sizeKey]: Number(event.target.value) })}>
-        {sizes.map((size) => <option key={size} value={size}>{size} px</option>)}
-      </SettingsSelect>
-    </div>
-  );
-}
-
 export function SettingsPage({
   fonts,
   onFontsChange,
@@ -124,7 +71,6 @@ export function SettingsPage({
   onRemoveWorkspace,
   onClose,
 }: SettingsPageProps) {
-  const [resetCount, setResetCount] = useState(0);
   const [tab, setTab] = useState<typeof categories[number][0]>('generalTab');
   const [openAtLogin, setOpenAtLogin] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -231,17 +177,19 @@ export function SettingsPage({
             </div>
             <section className="pairing-section">
               <div className="settings-section-header">
-                <span className="pairing-section-title">{t(locale, 'fontsSection')}</span>
-                <button className="btn-subtle reset-fonts" onClick={() => { onFontsChange(defaultFonts); setResetCount((count) => count + 1); }}>{t(locale, 'resetFonts')}</button>
+                <span className="pairing-section-title">{t(locale, 'fontSize')}</span>
+                <button className="btn-subtle reset-fonts" onClick={() => onFontsChange(defaultFonts)}>{t(locale, 'resetFonts')}</button>
               </div>
-              <div className="pairing-device-list">
-                {(['ui', 'code'] as const).map((kind) => (
-                  <FontRow key={kind + resetCount} kind={kind} locale={locale} fonts={fonts} onFontsChange={onFontsChange} />
+              <div className="pairing-device-list font-sizes">
+                {(['uiSize', 'codeSize'] as const).map((key) => (
+                  <label key={key} className="pairing-device-row">
+                    {t(locale, key === 'uiSize' ? 'uiFont' : 'codeFont')}
+                    <SettingsSelect className="font-size" value={fonts[key]}
+                      onChange={(event) => onFontsChange({ ...fonts, [key]: Number(event.target.value) })}>
+                      {sizes.map((size) => <option key={size} value={size}>{size} px</option>)}
+                    </SettingsSelect>
+                  </label>
                 ))}
-                <div className="font-preview">
-                  {t(locale, 'fontExample')}
-                  <code>const app = "TokenFly";</code>
-                </div>
               </div>
             </section>
           </>}

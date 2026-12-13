@@ -59,6 +59,7 @@ import {
   ConfigOptionIcon,
   ConnectionBadge,
   SessionStatusIcon,
+  ThemeModeIcon,
   type ThemeMode,
 } from './components/StatusGlyphs';
 import { TimelineMinimap, type MinimapEntry } from './components/TimelineMinimap';
@@ -211,9 +212,14 @@ export function App() {
 
   // Theme & Locale (aligned with Android TokenFlyTheme & AppLanguage)
   const [themeMode, setThemeMode] = useState<ThemeMode>(() => getSavedTheme());
-  const [tokenflyLogo, setTokenflyLogo] = useState(lightLogo);
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const resolvedTheme = themeMode === 'system' ? (systemDark ? 'dark' : 'light') : themeMode;
+  const tokenflyLogo = resolvedTheme === 'dark' ? darkLogo : lightLogo;
+  const nextTheme = resolvedTheme === 'dark' ? 'light' : 'dark';
   const [localePref, setLocalePref] = useState<LocalePreference>(() => getSavedLocale());
   const locale = useMemo(() => resolveLocale(localePref), [localePref]);
+
+  const themeAction = t(locale, nextTheme === 'dark' ? 'switchToDark' : 'switchToLight');
 
   // Navigation history (< / >)
   const [navHistory, setNavHistory] = useState<Array<string | null>>([]);
@@ -312,20 +318,22 @@ export function App() {
     } catch {
       // ignore
     }
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      const resolved = themeMode === 'system' ? (mq.matches ? 'dark' : 'light') : themeMode;
-      document.documentElement.dataset.theme = resolved;
-      const logo = resolved === 'dark' ? darkLogo : lightLogo;
-      setTokenflyLogo(logo);
-      const link = document.querySelector<HTMLLinkElement>('link[rel=icon]');
-      if (link) link.href = logo;
-      window.tokenflyDesktop?.setWindowTheme(resolved);
-    };
-    apply();
-    mq.addEventListener('change', apply);
-    return () => mq.removeEventListener('change', apply);
   }, [themeMode]);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const update = () => setSystemDark(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+    const link = document.querySelector<HTMLLinkElement>('link[rel=icon]');
+    if (link) link.href = tokenflyLogo;
+    window.tokenflyDesktop?.setWindowTheme(resolvedTheme);
+  }, [resolvedTheme, tokenflyLogo]);
 
   useEffect(() => {
     saveLocale(localePref);
@@ -1729,6 +1737,14 @@ export function App() {
 
           <div className="topbar-right">
             <ConnectionBadge connected={Boolean(client)} locale={locale} />
+            <button
+              className="icon-btn theme-toggle"
+              title={themeAction}
+              aria-label={themeAction}
+              onClick={() => setThemeMode(nextTheme)}
+            >
+              <ThemeModeIcon mode={nextTheme} size={16} />
+            </button>
             <button className="icon-btn pairing-shortcut" title={t(locale, 'mobilePairing')} onClick={() => void handleOpenPairing()}>
               <QrCode size={16} />
               {relayStatus.connectedClients > 0 && <span className="paired-dot" />}

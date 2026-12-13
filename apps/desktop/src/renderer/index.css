@@ -538,8 +538,9 @@ button {
 
 .settings-select select:enabled:hover { border-color: var(--text-faint); }
 .settings-select select:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: none;
+  border-color: var(--muted);
+  background: var(--bg-hover);
 }
 
 .settings-import:hover { background: var(--bg-hover); }
@@ -648,6 +649,8 @@ button {
   -webkit-app-region: no-drag;
 }
 
+.topbar-left { min-width: 0; margin-right: 8px; }
+.topbar-right { flex-shrink: 0; }
 .topbar-title {
   font-size: 13.5px;
   font-weight: 600;
@@ -661,6 +664,8 @@ button {
 
 /* Floating Context Capsule (Android FloatingChrome style) */
 .tf-context-pill {
+  min-width: 0;
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -676,8 +681,9 @@ button {
   transition: border-color 120ms ease, color 120ms ease;
 }
 
+.tf-context-pill span:not(.pill-divider) { overflow: hidden; text-overflow: ellipsis; }
 .tf-context-pill:hover {
-  border-color: var(--ring);
+  border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
@@ -903,7 +909,7 @@ button {
   gap: 10px;
 }
 
-.composer-card:focus-within {
+.composer-card:has(.composer-textarea:focus) {
   border-color: var(--ring);
 }
 
@@ -1121,12 +1127,11 @@ button {
 }
 
 .empty-agent-pill:hover {
-  border-color: var(--ring);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 .empty-agent-pill.active {
-  border-color: var(--ring);
   background: var(--bg-active);
   color: var(--text-primary);
   font-weight: 600;
@@ -2564,7 +2569,9 @@ button {
 }
 .model-name svg { flex-shrink: 0; }
 .model-choice { overflow-wrap: anywhere; }
-.model-search, .font-row input {
+.model-search {
+  width: 100%;
+  margin: 6px 0;
   padding: 6px 12px;
   border: 1px solid var(--border-strong);
   background: var(--bg-raised);
@@ -2572,7 +2579,7 @@ button {
   font-size: 12px;
   line-height: 18px;
 }
-.model-search { width: 100%; margin: 6px 0; }
+.model-search:focus { outline: none; border-color: var(--muted); }
 
 .effort-track {
   position: relative;
@@ -2656,11 +2663,13 @@ button {
   border-color: var(--divider);
 }
 .settings-page .pairing-device-row { min-height: 54px; padding: 10px 16px; }
-.font-family-fields { display: grid; gap: 6px; width: 40%; margin-left: auto; }
-.font-family-fields .settings-select, .font-family-fields input { min-width: 0; width: 100%; max-width: 100%; }
-.font-row > .settings-select { width: 94px; }
-.font-preview { padding: 18px 16px; background: var(--bg-canvas); border-top: 1px solid var(--divider); }
-.font-preview code { display: block; margin-top: 8px; font: var(--code-size) / 1.6 var(--font-mono); }
+.font-sizes { flex-direction: row; }
+.font-sizes .pairing-device-row { flex: 1; min-width: 0; }
+.font-sizes .pairing-device-row + .pairing-device-row {
+  border-top: none;
+  border-inline-start: 1px solid var(--divider);
+}
+.font-sizes .settings-select { width: 100px; max-width: none; flex-shrink: 0; }
 :focus-visible { outline-color: var(--ring); }
 
 /* Workspace names stay compact in the toolbar. The menu shows complete paths. */
@@ -2694,7 +2703,7 @@ button {
   border: 1px solid var(--border-strong);
   padding: 2px 4px 2px 10px;
 }
-.workspace-menu form:focus-within { border-color: var(--ring); }
+.workspace-menu form:focus-within { border-color: var(--muted); }
 .workspace-menu input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 12px; }
 .workspace-menu [role=alert] { color: var(--error-text); font-size: 12px; padding: 0 10px 8px; overflow-wrap: anywhere; }
 .workspace-choices { overflow-y: auto; border-top: 1px solid var(--border-light); padding-top: 6px; }
@@ -2707,3 +2716,17 @@ button {
 .workspace-choices span { flex: 1; font-weight: 550; }
 .workspace-choices small { display: block; color: var(--text-muted); font-size: 11px; font-weight: 400; }
 .workspace-choices button[aria-pressed=true] { background: var(--bg-subtle); }
+
+/* Indicate keyboard focus without drawing a second frame around a picker. */
+:is(.tf-pill-control, .empty-agent-pill, .agent-filter, .group-mode-btn, .tab-btn,
+    .agent-filter-menu button, .model-menu button, .workspace-menu button,
+    .settings-page nav button):focus-visible,
+.tf-pill-control:has(.inline-select:focus-visible) {
+  outline: none;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background-color: var(--bg-active);
+  color: var(--text-primary);
+}
+.effort-track input:focus-visible { outline: none; }
+.effort-track input:focus-visible::-webkit-slider-thumb { background: var(--accent-soft); border-color: var(--accent-text); }

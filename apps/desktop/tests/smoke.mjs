@@ -156,21 +156,21 @@ try {
       assert.equal(colors.sidebar, colors.chatSidebar, theme + ' settings should match the chat sidebar');
       assert.equal(colors.card, theme === 'dark' ? 'rgb(33, 33, 33)' : 'rgb(247, 247, 248)');
     }
-    assert.equal(await evaluate(`getComputedStyle(document.querySelector('.font-preview')).backgroundColor`), surface);
+    assert.ok(await evaluate(`[...document.querySelectorAll('.settings-select select')].every(field => {
+      field.focus();
+      const style = getComputedStyle(field);
+      return style.outlineStyle === 'none' && style.boxShadow === 'none'
+        && style.borderWidth === '1px' && style.borderColor !== getComputedStyle(document.body).color;
+    })`), 'pickers keep one neutral border when focused');
   }
   assert.equal(logosByTheme.size, 2);
 
-  await evaluate(`(() => { const field = document.querySelector('#ui-family'); field.value = 'custom'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await waitFor(`!!document.querySelector('.font-row input')`, 'custom font name');
-  await evaluate(`(() => {
-    const field = document.querySelector('.font-row input');
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'Arial');
-    field.dispatchEvent(new Event('input', { bubbles: true }));
-  })()`);
+  assert.ok(await evaluate(`!document.querySelector('.font-family-fields, .font-sizes input')
+    && document.querySelectorAll('.font-sizes select').length === 2`));
   await evaluate(`(() => { const field = document.querySelectorAll('.font-size')[1]; field.value = '16'; field.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-  await waitFor(`getComputedStyle(document.querySelector('.font-preview code')).fontSize === '16px'
-    && getComputedStyle(document.querySelector('textarea')).fontFamily.includes('Arial')
-    && JSON.parse(localStorage.getItem('tokenfly.desktop.typography')).codeSize === 16`, 'live and saved font settings');
+  await waitFor(`getComputedStyle(document.body).getPropertyValue('--code-size') === '16px'
+    && getComputedStyle(document.querySelector('textarea')).fontFamily.startsWith('system-ui')
+    && JSON.parse(localStorage.getItem('tokenfly.desktop.typography')).codeSize === 16`, 'live and saved font sizes');
   await click('.reset-fonts');
   await click('[data-tab=workspaceTab]');
   assert.ok(await evaluate(`!!document.querySelector('.settings-import')`));
@@ -186,6 +186,21 @@ try {
   await evaluate(`document.querySelector('.settings-back').click()`);
   await waitFor(`document.querySelectorAll('.empty-agent-pill img.agent-glyph').length === 4 &&
     [...document.querySelectorAll('.empty-agent-pill img')].every((img) => img.naturalWidth > 0)`, 'four brand icons');
+  for (const theme of ['dark', 'light']) {
+    await click('.topbar-right .theme-toggle');
+    await waitFor(`document.documentElement.dataset.theme === '${theme}'
+      && localStorage.getItem('tokenfly.desktop.theme') === '${theme}'`, 'quick theme switch');
+    assert.ok(await evaluate(`(() => {
+      const agent = document.querySelector('.empty-agent-pill.active');
+      agent.focus();
+      const style = getComputedStyle(agent);
+      return style.outlineStyle === 'none' && style.borderColor !== getComputedStyle(document.body).color;
+    })()`), 'selected agent has no contrasting frame');
+  }
+  await click('.sidebar-settings');
+  await click('[data-tab=themeLabel]');
+  assert.equal(await evaluate(`document.querySelector('.theme-select').value`), 'light');
+  await click('.settings-back');
   const logos = await evaluate(`Object.fromEntries([...document.querySelectorAll('.empty-agent-pill')].map(
     (pill) => [pill.textContent, pill.querySelector('img').src]))`);
   assert.equal(new Set(Object.values(logos)).size, 4);
@@ -314,6 +329,7 @@ try {
   await send('markdown');
   await waitFor(`Boolean(document.querySelector('.md-root table') && document.querySelector('.md-shiki-wrap .shiki span[style]'))`, 'GFM and highlighted Markdown');
   await waitFor(`document.querySelector('.md-root .media-tile img')?.naturalWidth === 480`, 'Markdown thumbnail');
+  assert.match(await evaluate(`getComputedStyle(document.querySelector('.md-shiki-wrap code')).fontFamily`), /^ui-monospace/);
   await evaluate(`document.querySelector('.md-root .media-tile').click()`);
   await waitFor(`document.querySelector('.media-viewer img')?.naturalWidth === 800`, 'HD preview');
   await evaluate(`document.querySelector('.media-tools button:last-child').click()`);
@@ -378,6 +394,8 @@ try {
   await send('submitted message');
   await setDraft('new draft while sending');
   await waitFor(`document.body.innerText.includes('submitted message') && !document.querySelector('.attachment-chip')`, 'accepted send');
+  // Thumbnails load only in view, including when an inspector narrows the chat column.
+  await evaluate(`document.querySelector('.timeline-user .media-tile').scrollIntoView({ block: 'center' })`);
   await waitFor(`document.querySelector('.timeline-user .media-tile img')?.naturalWidth === 480`, 'user image');
   assert.ok(await evaluate(`(() => {
     const image = document.querySelector('.timeline-user .media-tile');
@@ -443,7 +461,7 @@ try {
     && document.querySelector('.composer-toolbar .static-pill img')?.src === ${JSON.stringify(logos.OMP)}`, 'session in new directory');
   await evaluate(`[...document.querySelectorAll('.session-row')].find(row => row.textContent.includes('skill:inspect')).click()`);
   await waitFor(`document.querySelector('.tf-context-pill').title.endsWith(${JSON.stringify(original)}) && document.body.innerText.includes('desktop smoke')`, 'original session retained its own workspace');
-  console.log('Desktop smoke passed: arbitrary workspace selection, settings page, font preferences, model and effort, agent filter, stop, approvals menu, skills, agent logos, OMP, toolbar alignment, Markdown, theme, code copy, file links, collapsed steps, sessions, approval, drafts and core recovery.');
+  console.log('Desktop smoke passed: arbitrary workspace selection, settings page, system fonts, quick theme switching, model and effort, agent filter, stop, approvals menu, skills, agent logos, OMP, toolbar alignment, Markdown, theme, code copy, file links, collapsed steps, sessions, approval, drafts and core recovery.');
 } finally {
   socket?.close();
   try {
