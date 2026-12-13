@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RequestError } from '@agentclientprotocol/sdk';
 import { resolveExternalAgentCommand } from '../../packages/core/src/agent-cli.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import { closeAndRemove } from '../fixtures/close-session.ts';
@@ -272,8 +273,20 @@ test('default codex and pi commands resolve workspace adapters without relying o
     env: { ...process.env, PATH: '/usr/bin:/bin' },
   });
   t.after(() => closeAndRemove(manager, directory));
-  const codexOpts = await manager.probeAgentOptions('codex', directory, true);
-  const piOpts = await manager.probeAgentOptions('pi', directory, true);
-  assert.ok(codexOpts.length > 0);
-  assert.ok(piOpts.length > 0);
+  const assertAdapterReachable = async (agent: 'codex' | 'pi') => {
+    try {
+      const options = await manager.probeAgentOptions(agent, directory, true);
+      assert.ok(options.length > 0);
+    } catch (error) {
+      // On unauthenticated CI runners, the workspace adapter still resolves,
+      // launches, and completes ACP initialize before rejecting session/new
+      // with JSON-RPC AUTH_REQUIRED (-32000).
+      if (error instanceof RequestError && error.code === -32000 && /authentication required/i.test(error.message)) {
+        return;
+      }
+      throw error;
+    }
+  };
+  await assertAdapterReachable('codex');
+  await assertAdapterReachable('pi');
 });
