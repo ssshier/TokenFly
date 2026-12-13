@@ -265,7 +265,7 @@ test('OMP resolves an explicit binary or a Bun CLI from a minimal GUI PATH', { s
   assert.equal(manager.get(session.id).timeline.find((item) => item.kind === 'assistant')?.text, '你好，完成。');
 });
 
-test('default codex and pi commands resolve workspace adapters without relying on PATH', async (t) => {
+test('default codex and pi commands resolve workspace adapters without relying on PATH', { timeout: 60_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'tokenfly-default-cmds-'));
   const manager = new SessionManager({
     workspace: directory,

@@ -165,6 +165,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve image metadata
+        id: meta
+        env:
+          RAW_OWNER: ${{ github.repository_owner }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          OWNER_LOWER="$(printf '%s' "$RAW_OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "owner=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
       - name: Build and push Relay image
         uses: docker/build-push-action@v6
         with:
@@ -172,8 +181,8 @@ jobs:
           file: deploy/Dockerfile
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
           tags: |
-            ghcr.io/${{ github.repository_owner }}/tokenfly-relay:${{ github.ref_name }}
-            ghcr.io/${{ github.repository_owner }}/tokenfly-relay:latest
+            ghcr.io/${{ steps.meta.outputs.owner }}/tokenfly-relay:${{ steps.meta.outputs.tag }}
+            ghcr.io/${{ steps.meta.outputs.owner }}/tokenfly-relay:latest
 
   publish-release:
     name: Create Draft GitHub Release

@@ -166,8 +166,17 @@ internal object SessionNotifier {
     }
 
     private fun post(context: Context, id: Int, notification: Notification) {
-        ignoreErrors {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
             NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (_: SecurityException) {
+            // Permission revoked concurrently.
+        } catch (_: Throwable) {
+            // Ignore notification delivery errors on restricted ROMs.
         }
     }
 

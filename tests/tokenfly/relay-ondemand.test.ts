@@ -12,6 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { createAuthenticatedDevelopmentRelay } from '../../apps/relay/src/authenticated.ts';
+import { loadSavedRelayCredentials } from '../../apps/tokenfly/src/config.ts';
 import { parsePairingQrUri } from '../../packages/crypto/src/index.ts';
 import { AuthenticatedRelayClient, RelayRoutingIdentity } from '../../packages/relay-client/src/client.ts';
 
@@ -103,9 +104,13 @@ test('relay account login, one-scan enrollment ownership, saved credentials and 
   assert.equal(connected.status, 200);
   assert.equal(connected.data.enabled, true);
   assert.equal(JSON.stringify(connected.data).includes(alicePass), false);
-  const credentialPath = join(dataDir, 'relay-credentials.json');
+  const credentialPath = join(dataDir, 'relay-credentials.enc');
+  await assert.rejects(() => stat(join(dataDir, 'relay-credentials.json')), { code: 'ENOENT' });
   assert.equal((await stat(credentialPath)).mode & 0o777, 0o600);
-  assert.equal(JSON.parse(await readFile(credentialPath, 'utf8')).username, aliceEmail);
+  const rawEncrypted = await readFile(credentialPath, 'utf8');
+  assert.equal(rawEncrypted.includes(alicePass), false);
+  assert.equal(rawEncrypted.includes(aliceEmail), false);
+  assert.equal(loadSavedRelayCredentials(dataDir)?.username, aliceEmail);
   await chmod(credentialPath, 0o644);
   assert.equal((await core.request('/api/relay/connect', 'POST', { url, username: aliceEmail, password: alicePass, save: true })).status, 200);
   assert.equal((await stat(credentialPath)).mode & 0o777, 0o600);

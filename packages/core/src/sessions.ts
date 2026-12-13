@@ -1480,7 +1480,7 @@ export class SessionManager {
     try {
       const init = asObject(await client.initialize());
       if (init?.protocolVersion !== 1) throw new Error('Agent does not support ACP v1');
-      const created = asObject(await client.request('session/new', { cwd: targetWorkspace, mcpServers: [] }, 20_000));
+      const created = asObject(await client.request('session/new', { cwd: targetWorkspace, mcpServers: [] }, 30_000));
       const options = parseConfigOptions(created);
       this.agentOptionsCache.set(cacheKey, structuredClone(options));
       if (typeof created?.sessionId === 'string') {

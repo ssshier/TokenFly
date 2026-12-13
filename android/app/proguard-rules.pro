@@ -7,7 +7,14 @@
 # WebRTC native JNI bindings and @CalledByNative callbacks
 -keep class org.webrtc.** { *; }
 -keep interface org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+-keep interface org.jni_zero.** { *; }
+-keepclassmembers class * {
+    @org.jni_zero.CalledByNative <methods>;
+    @org.jni_zero.AccessedByNative <fields>;
+}
 -dontwarn org.webrtc.**
+-dontwarn org.jni_zero.**
 
 # Noise Protocol Framework (noise-java uses reflection/Crypto primitives internally)
 -keep class com.southernstorm.noise.** { *; }
