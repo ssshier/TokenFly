@@ -1,5 +1,9 @@
 appId: com.tokenfly.desktop
 productName: TokenFly
+publish:
+  - provider: github
+    owner: ssshier
+    repo: TokenFly
 directories:
   output: dist
   buildResources: build

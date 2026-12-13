@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { CoreReadyInfo } from '../main/core-process';
+import type { DesktopUpdateState } from '../main/updater';
 
 export interface TokenFlyDesktopBridge {
   readonly platform: NodeJS.Platform;
@@ -13,6 +14,10 @@ export interface TokenFlyDesktopBridge {
   setOpenAtLogin(enabled: boolean): Promise<boolean>;
   updateTrayStatus(payload: { activeCount: number; approvalCount: number; mobileOnline: number }): Promise<void>;
   notify(title: string, body: string): Promise<void>;
+  getUpdateState(): Promise<DesktopUpdateState>;
+  checkForUpdates(): Promise<DesktopUpdateState>;
+  openReleasePage(): Promise<boolean>;
+  onUpdateState(listener: (state: DesktopUpdateState) => void): () => void;
 }
 
 const bridge: TokenFlyDesktopBridge = {
@@ -27,6 +32,16 @@ const bridge: TokenFlyDesktopBridge = {
   setOpenAtLogin: (enabled) => ipcRenderer.invoke('app:set-open-at-login', enabled),
   updateTrayStatus: (payload) => ipcRenderer.invoke('tray:update-status', payload),
   notify: (title, body) => ipcRenderer.invoke('notify:send', { title, body }),
+  getUpdateState: () => ipcRenderer.invoke('updater:get-state'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  openReleasePage: () => ipcRenderer.invoke('updater:open-release'),
+  onUpdateState: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: DesktopUpdateState) => listener(state);
+    ipcRenderer.on('updater:status', handler);
+    return () => {
+      ipcRenderer.removeListener('updater:status', handler);
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('tokenflyDesktop', bridge);

@@ -1,11 +1,11 @@
 import { useEffect, useState, type ComponentProps } from 'react';
 import { defaultFonts, sizes, type Typography } from '../typography';
 import {
-  Activity, ArrowLeft, Check, ChevronDown, ChevronRight, Coffee, Copy, Folder, FolderPlus,
-  Globe, History, Palette, Power, Settings, Trash2, X,
+  Activity, ArrowLeft, Check, ChevronDown, ChevronRight, Coffee, Copy, Download, Folder, FolderPlus,
+  Globe, History, Palette, Power, RefreshCw, Settings, Trash2, X,
 } from 'lucide-react';
 import { agentDisplayName, LOCALE_OPTIONS, t, type LocalePreference, type ResolvedLocale } from '../i18n';
-import type { AgentKind, RelayStatus } from '../types';
+import type { AgentKind, DesktopUpdateState, RelayStatus } from '../types';
 import { AgentIcon, ThemeModeIcon, type ThemeMode } from './StatusGlyphs';
 
 interface SettingsPageProps {
@@ -74,9 +74,12 @@ export function SettingsPage({
   const [tab, setTab] = useState<typeof categories[number][0]>('generalTab');
   const [openAtLogin, setOpenAtLogin] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
 
   useEffect(() => {
     void window.tokenflyDesktop?.getOpenAtLogin?.().then(setOpenAtLogin).catch(() => {});
+    void window.tokenflyDesktop?.getUpdateState?.().then(setUpdateState).catch(() => {});
+    return window.tokenflyDesktop?.onUpdateState?.(setUpdateState);
   }, []);
 
   const handleToggleOpenAtLogin = () => {
@@ -161,6 +164,44 @@ export function SettingsPage({
                   {keepAwake ? t(locale, 'enabledLabel') : t(locale, 'disabledLabel')}
                 </button>
               </div>
+              {window.tokenflyDesktop?.checkForUpdates && (
+                <div className="pairing-device-row">
+                  <div className="pairing-device-info">
+                    <RefreshCw size={15} />
+                    <span className="pairing-device-name">
+                      {t(locale, 'appUpdateLabel')}
+                      {updateState?.currentVersion ? ` · v${updateState.currentVersion}` : ''}
+                      {updateState?.status === 'available' && updateState.latestVersion
+                        ? ` (${t(locale, 'updateAvailable')} v${updateState.latestVersion})`
+                        : updateState?.status === 'up-to-date'
+                          ? ` (${t(locale, 'upToDate')})`
+                          : updateState?.status === 'error'
+                            ? ` (${t(locale, 'updateCheckFailed')})`
+                            : ''}
+                    </span>
+                  </div>
+                  <div style={{ display: 'inline-flex', gap: 8 }}>
+                    {updateState?.status === 'available' && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => void window.tokenflyDesktop?.openReleasePage?.()}
+                      >
+                        <Download size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                        {t(locale, 'downloadUpdate')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-subtle"
+                      disabled={updateState?.status === 'checking'}
+                      onClick={() => void window.tokenflyDesktop?.checkForUpdates?.().then(setUpdateState).catch(() => {})}
+                    >
+                      {updateState?.status === 'checking' ? t(locale, 'checkingUpdates') : t(locale, 'checkForUpdates')}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </section>}
 

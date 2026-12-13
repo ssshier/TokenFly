@@ -16,8 +16,10 @@ import {
 } from 'electron';
 import { palettes, type Variant } from '../../../../packages/theme/src/palette';
 import { TokenFlyCoreManager } from './core-process';
+import { DesktopUpdater } from './updater';
 
 const coreManager = new TokenFlyCoreManager();
+const desktopUpdater = new DesktopUpdater();
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
@@ -99,6 +101,26 @@ function updateTrayMenu(): void {
       label: openAtLogin ? '✓ 开机自动启动' : '开机自动启动',
       click: () => {
         setOpenAtLogin(!openAtLogin);
+      },
+    },
+    {
+      label: desktopUpdater.getState().status === 'available'
+        ? `发现新版本 v${desktopUpdater.getState().latestVersion}`
+        : '检查更新...',
+      click: () => {
+        const current = desktopUpdater.getState();
+        if (current.status === 'available') {
+          void desktopUpdater.openReleasePage();
+        } else {
+          void desktopUpdater.checkForUpdates().then((next) => {
+            if (next.status === 'available' && Notification.isSupported()) {
+              new Notification({
+                title: 'TokenFly 有新版本可用',
+                body: `v${next.latestVersion} 已发布，可在设置页或托盘菜单打开下载页。`,
+              }).show();
+            }
+          });
+        }
       },
     },
     { type: 'separator' },
@@ -223,6 +245,10 @@ function registerIpcHandlers(): void {
       new Notification({ title: payload.title, body: payload.body }).show();
     }
   });
+
+  ipcMain.handle('updater:get-state', () => desktopUpdater.getState());
+  ipcMain.handle('updater:check', () => desktopUpdater.checkForUpdates());
+  ipcMain.handle('updater:open-release', () => desktopUpdater.openReleasePage());
 }
 
 app.whenReady().then(async () => {
@@ -248,6 +274,14 @@ app.whenReady().then(async () => {
 
   createMainWindow();
 
+  desktopUpdater.subscribe((state) => {
+    updateTrayMenu();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('updater:status', state);
+    }
+  });
+  desktopUpdater.scheduleBackgroundCheck();
+
   const triggerRelayWakeReconnect = () => {
     const conn = coreManager.getConnection();
     if (!conn) return;
@@ -268,6 +302,7 @@ app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  desktopUpdater.dispose();
   if (keepAwakeBlockerId !== null) {
     powerSaveBlocker.stop(keepAwakeBlockerId);
     keepAwakeBlockerId = null;

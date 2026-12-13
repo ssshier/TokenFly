@@ -142,6 +142,15 @@ export type ControlEvent =
   | { type: 'pairing.pending'; pendingId: string; clientId: string; clientName: string; verificationCode: string; expiresAt: number }
   | { type: 'relay.updated' };
 
+export interface DesktopUpdateState {
+  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'error';
+  currentVersion: string;
+  latestVersion?: string;
+  releaseUrl?: string;
+  checkedAt?: number;
+  error?: string;
+}
+
 export interface DesktopBridge {
   readonly platform: string;
   getCoreConnection(): Promise<{
@@ -162,6 +171,10 @@ export interface DesktopBridge {
   setOpenAtLogin(enabled: boolean): Promise<boolean>;
   updateTrayStatus(payload: { activeCount: number; approvalCount: number; mobileOnline: number }): Promise<void>;
   notify(title: string, body: string): Promise<void>;
+  getUpdateState?: () => Promise<DesktopUpdateState>;
+  checkForUpdates?: () => Promise<DesktopUpdateState>;
+  openReleasePage?: () => Promise<boolean>;
+  onUpdateState?: (listener: (state: DesktopUpdateState) => void) => () => void;
 }
 
 declare global {
