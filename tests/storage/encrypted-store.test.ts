@@ -128,3 +128,112 @@ test('a storage failure before recovery leaves the historical session available 
   assert.equal(second.get(created.id).status, 'failed');
   assert.equal(second.get(created.id).canAttemptResume, true);
 });
+
+test('v2 store wipes pre-release v1 database cleanly, pages >200 items, ref-counts attachments, and searches encrypted items', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'tokenfly-store-v2-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const key = randomBytes(32);
+
+  // 1. Simulate a pre-release v1 SQLite database and verify automatic wipe under v2
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createCipheriv } = await import('node:crypto');
+  const legacyDb = new DatabaseSync(join(dir, 'tokenfly.sqlite'));
+  legacyDb.exec('CREATE TABLE metadata (key TEXT PRIMARY KEY, value BLOB NOT NULL);');
+  legacyDb.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at INTEGER NOT NULL, snapshot BLOB NOT NULL);');
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from('tokenfly-v1:key-check', 'utf8'));
+  const v1Encrypted = Buffer.concat([cipher.update(Buffer.from('tokenfly-storage-v1')), cipher.final()]);
+  const v1Check = Buffer.concat([nonce, cipher.getAuthTag(), v1Encrypted]);
+  legacyDb.prepare('INSERT INTO metadata(key, value) VALUES (?, ?)').run('key-check', v1Check);
+  legacyDb.prepare('INSERT INTO sessions(id, updated_at, snapshot) VALUES (?, ?, ?)').run('legacy-1', Date.now(), Buffer.from('old'));
+  legacyDb.close();
+
+  const store = new EncryptedStore(dir, key);
+  t.after(() => store.close());
+  assert.equal(store.load().length, 0);
+
+  // 2. Store 250 timeline items and verify paged lazy loading beyond 200-item initial window
+  const sharedAtt = {
+    id: 'att-1',
+    name: 'diagram.png',
+    mimeType: 'image/png',
+    size: 1024,
+    sha256: 'a'.repeat(64),
+    relativePath: '.tokenfly/uploads/diagram.png',
+    source: 'upload' as const,
+  };
+  const timeline = Array.from({ length: 250 }, (_, idx) => ({
+    id: `item-${idx + 1}`,
+    sequence: idx + 1,
+    kind: (idx % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+    text: idx === 10 ? 'Needle in deep history: quantum-bridge-42' : `Message #${idx + 1}`,
+    ...(idx === 0 ? { attachments: [sharedAtt] } : {}),
+  }));
+  store.save({
+    view: {
+      id: 'sess-long',
+      agent: 'claude',
+      workspace: '/ws/long',
+      title: 'Long Session',
+      status: 'idle',
+      revision: 250,
+      updatedAt: Date.now(),
+      projectionEpoch: 1,
+      timeline,
+      historyTruncated: false,
+      canAttemptResume: false,
+      approvals: [],
+    },
+    agentSessionId: 'agent-long',
+    operations: [['op_1', { textHash: 'h1', runId: 'r1' }]],
+  });
+
+  assert.equal(store.countTimelineItems('sess-long'), 250);
+  const loaded = store.load();
+  assert.equal(loaded[0].view.timeline.length, 200);
+  assert.equal(loaded[0].view.timeline[0].sequence, 51);
+  assert.equal(loaded[0].view.timeline.at(-1)?.sequence, 250);
+
+  const olderPage = store.loadHistoryPage('sess-long', 51, 30);
+  assert.equal(olderPage.items.length, 30);
+  assert.equal(olderPage.items[0].sequence, 21);
+  assert.equal(olderPage.items.at(-1)?.sequence, 50);
+  assert.equal(olderPage.hasMoreOlder, true);
+
+  const oldestPage = store.loadHistoryPage('sess-long', 21, 30);
+  assert.equal(oldestPage.items.length, 20);
+  assert.equal(oldestPage.items[0].sequence, 1);
+  assert.equal(oldestPage.hasMoreOlder, false);
+
+  // 3. Encrypted cross-session search finds deep item #11
+  const hits = store.searchTimeline('quantum-bridge-42');
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].sessionId, 'sess-long');
+  assert.equal(hits[0].sequence, 11);
+
+  // 4. Attachment content-addressed ref counting across sessions
+  store.save({
+    view: {
+      id: 'sess-ref2',
+      agent: 'claude',
+      workspace: '/ws/long',
+      title: 'Ref 2',
+      status: 'idle',
+      revision: 1,
+      updatedAt: Date.now(),
+      projectionEpoch: 1,
+      timeline: [{ id: 'i1', sequence: 1, kind: 'user', text: 'shared', attachments: [{ ...sharedAtt, id: 'att-2' }] }],
+      historyTruncated: false,
+      canAttemptResume: false,
+      approvals: [],
+    },
+    agentSessionId: 'agent-ref2',
+    operations: [],
+  });
+  assert.equal(store.getAttachmentRefCount(sharedAtt.sha256), 2);
+  store.remove('sess-long');
+  assert.equal(store.getAttachmentRefCount(sharedAtt.sha256), 1);
+  store.remove('sess-ref2');
+  assert.equal(store.getAttachmentRefCount(sharedAtt.sha256), 0);
+});

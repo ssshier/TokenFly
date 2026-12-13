@@ -1,6 +1,35 @@
 import { isAgentKind } from './agents.ts';
 
-export const REMOTE_PROTOCOL_VERSION = 1;
+export const REMOTE_PROTOCOL_VERSION = 2;
+export const MIN_REMOTE_PROTOCOL_VERSION = 2;
+export const MAX_REMOTE_PROTOCOL_VERSION = 2;
+
+export const HOST_PROTOCOL_CAPABILITIES = [
+  'sync.delta',
+  'history.paged',
+  'webrtc.direct',
+  'webrtc.trickle',
+  'media.chunked',
+  'native.import',
+  'workspaces.browse',
+  'agents.claude',
+] as const;
+
+export type ProtocolCapability = typeof HOST_PROTOCOL_CAPABILITIES[number];
+
+export class RemoteRpcProtocolError extends Error {
+  readonly code: string;
+  readonly requestId?: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(code: string, message: string, options?: { requestId?: string; details?: Record<string, unknown> }) {
+    super(message);
+    this.name = 'RemoteRpcProtocolError';
+    this.code = code;
+    this.requestId = options?.requestId;
+    this.details = options?.details;
+  }
+}
 
 const REQUEST_ID_REGEX = /^[A-Za-z0-9_-]{4,128}$/;
 const UUID_OR_ID_REGEX = /^[0-9a-f-]{8,64}$/;
@@ -64,6 +93,106 @@ export interface RemoteRpcResponse {
   error?: {
     code: string;
     message: string;
+    details?: Record<string, unknown>;
+  };
+}
+
+export interface HostHelloInfo {
+  daemonVersion: string;
+  deviceId: string;
+  deviceName: string;
+  workspace: string;
+  workspaces: string[];
+  agents: readonly string[];
+  capabilities?: readonly string[];
+  minClientVersion?: string;
+}
+
+export interface NegotiatedHelloResult {
+  protocolVersion: number;
+  minSupportedVersion: number;
+  maxSupportedVersion: number;
+  daemonVersion: string;
+  deviceId: string;
+  deviceName: string;
+  workspace: string;
+  workspaces: string[];
+  agents: string[];
+  negotiatedCapabilities: string[];
+  capabilities: {
+    webrtc: boolean;
+    trickleIce: boolean;
+  };
+  compatibility: {
+    status: 'ok' | 'upgrade_recommended';
+    minClientVersion: string;
+  };
+}
+
+export function negotiateProtocolHello(
+  params: Record<string, unknown>,
+  host: HostHelloInfo,
+): NegotiatedHelloResult {
+  const clientMin = typeof params.minProtocolVersion === 'number'
+    ? params.minProtocolVersion
+    : (typeof params.maxProtocolVersion === 'number' ? params.maxProtocolVersion : REMOTE_PROTOCOL_VERSION);
+  const clientMax = typeof params.maxProtocolVersion === 'number'
+    ? params.maxProtocolVersion
+    : (typeof params.minProtocolVersion === 'number' ? params.minProtocolVersion : REMOTE_PROTOCOL_VERSION);
+  const low = Math.max(clientMin, MIN_REMOTE_PROTOCOL_VERSION);
+  const high = Math.min(clientMax, MAX_REMOTE_PROTOCOL_VERSION);
+  if (low > high) {
+    throw new RemoteRpcProtocolError(
+      'PROTOCOL_VERSION_UNSUPPORTED',
+      `Protocol version mismatch: client supports v${clientMin}..v${clientMax}, host supports v${MIN_REMOTE_PROTOCOL_VERSION}..v${MAX_REMOTE_PROTOCOL_VERSION}`,
+      {
+        details: {
+          minSupportedVersion: MIN_REMOTE_PROTOCOL_VERSION,
+          maxSupportedVersion: MAX_REMOTE_PROTOCOL_VERSION,
+          daemonVersion: host.daemonVersion,
+          clientMinVersion: clientMin,
+          clientMaxVersion: clientMax,
+        },
+      },
+    );
+  }
+
+  const hostCaps = host.capabilities ? [...host.capabilities] : [...HOST_PROTOCOL_CAPABILITIES];
+  const hostCapSet = new Set(hostCaps);
+  let negotiatedCapabilities: string[];
+  if (Array.isArray(params.capabilities)) {
+    const seen = new Set<string>();
+    negotiatedCapabilities = [];
+    for (const raw of params.capabilities) {
+      if (typeof raw === 'string' && hostCapSet.has(raw) && !seen.has(raw)) {
+        seen.add(raw);
+        negotiatedCapabilities.push(raw);
+      }
+    }
+  } else {
+    negotiatedCapabilities = hostCaps;
+  }
+
+  const negotiatedSet = new Set(negotiatedCapabilities);
+  return {
+    protocolVersion: high,
+    minSupportedVersion: MIN_REMOTE_PROTOCOL_VERSION,
+    maxSupportedVersion: MAX_REMOTE_PROTOCOL_VERSION,
+    daemonVersion: host.daemonVersion,
+    deviceId: host.deviceId,
+    deviceName: host.deviceName,
+    workspace: host.workspace,
+    workspaces: [...host.workspaces],
+    agents: [...host.agents],
+    negotiatedCapabilities,
+    capabilities: {
+      webrtc: negotiatedSet.has('webrtc.direct'),
+      trickleIce: negotiatedSet.has('webrtc.trickle'),
+    },
+    compatibility: {
+      status: 'ok',
+      minClientVersion: host.minClientVersion ?? '0.1.0',
+    },
   };
 }
 
@@ -140,12 +269,41 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
   const requestId = requireString(obj, 'requestId', REQUEST_ID_REGEX, 128);
   const method = requireString(obj, 'method', undefined, 64);
   if (!ALLOWED_METHODS.has(method)) {
-    throw new Error(`Unsupported RPC method: ${method}`);
+    throw new RemoteRpcProtocolError('METHOD_NOT_SUPPORTED', `Unsupported RPC method: ${method}`, {
+      requestId,
+      details: { method },
+    });
   }
   const params = obj.params === undefined ? {} : asRecord(obj.params);
 
   switch (method as RemoteRpcMethod) {
     case 'system.hello':
+      if (params.minProtocolVersion !== undefined && (typeof params.minProtocolVersion !== 'number' || !Number.isInteger(params.minProtocolVersion) || params.minProtocolVersion < 1 || params.minProtocolVersion > 1000)) {
+        throw new Error('Invalid minProtocolVersion');
+      }
+      if (params.maxProtocolVersion !== undefined && (typeof params.maxProtocolVersion !== 'number' || !Number.isInteger(params.maxProtocolVersion) || params.maxProtocolVersion < 1 || params.maxProtocolVersion > 1000)) {
+        throw new Error('Invalid maxProtocolVersion');
+      }
+      if (typeof params.minProtocolVersion === 'number' && typeof params.maxProtocolVersion === 'number' && params.minProtocolVersion > params.maxProtocolVersion) {
+        throw new Error('Invalid protocol version range');
+      }
+      if (params.clientVersion !== undefined && (typeof params.clientVersion !== 'string' || params.clientVersion.length > 64)) {
+        throw new Error('Invalid clientVersion');
+      }
+      if (params.clientPlatform !== undefined && (typeof params.clientPlatform !== 'string' || params.clientPlatform.length > 32)) {
+        throw new Error('Invalid clientPlatform');
+      }
+      if (params.capabilities !== undefined) {
+        if (!Array.isArray(params.capabilities) || params.capabilities.length > 64) {
+          throw new Error('Invalid capabilities');
+        }
+        for (const cap of params.capabilities) {
+          if (typeof cap !== 'string' || cap.length === 0 || cap.length > 64) {
+            throw new Error('Invalid capability entry');
+          }
+        }
+      }
+      break;
     case 'transport.webrtcConfig':
     case 'workspaces.list':
       break;

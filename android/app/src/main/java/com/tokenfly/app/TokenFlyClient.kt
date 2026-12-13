@@ -36,6 +36,20 @@ internal enum class TransportPolicy(val key: String) {
     }
 }
 
+internal const val REMOTE_PROTOCOL_MIN_VERSION = 2
+internal const val REMOTE_PROTOCOL_MAX_VERSION = 2
+
+internal val ANDROID_CLIENT_CAPABILITIES = listOf(
+    "sync.delta",
+    "history.paged",
+    "webrtc.direct",
+    "webrtc.trickle",
+    "media.chunked",
+    "native.import",
+    "workspaces.browse",
+    "agents.claude",
+)
+
 internal data class DeviceInfo(
     val workspace: String,
     val workspaces: List<String>,
@@ -43,6 +57,10 @@ internal data class DeviceInfo(
     val deviceName: String = "",
     val supportsWebRtc: Boolean = false,
     val supportsTrickleIce: Boolean = false,
+    val protocolVersion: Int = REMOTE_PROTOCOL_MAX_VERSION,
+    val daemonVersion: String = "",
+    val negotiatedCapabilities: Set<String> = emptySet(),
+    val compatibilityStatus: String = "ok",
 )
 
 internal data class SessionConfigChoice(
@@ -203,9 +221,19 @@ internal object SessionJsonParser {
         val agents = if (rawAgents == null) listOf("opencode", "codex") else
             List(rawAgents.length()) { rawAgents.optString(it) }.filter { it in AGENT_IDS }.distinct()
         val deviceName = value.optString("deviceName").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+        val negotiatedArr = value.optJSONArray("negotiatedCapabilities")
+        val negotiatedCapabilities = if (negotiatedArr == null) emptySet() else buildSet {
+            for (i in 0 until negotiatedArr.length()) {
+                val cap = negotiatedArr.optString(i)
+                if (cap.isNotBlank()) add(cap)
+            }
+        }
         val caps = value.optJSONObject("capabilities")
-        val supportsWebRtc = caps?.optBoolean("webrtc", false) == true
-        val supportsTrickleIce = caps?.optBoolean("trickleIce", false) == true
+        val supportsWebRtc = negotiatedCapabilities.contains("webrtc.direct") || caps?.optBoolean("webrtc", false) == true
+        val supportsTrickleIce = negotiatedCapabilities.contains("webrtc.trickle") || caps?.optBoolean("trickleIce", false) == true
+        val protocolVersion = value.optInt("protocolVersion", REMOTE_PROTOCOL_MAX_VERSION)
+        val daemonVersion = value.optString("daemonVersion").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
+        val compatibilityStatus = value.optJSONObject("compatibility")?.optString("status", "ok")?.ifBlank { "ok" } ?: "ok"
         return DeviceInfo(
             workspace = primary,
             workspaces = list,
@@ -213,6 +241,10 @@ internal object SessionJsonParser {
             deviceName = deviceName,
             supportsWebRtc = supportsWebRtc,
             supportsTrickleIce = supportsTrickleIce,
+            protocolVersion = protocolVersion,
+            daemonVersion = daemonVersion,
+            negotiatedCapabilities = negotiatedCapabilities,
+            compatibilityStatus = compatibilityStatus,
         )
     }
 

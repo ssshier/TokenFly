@@ -1,42 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   AlertTriangle,
-  Archive,
-  ArchiveRestore,
   ArrowDown,
   ArrowUp,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Copy,
-  Download,
   ExternalLink,
   FileCode2,
   Folder,
-  FolderPlus,
-  GitCompare,
-  GitFork,
   Image,
   Laptop,
   Loader2,
-  MessageSquareQuote,
   PanelLeft,
   PanelRight,
   Paperclip,
-  Puzzle,
-  Pencil,
-  Pin,
-  PinOff,
   Plus,
+  Puzzle,
   QrCode,
-  Search,
-  Settings,
-  Smartphone,
   Sparkles,
   Square,
-  SquarePen,
   Terminal,
-  Trash2,
   X,
 } from 'lucide-react';
 import { AGENT_IDS } from '../../../../packages/protocol/src/agents';
@@ -44,22 +28,24 @@ import lightLogo from './assets/tokenfly-icon.svg';
 import darkLogo from './assets/tokenfly-icon-dark.svg';
 import { groupTimeline, noticeText, turnActivity, turnLabel } from './turns';
 import { TokenFlyApiClient } from './api';
-import { DiffViewer } from './components/DiffViewer';
 import { MediaFile, imagePath } from './components/MediaFile';
 import { MarkdownMessage } from './components/MarkdownMessage';
 import { NativeImportModal } from './components/NativeImportModal';
+import { PairingModal } from './components/PairingModal';
+import { SessionContextMenu } from './components/SessionContextMenu';
+import { SessionSidebar } from './components/SessionSidebar';
 import { SkillPicker } from './components/SkillPicker';
+import { WorkspaceInspector } from './components/WorkspaceInspector';
 import { WorkspacePicker } from './components/WorkspacePicker';
 import { PermissionPicker } from './components/PermissionPicker';
 import { SettingsPage } from './components/SettingsPage';
+import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useTypography } from './typography';
-import { AgentFilter } from './components/AgentFilter';
 import { ModelPicker, splitConfigOptions } from './components/ModelPicker';
 import {
   AgentIcon,
   ConfigOptionIcon,
   ConnectionBadge,
-  SessionStatusIcon,
   ThemeModeIcon,
   type ThemeMode,
 } from './components/StatusGlyphs';
@@ -72,6 +58,22 @@ import {
   t,
   type LocalePreference,
 } from './i18n';
+import {
+  GROUP_BY_STORAGE_KEY,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_BYTES,
+  SLASH_COMMANDS,
+  THEME_STORAGE_KEY,
+  basename,
+  formatBytes,
+  getSavedGroupBy,
+  getSavedTheme,
+  groupVisibleSessions,
+  mergeTimelineItems,
+  readFileAsBase64,
+  type PendingAttachment,
+  type SessionGroupBy,
+} from './utils/sessionHelpers';
 import type {
   AgentKind,
   PairedClient,
@@ -85,67 +87,6 @@ import type {
   WorkspaceEntry,
 } from './types';
 
-interface PendingAttachment {
-  id: string;
-  name: string;
-  mimeType: string;
-  size: number;
-  file: File;
-}
-
-type SessionGroupBy = 'agent_workspace' | 'workspace_agent';
-
-const MAX_ATTACHMENTS = 5;
-const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;
-const THEME_STORAGE_KEY = 'tokenfly.desktop.theme';
-const GROUP_BY_STORAGE_KEY = 'tokenfly.desktop.groupBy';
-const AGENT_ORDER = Object.fromEntries(AGENT_IDS.map((id, index) => [id, index]));
-
-function getSavedTheme(): ThemeMode {
-  try {
-    const raw = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (raw === 'system' || raw === 'light' || raw === 'dark') return raw;
-  } catch {
-    // ignore
-  }
-  return 'system';
-}
-
-function getSavedGroupBy(): SessionGroupBy {
-  try {
-    const raw = window.localStorage.getItem(GROUP_BY_STORAGE_KEY);
-    if (raw === 'agent_workspace' || raw === 'workspace_agent') return raw;
-  } catch {
-    // ignore
-  }
-  return 'agent_workspace';
-}
-
-function basename(path: string): string {
-  const cleaned = path.replace(/[\\/]+$/, '');
-  const parts = cleaned.split(/[\\/]/);
-  return parts[parts.length - 1] || path;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function readFileAsBase64(file: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = String(reader.result ?? '');
-      const comma = result.indexOf(',');
-      resolve(comma >= 0 ? result.slice(comma + 1) : result);
-    };
-    reader.onerror = () => reject(new Error('Failed to read file'));
-    reader.readAsDataURL(file);
-  });
-}
-
 function AttachmentIcon({ file }: { file: File }) {
   const [uri, setUri] = useState('');
   useEffect(() => {
@@ -155,22 +96,6 @@ function AttachmentIcon({ file }: { file: File }) {
     return () => URL.revokeObjectURL(url);
   }, [file]);
   return uri ? <img alt={file.name} src={uri} /> : <Paperclip size={11} />;
-}
-
-const SLASH_COMMANDS = [
-  { cmd: '/review', prompt: 'Review the current uncommitted git diff and point out bugs, risks, and improvements.' },
-  { cmd: '/fix', prompt: 'Investigate and fix the current error or failing test with minimal changes.' },
-  { cmd: '/test', prompt: 'Run the relevant test suite and summarize any failures.' },
-  { cmd: '/explain', prompt: 'Explain how the referenced code works step by step.' },
-  { cmd: '/commit', prompt: 'Summarize the current changes and prepare a concise commit message.' },
-] as const;
-
-function mergeTimelineItems(existing: TimelineItem[], incoming: TimelineItem[]): TimelineItem[] {
-  if (incoming.length === 0) return existing;
-  const byId = new Map<string, TimelineItem>();
-  for (const item of existing) byId.set(item.id, item);
-  for (const item of incoming) byId.set(item.id, item);
-  return [...byId.values()].sort((a, b) => (a.sequence - b.sequence) || a.id.localeCompare(b.id));
 }
 
 export function App() {
@@ -447,39 +372,21 @@ export function App() {
     }
   }, []);
 
-  // Global keyboard shortcuts (Cmd/Ctrl + K / N / B / J)
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      const mod = event.metaKey || event.ctrlKey;
-      if (settingsOpen) {
-        if (event.key === 'Escape' && !nativeImportOpen) setSettingsOpen(false);
-        return;
-      }
-      if (!mod) return;
-      const key = event.key.toLowerCase();
-      if (key === ',' && !document.querySelector('.modal-backdrop')) {
-        event.preventDefault();
-        document.querySelectorAll<HTMLElement>(':popover-open').forEach((element) => element.hidePopover());
-        setSettingsOpen(true);
-      } else if (key === 'k') {
-        event.preventDefault();
-        setSidebarOpen(true);
-        setSearchOpen(true);
-        setTimeout(() => searchInputRef.current?.focus(), 20);
-      } else if (key === 'n') {
-        event.preventDefault();
-        navigateToSession(null);
-      } else if (key === 'b') {
-        event.preventDefault();
-        setSidebarOpen((v) => !v);
-      } else if (key === 'j') {
-        event.preventDefault();
-        setInspectorOpen((v) => !v);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [navigateToSession, settingsOpen, nativeImportOpen]);
+  // Global keyboard shortcuts (Cmd/Ctrl + , / K / N / B / J)
+  useGlobalShortcuts({
+    settingsOpen,
+    nativeImportOpen,
+    searchInputRef,
+    onCloseSettings: () => setSettingsOpen(false),
+    onOpenSettings: () => setSettingsOpen(true),
+    onOpenSearch: () => {
+      setSidebarOpen(true);
+      setSearchOpen(true);
+    },
+    onNewChat: () => navigateToSession(null),
+    onToggleSidebar: () => setSidebarOpen((v) => !v),
+    onToggleInspector: () => setInspectorOpen((v) => !v),
+  });
 
   // Bootstrap connection to TokenFly execution core
   useEffect(() => {
@@ -783,113 +690,10 @@ export function App() {
     ? sessions.filter((session) => agentFilter.includes(session.agent)) : sessions, [sessions, agentFilter]);
 
   // Group sessions matching Android SessionOrganization (Pinned + 2-level Agent/Workspace or Workspace/Agent)
-  const { pinnedSessions, sessionGroups } = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const visible = filteredSessions.filter((s) =>
-      !s.archived && (
-        !q
-        || s.title.toLowerCase().includes(q)
-        || s.workspace.toLowerCase().includes(q)
-        || agentDisplayName(s.agent).toLowerCase().includes(q)
-      ),
-    );
-    const byUpdatedDesc = (a: SessionSummary, b: SessionSummary) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
-    const pinned = visible.filter((s) => s.pinned).sort(byUpdatedDesc);
-    const remaining = visible.filter((s) => !s.pinned);
-
-    interface SubgroupItem {
-      key: string;
-      title: string;
-      agent?: AgentKind;
-      workspace?: string;
-      sessions: SessionSummary[];
-    }
-    interface GroupItem {
-      key: string;
-      title: string;
-      agent?: AgentKind;
-      workspace?: string;
-      count: number;
-      subgroups: SubgroupItem[];
-    }
-
-    const groups: GroupItem[] = [];
-    if (groupBy === 'agent_workspace') {
-      const byAgent = new Map<AgentKind, SessionSummary[]>();
-      for (const s of remaining) {
-        const list = byAgent.get(s.agent) ?? [];
-        list.push(s);
-        byAgent.set(s.agent, list);
-      }
-      const sortedAgents = [...byAgent.entries()].sort(([a], [b]) =>
-        (AGENT_ORDER[a] ?? 99) - (AGENT_ORDER[b] ?? 99) || a.localeCompare(b),
-      );
-      for (const [agent, agentSessions] of sortedAgents) {
-        const byWs = new Map<string, SessionSummary[]>();
-        for (const s of agentSessions) {
-          const list = byWs.get(s.workspace) ?? [];
-          list.push(s);
-          byWs.set(s.workspace, list);
-        }
-        const subgroups: SubgroupItem[] = [...byWs.entries()]
-          .sort(([, a], [, b]) => Math.max(...b.map((x) => x.updatedAt ?? 0)) - Math.max(...a.map((x) => x.updatedAt ?? 0)))
-          .map(([ws, list]) => ({
-            key: `agent:${agent}|ws:${ws}`,
-            title: basename(ws),
-            agent,
-            workspace: ws,
-            sessions: list.sort(byUpdatedDesc),
-          }));
-        groups.push({
-          key: `agent:${agent}`,
-          title: agentDisplayName(agent),
-          agent,
-          count: agentSessions.length,
-          subgroups,
-        });
-      }
-    } else {
-      const byWs = new Map<string, SessionSummary[]>();
-      for (const ws of workspaces) {
-        if (!agentFilter.length && (!q || ws.toLowerCase().includes(q))) byWs.set(ws, []);
-      }
-      for (const s of remaining) {
-        const list = byWs.get(s.workspace) ?? [];
-        list.push(s);
-        byWs.set(s.workspace, list);
-      }
-      const sortedWorkspaces = [...byWs.entries()].sort(([, a], [, b]) => {
-        const maxA = a.length ? Math.max(...a.map((x) => x.updatedAt ?? 0)) : -1;
-        const maxB = b.length ? Math.max(...b.map((x) => x.updatedAt ?? 0)) : -1;
-        return maxB - maxA;
-      });
-      for (const [ws, wsSessions] of sortedWorkspaces) {
-        const byAgent = new Map<AgentKind, SessionSummary[]>();
-        for (const s of wsSessions) {
-          const list = byAgent.get(s.agent) ?? [];
-          list.push(s);
-          byAgent.set(s.agent, list);
-        }
-        const subgroups: SubgroupItem[] = [...byAgent.entries()]
-          .sort(([a], [b]) => (AGENT_ORDER[a] ?? 99) - (AGENT_ORDER[b] ?? 99) || a.localeCompare(b))
-          .map(([agent, list]) => ({
-            key: `ws:${ws}|agent:${agent}`,
-            title: agentDisplayName(agent),
-            agent,
-            workspace: ws,
-            sessions: list.sort(byUpdatedDesc),
-          }));
-        groups.push({
-          key: `ws:${ws}`,
-          title: basename(ws),
-          workspace: ws,
-          count: wsSessions.length,
-          subgroups,
-        });
-      }
-    }
-    return { pinnedSessions: pinned, sessionGroups: groups };
-  }, [filteredSessions, agentFilter, workspaces, searchQuery, groupBy]);
+  const { pinnedSessions, sessionGroups } = useMemo(
+    () => groupVisibleSessions({ filteredSessions, agentFilter, workspaces, searchQuery, groupBy }),
+    [filteredSessions, agentFilter, workspaces, searchQuery, groupBy],
+  );
 
   const archivedSessions = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1360,296 +1164,51 @@ export function App() {
     <div className={settingsOpen ? 'app-shell in-settings' : 'app-shell'} data-platform={window.tokenflyDesktop?.platform}>
       {/* Left Sidebar */}
       {sidebarOpen && (
-        <aside className="sidebar">
-          <div className="sidebar-drag-header">
-            <AgentFilter locale={locale} value={agentFilter} onChange={setAgentFilter} />
-            <button className="icon-btn" title={t(locale, 'collapseSidebar')} onClick={() => setSidebarOpen(false)}>
-              <PanelLeft size={16} />
-            </button>
-          </div>
-
-          <div className="sidebar-actions">
-            <button className="nav-item" onClick={() => startNewChatIn()}>
-              <SquarePen size={16} />
-              <span>{t(locale, 'newChat')}</span>
-              <kbd>{window.tokenflyDesktop?.platform === 'darwin' ? '⌘N' : 'Ctrl N'}</kbd>
-            </button>
-            <button className={`icon-btn ${searchOpen ? 'active' : ''}`} title={t(locale, 'searchSessions')}
-              onClick={() => { setSearchOpen(!searchOpen); setSearchQuery(''); }}>
-              <Search size={16} />
-            </button>
-            <button className={`icon-btn ${inspectorOpen && inspectorTab === 'changes' ? 'active' : ''}`}
-              title={t(locale, 'codeReview')}
-              onClick={() => { setInspectorOpen(!inspectorOpen || inspectorTab !== 'changes'); setInspectorTab('changes'); }}>
-              <GitCompare size={16} />
-            </button>
-          </div>
-
-          {searchOpen && (
-            <div className="sidebar-search">
-              <Search size={13} color="var(--text-muted)" />
-              <input
-                ref={searchInputRef}
-                autoFocus
-                placeholder={t(locale, 'searchPlaceholder')}
-                onKeyDown={(e) => { if (e.key === 'Escape') { setSearchOpen(false); setSearchQuery(''); } }}
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-              />
-            </div>
-          )}
-
-          <div className="sidebar-scroll">
-            {pinnedSessions.length > 0 && (
-              <div className="pinned-section">
-                <div className="section-label">
-                  <span className="section-label-left">
-                    <Pin size={11} />
-                    <span>{t(locale, 'pinned')}</span>
-                    <span className="group-count">{pinnedSessions.length}</span>
-                  </span>
-                </div>
-                {pinnedSessions.map((s) => (
-                  <div
-                    key={`pin-${s.id}`}
-                    className={`session-row pinned-row ${selectedId === s.id ? 'active' : ''} ${sessionMenu?.session.id === s.id ? 'context-open' : ''}`}
-                    onClick={() => navigateToSession(s.id)}
-                    onContextMenu={(e) => openSessionContextMenu(e, s)}
-                  >
-                    <AgentIcon agent={s.agent} size={13} />
-                    {renamingSessionId === s.id ? (
-                      <input
-                        autoFocus
-                        className="session-inline-rename"
-                        value={sidebarTitleDraft}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => setSidebarTitleDraft(e.target.value)}
-                        onBlur={() => void handleCommitSidebarRename(s)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') void handleCommitSidebarRename(s);
-                          if (e.key === 'Escape') setRenamingSessionId(null);
-                        }}
-                      />
-                    ) : (
-                      <span className="session-row-title">{s.title}</span>
-                    )}
-                    <span className="session-status-indicator">
-                      <SessionStatusIcon resumable={s.canAttemptResume} status={s.status} locale={locale} />
-                    </span>
-                    <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className="icon-btn small pinned-active"
-                        title={t(locale, 'unpin')}
-                        onClick={() => void handleTogglePin(s)}
-                      >
-                        <PinOff size={12} />
-                      </button>
-                      <button
-                        className="icon-btn small"
-                        title={t(locale, 'archive')}
-                        onClick={() => void handleArchiveToggle(s, true)}
-                      >
-                        <Archive size={12} />
-                      </button>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="section-label">
-              <div className="group-mode-toggle" role="tablist">
-                <button
-                  type="button"
-                  className={`group-mode-btn ${groupBy === 'agent_workspace' ? 'active' : ''}`}
-                  onClick={() => setGroupBy('agent_workspace')}
-                >
-                  {t(locale, 'groupByAgent')}
-                </button>
-                <button
-                  type="button"
-                  className={`group-mode-btn ${groupBy === 'workspace_agent' ? 'active' : ''}`}
-                  onClick={() => setGroupBy('workspace_agent')}
-                >
-                  {t(locale, 'groupByWorkspace')}
-                </button>
-              </div>
-              <button className="icon-btn small" title={t(locale, activeSession ? 'newInFolder' : 'addWorkspace')} disabled={!client || sending || choosingWorkspace} onClick={() => handleAddWorkspace()}>
-                <FolderPlus size={14} />
-              </button>
-            </div>
-
-            {sessionGroups.map((group) => {
-              const collapsed = collapsedGroups[group.key] === true;
-              return (
-                <div key={group.key} className="project-group">
-                  <div
-                    className="project-header"
-                    onClick={() => setCollapsedGroups((prev) => ({ ...prev, [group.key]: !collapsed }))}
-                  >
-                    <span className="project-header-left">
-                      {group.agent ? <AgentIcon agent={group.agent} size={14} /> : <Folder size={14} />}
-                      <span className="project-name">{group.title}</span>
-                      {group.count > 0 && <span className="group-count">{group.count}</span>}
-                    </span>
-                    <span className="project-header-right">
-                      <button
-                        type="button"
-                        className="icon-btn small group-quick-add"
-                        title={t(locale, 'newInGroup')}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          startNewChatIn({ agent: group.agent, workspace: group.workspace });
-                        }}
-                      >
-                        <Plus size={12} />
-                      </button>
-                      <span className="group-chevron">
-                        {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                      </span>
-                    </span>
-                  </div>
-
-                  {!collapsed && group.subgroups.map((sub) => {
-                    const subCollapsed = collapsedGroups[sub.key] === true;
-                    return (
-                      <div key={sub.key} className="subgroup-block">
-                        <div
-                          className="subgroup-header"
-                          onClick={() => setCollapsedGroups((prev) => ({ ...prev, [sub.key]: !subCollapsed }))}
-                        >
-                          <span className="project-header-left">
-                            {groupBy === 'agent_workspace'
-                              ? <Folder size={12} />
-                              : <AgentIcon agent={sub.agent ?? 'codex'} size={12} />}
-                            <span className="subgroup-name">{sub.title}</span>
-                            <span className="group-count">{sub.sessions.length}</span>
-                          </span>
-                          <span className="project-header-right">
-                            <button
-                              type="button"
-                              className="icon-btn small group-quick-add"
-                              title={t(locale, 'newInGroup')}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                startNewChatIn({ agent: sub.agent, workspace: sub.workspace });
-                              }}
-                            >
-                              <Plus size={11} />
-                            </button>
-                            <span className="group-chevron">
-                              {subCollapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
-                            </span>
-                          </span>
-                        </div>
-
-                        {!subCollapsed && sub.sessions.map((s) => (
-                          <div
-                            key={s.id}
-                            className={`session-row nested-row ${selectedId === s.id ? 'active' : ''} ${sessionMenu?.session.id === s.id ? 'context-open' : ''}`}
-                            onClick={() => navigateToSession(s.id)}
-                            onContextMenu={(e) => openSessionContextMenu(e, s)}
-                          >
-                            {renamingSessionId === s.id ? (
-                              <input
-                                autoFocus
-                                className="session-inline-rename"
-                                value={sidebarTitleDraft}
-                                onClick={(e) => e.stopPropagation()}
-                                onChange={(e) => setSidebarTitleDraft(e.target.value)}
-                                onBlur={() => void handleCommitSidebarRename(s)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') void handleCommitSidebarRename(s);
-                                  if (e.key === 'Escape') setRenamingSessionId(null);
-                                }}
-                              />
-                            ) : (
-                              <span className="session-row-title">{s.title}</span>
-                            )}
-                            <span className="session-status-indicator">
-                              <SessionStatusIcon resumable={s.canAttemptResume} status={s.status} locale={locale} />
-                            </span>
-                            <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-                              <button
-                                className="icon-btn small"
-                                title={s.pinned ? t(locale, 'unpin') : t(locale, 'pin')}
-                                onClick={() => void handleTogglePin(s)}
-                              >
-                                {s.pinned ? <PinOff size={12} /> : <Pin size={12} />}
-                              </button>
-                              <button
-                                className="icon-btn small"
-                                title={t(locale, 'archive')}
-                                onClick={() => void handleArchiveToggle(s, true)}
-                              >
-                                <Archive size={12} />
-                              </button>
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
-              );
-            })}
-
-            {!!agentFilter.length && !sessionGroups.length && !pinnedSessions.length && !archivedSessions.length && (
-              <div className="filter-empty">
-                {t(locale, 'noFilteredSessions')}
-                <button onClick={() => setAgentFilter([])}>{t(locale, 'filterAll')}</button>
-              </div>
-            )}
-            {archivedSessions.length > 0 && (
-              <div className="archived-section">
-                <div
-                  className="project-header"
-                  onClick={() => setArchivedExpanded((v) => !v)}
-                >
-                  <span className="project-header-left">
-                    <Archive size={13} />
-                    <span className="project-name">{t(locale, 'archivedSection')}</span>
-                    <span className="group-count">{archivedSessions.length}</span>
-                  </span>
-                  <span className="project-header-right">
-                    <span className="group-chevron">
-                      {archivedExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                    </span>
-                  </span>
-                </div>
-                {archivedExpanded && archivedSessions.map((s) => (
-                  <div
-                    key={`arch-${s.id}`}
-                    className={`session-row pinned-row archived-row ${selectedId === s.id ? 'active' : ''} ${sessionMenu?.session.id === s.id ? 'context-open' : ''}`}
-                    onClick={() => navigateToSession(s.id)}
-                    onContextMenu={(e) => openSessionContextMenu(e, s)}
-                  >
-                    <AgentIcon agent={s.agent} size={13} />
-                    <span className="session-row-title">{s.title}</span>
-                    <span className="session-row-actions" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className="icon-btn small"
-                        title={t(locale, 'unarchive')}
-                        onClick={() => void handleArchiveToggle(s, false)}
-                      >
-                        <ArchiveRestore size={12} />
-                      </button>
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="sidebar-footer">
-            <button className="sidebar-settings" title={t(locale, 'settingsTitle')} onClick={() => setSettingsOpen(true)}>
-              <img src={tokenflyLogo} alt="" className="brand-logo" />
-              <span className="sidebar-device-name" title={deviceName}>{deviceName}</span>
-              <Settings size={15} />
-              <span>{t(locale, 'settingsLabel')}</span>
-            </button>
-          </div>
-        </aside>
+        <SessionSidebar
+          locale={locale}
+          tokenflyLogo={tokenflyLogo}
+          deviceName={deviceName}
+          hasActiveSession={Boolean(activeSession)}
+          canAddWorkspace={Boolean(client) && !sending && !choosingWorkspace}
+          agentFilter={agentFilter}
+          onAgentFilterChange={setAgentFilter}
+          searchOpen={searchOpen}
+          searchQuery={searchQuery}
+          searchInputRef={searchInputRef}
+          onToggleSearch={() => { setSearchOpen(!searchOpen); setSearchQuery(""); }}
+          onSearchQueryChange={setSearchQuery}
+          onCloseSearch={() => { setSearchOpen(false); setSearchQuery(""); }}
+          inspectorOpen={inspectorOpen}
+          inspectorTab={inspectorTab}
+          onOpenChangesInspector={() => {
+            setInspectorOpen(!inspectorOpen || inspectorTab !== "changes");
+            setInspectorTab("changes");
+          }}
+          onCollapseSidebar={() => setSidebarOpen(false)}
+          onStartNewChat={startNewChatIn}
+          onAddWorkspace={() => handleAddWorkspace()}
+          groupBy={groupBy}
+          onGroupByChange={setGroupBy}
+          pinnedSessions={pinnedSessions}
+          sessionGroups={sessionGroups}
+          archivedSessions={archivedSessions}
+          collapsedGroups={collapsedGroups}
+          onToggleGroupCollapse={(key, next) => setCollapsedGroups((prev) => ({ ...prev, [key]: next }))}
+          archivedExpanded={archivedExpanded}
+          onToggleArchivedExpanded={() => setArchivedExpanded((v) => !v)}
+          selectedId={selectedId}
+          contextMenuSessionId={sessionMenu?.session.id ?? null}
+          renamingSessionId={renamingSessionId}
+          sidebarTitleDraft={sidebarTitleDraft}
+          onSidebarTitleDraftChange={setSidebarTitleDraft}
+          onCommitSidebarRename={(s) => void handleCommitSidebarRename(s)}
+          onCancelSidebarRename={() => setRenamingSessionId(null)}
+          onSelectSession={(id) => navigateToSession(id)}
+          onOpenSessionContextMenu={openSessionContextMenu}
+          onTogglePin={(s) => void handleTogglePin(s)}
+          onArchiveToggle={(s, archived) => void handleArchiveToggle(s, archived)}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
       )}
 
       {/* Main Content Area */}
@@ -2312,414 +1871,74 @@ export function App() {
 
           {/* Right Collapsible Inspector */}
           {inspectorOpen && (
-            <aside className="inspector">
-              <div className="inspector-tabs">
-                <button
-                  className={`tab-btn ${inspectorTab === 'changes' ? 'active' : ''}`}
-                  onClick={() => setInspectorTab('changes')}
-                >
-                  {t(locale, 'tabChanges')}
-                </button>
-                <button
-                  className={`tab-btn ${inspectorTab === 'files' ? 'active' : ''}`}
-                  onClick={() => setInspectorTab('files')}
-                >
-                  {t(locale, 'tabFiles')}
-                </button>
-              </div>
-              <div className="inspector-body">
-                {inspectorTab === 'changes' ? (
-                  <DiffViewer
-                    staged={diffData?.staged ?? ''}
-                    unstaged={diffData?.unstaged ?? ''}
-                    emptyLabel={t(locale, 'noChanges')}
-                    stagedLabel={t(locale, 'stagedChanges')}
-                    unstagedLabel={t(locale, 'unstagedChanges')}
-                    quoteLabel={t(locale, 'quoteInChat')}
-                    onQuotePath={handleQuoteToComposer}
-                  />
-                ) : previewFile ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <button className="btn-secondary" onClick={() => setPreviewFile(null)}>
-                        {t(locale, 'backToDir')}
-                      </button>
-                      <button
-                        className="btn-subtle"
-                        onClick={() => handleQuoteToComposer(`@${previewFile.path}`)}
-                      >
-                        <MessageSquareQuote size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
-                        {t(locale, 'quoteInChat')}
-                      </button>
-                    </div>
-                    <div style={{ fontSize: 12, fontWeight: 600 }}>{previewFile.path}</div>
-                    {client && <MediaFile key={previewFile.path} inspector client={client} workspace={activeWorkspace} path={previewFile.path} locale={locale} />}
-                    {previewFile.content && <pre className="code-block">{previewFile.content}</pre>}
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                    {filePath && (
-                      <button
-                        className="nav-item"
-                        onClick={() => setFilePath(filePath.split('/').slice(0, -1).join('/'))}
-                      >
-                        ..
-                      </button>
-                    )}
-                    {fileEntries.map((entry) => (
-                      <button
-                        key={entry.path}
-                        className="nav-item"
-                        onClick={() => {
-                          if (entry.kind === 'directory') {
-                            setFilePath(entry.path);
-                          } else {
-                            void handleOpenInspectorFile(entry.path);
-                          }
-                        }}
-                      >
-                        {entry.kind === 'directory' ? <Folder size={14} /> : <FileCode2 size={14} />}
-                        <span>{entry.name}</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </aside>
+            <WorkspaceInspector
+              locale={locale}
+              client={client}
+              activeWorkspace={activeWorkspace}
+              inspectorTab={inspectorTab}
+              onTabChange={setInspectorTab}
+              diffData={diffData}
+              filePath={filePath}
+              fileEntries={fileEntries}
+              previewFile={previewFile}
+              onBackToDir={() => setPreviewFile(null)}
+              onNavigateDir={setFilePath}
+              onOpenFile={(targetPath) => void handleOpenInspectorFile(targetPath)}
+              onQuotePath={handleQuoteToComposer}
+            />
           )}
         </div>
       </main>
 
       {/* Mobile Pairing & Devices Modal */}
       {pairingOpen && (
-        <div className="modal-backdrop" onClick={() => setPairingOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="pairing-modal-header">
-              <div className="pairing-modal-title">{t(locale, 'pairingTitle')}</div>
-              <button className="icon-btn" onClick={() => setPairingOpen(false)}><X size={16} /></button>
-            </div>
-
-            <div className="pairing-status-card">
-              <div className="pairing-status-row">
-                <span className={`pairing-status-dot ${relayStatus.enabled ? 'online' : ''}`} />
-                <span>
-                  {relayStatus.enabled
-                    ? t(locale, 'relayOnline', {
-                        connected: relayStatus.connectedClients,
-                        direct: relayStatus.directClients,
-                      })
-                    : t(locale, 'relayDisabled')}
-                </span>
-              </div>
-              {relayStatus.enabled && (relayStatus.username || relayStatus.relayUrl) && (
-                <div className="pairing-account-meta">
-                  <span className="pairing-account-user" title={relayStatus.username || '-'}>
-                    {t(locale, 'relayAccountLabel')}: {relayStatus.username || '-'}
-                  </span>
-                  {relayStatus.relayUrl && (
-                    <span className="pairing-account-url" title={relayStatus.relayUrl}>
-                      {relayStatus.relayUrl}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {relayError && (
-              <div className="pairing-error-box">
-                {relayError}
-              </div>
-            )}
-
-            {!relayStatus.enabled ? (
-              <form
-                className="relay-login-form"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleConnectRelayAndPair();
-                }}
-              >
-                <label className="relay-field">
-                  <span>{t(locale, 'relayUrlLabel')}</span>
-                  <input
-                    className="relay-input"
-                    value={relayUrlInput}
-                    onChange={(e) => setRelayUrlInput(e.target.value)}
-                    placeholder="https://relay.example.com"
-                    required
-                  />
-                </label>
-                <label className="relay-field">
-                  <span>{t(locale, 'relayUsernameLabel')}</span>
-                  <input
-                    className="relay-input"
-                    value={relayUserInput}
-                    onChange={(e) => setRelayUserInput(e.target.value)}
-                    inputMode="email"
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    spellCheck={false}
-                    maxLength={254}
-                    placeholder="name@example.com"
-                    required
-                  />
-                </label>
-                <label className="relay-field">
-                  <span>{t(locale, 'relayPasswordLabel')}</span>
-                  <input
-                    className="relay-input"
-                    type="password"
-                    value={relayPassInput}
-                    onChange={(e) => setRelayPassInput(e.target.value)}
-                    placeholder="••••••••"
-                    required
-                  />
-                </label>
-                <label className="relay-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={relayRemember}
-                    onChange={(e) => setRelayRemember(e.target.checked)}
-                  />
-                  <span>{t(locale, 'relayRememberLabel')}</span>
-                </label>
-                <button type="submit" className="btn-primary pairing-primary-btn" disabled={relayBusy}>
-                  {relayBusy ? t(locale, 'relayConnecting') : t(locale, 'relayConnectBtn')}
-                </button>
-              </form>
-            ) : (
-              <div className="pairing-qr-section">
-                {pairingQr && (
-                  <div className="pairing-qr-frame">
-                    <img src={pairingQr.qrDataUrl} alt="Pairing QR" className="pairing-qr-img" />
-                  </div>
-                )}
-                <div className="pairing-actions-stack">
-                  <button className="btn-primary pairing-primary-btn" onClick={() => void handleGenerateQr()}>
-                    <QrCode size={14} />
-                    <span>{t(locale, 'generateQr')}</span>
-                  </button>
-                  <div className="pairing-secondary-actions">
-                    <button className="btn-subtle" disabled={relayBusy} onClick={() => void handleDisconnectRelay(false)}>
-                      {t(locale, 'relayDisconnectBtn')}
-                    </button>
-                    {relayStatus.hasSavedCredentials && (
-                      <button className="btn-danger-ghost" disabled={relayBusy} onClick={() => void handleDisconnectRelay(true)}>
-                        {t(locale, 'relayForgetBtn')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {pendingPairings.length > 0 && client && (
-              <div className="pairing-section">
-                <div className="pairing-section-title">{t(locale, 'pendingPairings')}</div>
-                <div className="pairing-device-list">
-                  {pendingPairings.map((p) => (
-                    <div key={p.pendingId} className="pairing-device-row">
-                      <div className="pairing-device-info">
-                        <span className="pairing-device-icon"><Smartphone size={14} /></span>
-                        <div style={{ minWidth: 0 }}>
-                          <div className="pairing-device-name">{p.clientName}</div>
-                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            {t(locale, 'verifyCode')}: {p.verificationCode}
-                          </div>
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                        <button
-                          className="btn-primary"
-                          onClick={() => {
-                            setRelayError(null);
-                            void client.acceptPairing(p.pendingId)
-                              .then(() => {
-                                setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
-                                return client.listClients().then((r) => setPairedClients(r.clients));
-                              })
-                              .catch((err) => {
-                                setRelayError(err instanceof Error ? err.message : 'Failed to accept pairing');
-                                void client.listPendingPairings().then((r) => setPendingPairings(r.pending)).catch(() => {});
-                              });
-                          }}
-                        >
-                          {t(locale, 'allow')}
-                        </button>
-                        <button
-                          className="btn-subtle"
-                          onClick={() => {
-                            setRelayError(null);
-                            void client.rejectPairing(p.pendingId)
-                              .then(() => {
-                                setPendingPairings((prev) => prev.filter((item) => item.pendingId !== p.pendingId));
-                              })
-                              .catch((err) => {
-                                setRelayError(err instanceof Error ? err.message : 'Failed to reject pairing');
-                              });
-                          }}
-                        >
-                          {t(locale, 'reject')}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {pairedClients.length > 0 && client && (
-              <div className="pairing-section">
-                <div className="pairing-section-title">{t(locale, 'pairedDevices')}</div>
-                <div className="pairing-device-list">
-                  {[...pairedClients]
-                    .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)))
-                    .map((c) => (
-                      <div key={c.clientId} className={`pairing-device-row ${c.revokedAt ? 'revoked' : ''}`}>
-                        <div className="pairing-device-info">
-                          <span className="pairing-device-icon"><Smartphone size={14} /></span>
-                          <span className="pairing-device-name" title={c.clientName}>{c.clientName}</span>
-                        </div>
-                        {c.revokedAt ? (
-                          <span className="pairing-revoked-badge">{t(locale, 'revoked')}</span>
-                        ) : (
-                          <button
-                            className="btn-danger-ghost"
-                            onClick={() => {
-                              setRelayError(null);
-                              void client.revokeClient(c.clientId)
-                                .then(() => client.listClients().then((r) => setPairedClients(r.clients)))
-                                .catch((err) => {
-                                  setRelayError(err instanceof Error ? err.message : 'Failed to revoke device');
-                                });
-                            }}
-                          >
-                            {t(locale, 'revoke')}
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <PairingModal
+          locale={locale}
+          client={client}
+          relayStatus={relayStatus}
+          relayError={relayError}
+          relayBusy={relayBusy}
+          relayUrlInput={relayUrlInput}
+          relayUserInput={relayUserInput}
+          relayPassInput={relayPassInput}
+          relayRemember={relayRemember}
+          pairingQr={pairingQr}
+          pendingPairings={pendingPairings}
+          pairedClients={pairedClients}
+          onClose={() => setPairingOpen(false)}
+          onRelayUrlChange={setRelayUrlInput}
+          onRelayUserChange={setRelayUserInput}
+          onRelayPassChange={setRelayPassInput}
+          onRelayRememberChange={setRelayRemember}
+          onConnectRelayAndPair={() => void handleConnectRelayAndPair()}
+          onGenerateQr={() => void handleGenerateQr()}
+          onDisconnectRelay={(clearCredentials) => void handleDisconnectRelay(clearCredentials)}
+          onRelayError={setRelayError}
+          onPendingPairingsChange={setPendingPairings}
+          onPairedClientsChange={setPairedClients}
+        />
       )}
 
       {sessionMenu && (
-        <div
-          ref={sessionMenuRef}
-          className="session-context-menu"
-          style={{ left: sessionMenu.x, top: sessionMenu.y }}
-          role="menu"
-          onContextMenu={(e) => e.preventDefault()}
-        >
-          <button
-            type="button"
-            className="session-context-item"
-            onClick={() => {
-              const target = sessionMenu.session;
-              setSessionMenu(null);
-              setSidebarTitleDraft(target.title);
-              setRenamingSessionId(target.id);
-            }}
-          >
-            <Pencil size={14} />
-            <span>{t(locale, 'renameSession')}</span>
-          </button>
-          {!sessionMenu.session.archived && (
-            <button
-              type="button"
-              className="session-context-item"
-              onClick={() => {
-                const target = sessionMenu.session;
-                setSessionMenu(null);
-                void handleTogglePin(target);
-              }}
-            >
-              {sessionMenu.session.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-              <span>{sessionMenu.session.pinned ? t(locale, 'unpin') : t(locale, 'pin')}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            className="session-context-item"
-            onClick={() => {
-              const ws = sessionMenu.session.workspace;
-              setSessionMenu(null);
-              void window.tokenflyDesktop?.openPath(ws);
-            }}
-          >
-            <Folder size={14} />
-            <span>{t(locale, 'openWorkspace')}</span>
-          </button>
-
-          <div className="session-context-divider" />
-
-          <button
-            type="button"
-            className="session-context-item"
-            onClick={() => {
-              const target = sessionMenu.session;
-              setSessionMenu(null);
-              void handleForkSession(target);
-            }}
-          >
-            <GitFork size={14} />
-            <span>{t(locale, 'forkSession')}</span>
-          </button>
-          <button
-            type="button"
-            className="session-context-item"
-            onClick={() => {
-              const target = sessionMenu.session;
-              setSessionMenu(null);
-              void handleExportMarkdown(target);
-            }}
-          >
-            <Download size={14} />
-            <span>{t(locale, 'exportMarkdown')}</span>
-          </button>
-          <button
-            type="button"
-            className="session-context-item"
-            onClick={() => {
-              const ws = sessionMenu.session.workspace;
-              setSessionMenu(null);
-              void navigator.clipboard?.writeText(ws);
-            }}
-          >
-            <Copy size={14} />
-            <span>{t(locale, 'copyWorkspacePath')}</span>
-          </button>
-
-          <div className="session-context-divider" />
-
-          <button
-            type="button"
-            className="session-context-item"
-            onClick={() => {
-              const target = sessionMenu.session;
-              setSessionMenu(null);
-              void handleArchiveToggle(target, !target.archived);
-            }}
-          >
-            {sessionMenu.session.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
-            <span>{sessionMenu.session.archived ? t(locale, 'unarchive') : t(locale, 'archive')}</span>
-          </button>
-          <button
-            type="button"
-            className="session-context-item danger"
-            onClick={() => {
-              const target = sessionMenu.session;
-              setSessionMenu(null);
-              void handleDeleteSession(target);
-            }}
-          >
-            <Trash2 size={14} />
-            <span>{t(locale, 'deleteSession')}</span>
-          </button>
-        </div>
+        <SessionContextMenu
+          menuRef={sessionMenuRef}
+          locale={locale}
+          session={sessionMenu.session}
+          x={sessionMenu.x}
+          y={sessionMenu.y}
+          onClose={() => setSessionMenu(null)}
+          onRename={(target) => {
+            setSidebarTitleDraft(target.title);
+            setRenamingSessionId(target.id);
+          }}
+          onTogglePin={(target) => void handleTogglePin(target)}
+          onOpenWorkspace={(ws) => void window.tokenflyDesktop?.openPath(ws)}
+          onFork={(target) => void handleForkSession(target)}
+          onExportMarkdown={(target) => void handleExportMarkdown(target)}
+          onCopyWorkspacePath={(ws) => void navigator.clipboard?.writeText(ws)}
+          onArchiveToggle={(target, archived) => void handleArchiveToggle(target, archived)}
+          onDelete={(target) => void handleDeleteSession(target)}
+        />
       )}
 
       <NativeImportModal

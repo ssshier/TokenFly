@@ -16,7 +16,9 @@ import {
   type PendingPairing,
 } from '../../../packages/crypto/src/index.ts';
 import {
-  REMOTE_PROTOCOL_VERSION,
+  HOST_PROTOCOL_CAPABILITIES,
+  RemoteRpcProtocolError,
+  negotiateProtocolHello,
   parseRemoteRequest,
   type RemoteRpcEvent,
   type RemoteRpcRequest,
@@ -136,6 +138,18 @@ export class RemoteRpcDispatcher {
       const result = await this.execute(request, owner);
       return { kind: 'response', requestId: request.requestId, ok: true, result };
     } catch (error) {
+      if (error instanceof RemoteRpcProtocolError) {
+        return {
+          kind: 'response',
+          requestId: request.requestId,
+          ok: false,
+          error: {
+            code: error.code,
+            message: error.message.slice(0, 300),
+            ...(error.details ? { details: error.details } : {}),
+          },
+        };
+      }
       const message = error instanceof Error ? error.message.slice(0, 300) : 'Request failed';
       const code = message === 'Session not found' ? 'NOT_FOUND' : 'BAD_REQUEST';
       return { kind: 'response', requestId: request.requestId, ok: false, error: { code, message } };
@@ -146,16 +160,15 @@ export class RemoteRpcDispatcher {
     const p = request.params;
     switch (request.method) {
       case 'system.hello':
-        return {
-          protocolVersion: REMOTE_PROTOCOL_VERSION,
+        return negotiateProtocolHello(p, {
           daemonVersion: TOKENFLY_VERSION,
           deviceId: this.deviceId,
           deviceName: hostname(),
           workspace: this.manager.workspace,
           workspaces: this.manager.listWorkspaces(),
           agents: AGENT_IDS,
-          capabilities: { webrtc: true, trickleIce: true },
-        };
+          capabilities: HOST_PROTOCOL_CAPABILITIES,
+        });
       case 'transport.webrtcConfig':
       case 'transport.webrtcOffer':
       case 'transport.webrtcCandidate':
@@ -934,8 +947,26 @@ export class DaemonRelayBridge {
       }
 
       if (result.businessMessage) {
-        const request = parseRemoteRequest(result.businessMessage);
-        const response = await this.dispatchRelayRequest(entry, request);
+        let response: RemoteRpcResponse;
+        try {
+          const request = parseRemoteRequest(result.businessMessage);
+          response = await this.dispatchRelayRequest(entry, request);
+        } catch (parseErr) {
+          if (parseErr instanceof RemoteRpcProtocolError && parseErr.requestId) {
+            response = {
+              kind: 'response',
+              requestId: parseErr.requestId,
+              ok: false,
+              error: {
+                code: parseErr.code,
+                message: parseErr.message.slice(0, 300),
+                ...(parseErr.details ? { details: parseErr.details } : {}),
+              },
+            };
+          } else {
+            throw parseErr;
+          }
+        }
         if (session.getPhase() === 'authorized' && this.isRoomTransportOpen(entry)) {
           this.sendRoomFrames(entry, session.sendBusinessMessage(Buffer.from(JSON.stringify(response), 'utf8')));
         }
@@ -1064,8 +1095,26 @@ export class DaemonRelayBridge {
       }
       this.sendDirectFrames(direct, result.outgoing);
       if (result.businessMessage) {
-        const request = parseRemoteRequest(result.businessMessage);
-        const response = await this.dispatcher.dispatch(request, 'peer:' + direct.expectedClientId);
+        let response: RemoteRpcResponse;
+        try {
+          const request = parseRemoteRequest(result.businessMessage);
+          response = await this.dispatcher.dispatch(request, 'peer:' + direct.expectedClientId);
+        } catch (parseErr) {
+          if (parseErr instanceof RemoteRpcProtocolError && parseErr.requestId) {
+            response = {
+              kind: 'response',
+              requestId: parseErr.requestId,
+              ok: false,
+              error: {
+                code: parseErr.code,
+                message: parseErr.message.slice(0, 300),
+                ...(parseErr.details ? { details: parseErr.details } : {}),
+              },
+            };
+          } else {
+            throw parseErr;
+          }
+        }
         if (entry.direct === direct && direct.session.getPhase() === 'authorized') {
           this.sendDirectFrames(direct, direct.session.sendBusinessMessage(Buffer.from(JSON.stringify(response), 'utf8')));
         }

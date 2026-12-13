@@ -440,7 +440,12 @@ internal class RemoteClient(
                     waiter.complete(msg.optJSONObject("result") ?: JSONObject())
                 } else {
                     val errObj = msg.optJSONObject("error")
-                    val code = if (errObj?.optString("code") == "NOT_FOUND") 404 else 400
+                    val code = when (errObj?.optString("code")) {
+                        "NOT_FOUND" -> 404
+                        "PROTOCOL_VERSION_UNSUPPORTED" -> 426
+                        "METHOD_NOT_SUPPORTED" -> 501
+                        else -> 400
+                    }
                     waiter.completeExceptionally(ApiException(code, errObj?.optString("message", tr(R.string.ui_remote_request_failed_3f77e4)) ?: tr(R.string.ui_remote_request_failed_3f77e4)))
                 }
             }
@@ -518,8 +523,16 @@ internal class RemoteClient(
         }
     }
 
-    override suspend fun deviceInfo(): DeviceInfo =
-        SessionJsonParser.parseDeviceInfo(call("system.hello", timeoutMs = 10_000L)).also { cachedWorkspace = it.workspace }
+    override suspend fun deviceInfo(): DeviceInfo {
+        val params = JSONObject()
+            .put("minProtocolVersion", REMOTE_PROTOCOL_MIN_VERSION)
+            .put("maxProtocolVersion", REMOTE_PROTOCOL_MAX_VERSION)
+            .put("clientVersion", BuildConfig.VERSION_NAME)
+            .put("clientPlatform", "android")
+            .put("capabilities", JSONArray(ANDROID_CLIENT_CAPABILITIES))
+        return SessionJsonParser.parseDeviceInfo(call("system.hello", params, timeoutMs = 10_000L))
+            .also { cachedWorkspace = it.workspace }
+    }
 
     override suspend fun agentOptions(agent: String, workspace: String?, refresh: Boolean): List<SessionConfigOption> {
         val params = JSONObject().put("agent", agent).put("refresh", refresh)

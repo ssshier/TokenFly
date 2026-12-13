@@ -9,7 +9,6 @@ import android.os.Build
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
@@ -21,7 +20,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import kotlin.math.min
@@ -47,6 +45,7 @@ internal data class AppState(
     val connection: ConnectionStatus = ConnectionStatus.Unpaired,
     val transportMode: TransportMode = TransportMode.Local,
     val transportPolicy: TransportPolicy = TransportPolicy.Auto,
+    val hostCapabilities: HostCapabilities = HostCapabilities(),
     val isRemote: Boolean = false,
     val localDeviceId: String = "",
     val activeDeviceId: String? = null,
@@ -111,6 +110,8 @@ internal class TokenFlyViewModel(
         transportPolicy = pinStore.transportPolicy(),
     ))
     val state: StateFlow<AppState> = mutableState.asStateFlow()
+    private val sessionSync = SessionSyncRepository(sessionCache)
+    private val connections = ConnectionRepository(keyStore, pinStore, relayIdentity, enableDirectWebRtc)
 
     private var api: TokenFlyClient? = null
     internal val mediaCache = MediaCache(application, sessionCache)
@@ -233,21 +234,11 @@ internal class TokenFlyViewModel(
         onSuccess: () -> Unit = {},
         onError: (String) -> Unit = {},
     ) {
-        val normalized = runCatching { PairingQrParser.normalizeRelayUrl(rawInput) }.getOrElse { err ->
+        val (normalized, refreshedDevices) = runCatching {
+            connections.normalizeAndApplyRelayUrl(rawInput, applyToPairedDevices, state.value.pinnedDevices)
+        }.getOrElse { err ->
             onError(err.message ?: tr(R.string.ui_the_relay_domain_name_format_is_invali_708ad0))
             return
-        }
-        pinStore.saveConfiguredRelayUrl(normalized)
-        val refreshedDevices = if (applyToPairedDevices && normalized.isNotBlank()) {
-            val current = runCatching { keyStore.loadPinnedDevices() }.getOrDefault(emptyList())
-            current.forEach { device ->
-                if (device.relayUrl != normalized) {
-                    keyStore.savePinnedDevice(device.copy(relayUrl = normalized))
-                }
-            }
-            runCatching { keyStore.loadPinnedDevices() }.getOrDefault(current)
-        } else {
-            state.value.pinnedDevices
         }
         val activeId = state.value.activeDeviceId
         val updatedActive = if (applyToPairedDevices && normalized.isNotBlank() && state.value.isRemote && activeId != null) {
@@ -274,7 +265,7 @@ internal class TokenFlyViewModel(
             loadedSessionId = null
             activePinnedDevice = device
             val scopeKey = SessionPinStore.scope(true, device.deviceId)
-            val cached = runCatching { sessionCache.load(scopeKey) }.getOrDefault(CachedSessionScope())
+            val cached = sessionSync.loadScope(remote = true, deviceId = device.deviceId)
             mutableState.update {
                 it.copy(
                     connection = ConnectionStatus.Connecting,
@@ -296,9 +287,7 @@ internal class TokenFlyViewModel(
                 attachClient(remote, deviceInfo, remote = true, deviceId = device.deviceId)
             } catch (error: Exception) {
                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                val fatal = error is ApiException && error.status == 401 ||
-                    error is RelayException && error.status in setOf(401, 403) || error is SecurityException
-                if (fatal) {
+                if (connections.isFatalConnectionError(error)) {
                     activePinnedDevice = null
                     pinStore.saveLastConnectedDeviceId(null)
                     mutableState.update {
@@ -401,10 +390,8 @@ internal class TokenFlyViewModel(
             scheduleRemoteReconnect(immediate = true)
         } else if (!startupReconnectChecked && state.value.incomingPairingUri == null && !state.value.addingNewDevice) {
             startupReconnectChecked = true
-            val lastId = pinStore.lastConnectedDeviceId()
-            val device = state.value.pinnedDevices.firstOrNull { it.deviceId == lastId }
-                ?: if (lastId == null && pinStore.automaticReconnectEnabled()) state.value.pinnedDevices.singleOrNull() else null
-            if (device != null) connectRemote(device) else if (lastId != null) pinStore.saveLastConnectedDeviceId(null)
+            val device = connections.resolveStartupReconnectDevice(state.value.pinnedDevices)
+            if (device != null) connectRemote(device)
         }
     }
 
@@ -701,13 +688,14 @@ internal class TokenFlyViewModel(
 
     fun loadOlderHistory(sessionId: String) {
         val client = api ?: return
+        if (!state.value.hostCapabilities.supportsPagedHistory) return
         val session = state.value.sessions.firstOrNull { it.id == sessionId } ?: return
         if (!session.hasMoreOlder || state.value.loadingOlderHistory || session.oldestSequence <= 0L) return
         val reqGen = generation
         mutableState.update { it.copy(loadingOlderHistory = true) }
         viewModelScope.launch {
             try {
-                val page = client.historyPage(sessionId, session.projectionEpoch, session.oldestSequence, limit = 50)
+                val page = sessionSync.loadOlderHistoryPage(client, session, limit = 50)
                 if (reqGen == generation && client === api) {
                     mutableState.update { current ->
                         val updatedSessions = current.sessions.map { existing ->
@@ -739,6 +727,10 @@ internal class TokenFlyViewModel(
 
     fun discoverNativeSessions(refresh: Boolean = false) {
         val client = api ?: return
+        if (!state.value.hostCapabilities.supportsNativeImport) {
+            mutableState.update { it.copy(nativeSyncError = "Host does not support native session import") }
+            return
+        }
         val req = ++nativeGeneration
         mutableState.update { it.copy(loadingNativeSessions = true, nativeSyncError = null, nativeBatchStatus = null) }
         viewModelScope.launch {
@@ -769,6 +761,7 @@ internal class TokenFlyViewModel(
 
     fun importAllNativeSessions() {
         val client = api ?: return
+        if (!state.value.hostCapabilities.supportsNativeImport) return
         if (state.value.batchImportingNative || state.value.importingNativeId != null) return
         val before = generation
         mutableState.update { it.copy(batchImportingNative = true, nativeSyncError = null, nativeBatchStatus = null) }
@@ -808,6 +801,7 @@ internal class TokenFlyViewModel(
 
     fun importNativeSession(candidate: NativeSessionCandidate, onImported: () -> Unit = {}) {
         val client = api ?: return
+        if (!state.value.hostCapabilities.supportsNativeImport) return
         if (state.value.importingNativeId != null) return
         val before = generation
         mutableState.update { it.copy(importingNativeId = candidate.agentSessionId, nativeSyncError = null) }
@@ -863,6 +857,10 @@ internal class TokenFlyViewModel(
     }
 
     fun openWorkspace(workspacePath: String? = null) {
+        if (!state.value.hostCapabilities.supportsWorkspaceBrowse) {
+            mutableState.update { it.copy(error = "Host does not support workspace browsing") }
+            return
+        }
         val target = workspacePath?.takeIf { it.isNotBlank() } ?: state.value.workspace
         mutableState.update { it.copy(settingsOpen = false, workspaceView = WorkspaceState(open = true, workspacePath = target)) }
         listDirectory("", target)
@@ -875,6 +873,9 @@ internal class TokenFlyViewModel(
     }
 
     suspend fun browsePcDirectories(path: String? = null, includeHidden: Boolean = false): HostDirectoryListing {
+        if (!state.value.hostCapabilities.supportsWorkspaceBrowse) {
+            throw IllegalStateException("Host does not support directory browsing")
+        }
         val client = api ?: throw IllegalStateException(tr(R.string.ui_device_not_connected_5e8b7d))
         return client.browseHostDirectories(path, includeHidden)
     }
@@ -977,11 +978,8 @@ internal class TokenFlyViewModel(
 
     private fun createRemoteClient(): RemoteClient {
         lateinit var remote: RemoteClient
-        remote = RemoteClient(
-            keyStore = keyStore,
-            relayIdentity = relayIdentity,
+        remote = connections.createRemoteClient(
             context = getApplication<Application>(),
-            enableDirectWebRtc = enableDirectWebRtc,
             transportPolicy = state.value.transportPolicy,
         ) { reason ->
             viewModelScope.launch {
@@ -1003,7 +1001,7 @@ internal class TokenFlyViewModel(
         reconnectJob = null
         if (remote && deviceId != null) pinStore.saveLastConnectedDeviceId(deviceId)
         val scopeKey = SessionPinStore.scope(remote, deviceId)
-        val cachedScope = runCatching { sessionCache.load(scopeKey) }.getOrDefault(CachedSessionScope())
+        val cachedScope = sessionSync.loadScope(remote = remote, deviceId = deviceId)
         lastTombstoneCursor = cachedScope.lastTombstoneCursor
         if (deviceId != null && deviceInfo.deviceName.isNotBlank() && state.value.deviceAliases[deviceId].isNullOrBlank()) {
             pinStore.saveDeviceAlias(deviceId, deviceInfo.deviceName)
@@ -1015,6 +1013,7 @@ internal class TokenFlyViewModel(
             it.copy(
                 connection = ConnectionStatus.Online,
                 transportMode = if (remote) TransportMode.Relay else TransportMode.Local,
+                hostCapabilities = HostCapabilities.fromDeviceInfo(deviceInfo),
                 isRemote = remote,
                 activeDeviceId = deviceId,
                 connectedDeviceName = deviceInfo.deviceName,
@@ -1146,8 +1145,7 @@ internal class TokenFlyViewModel(
                     return@launch
                 } catch (error: Exception) {
                     if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                    if ((error is ApiException && error.status == 401) ||
-                        (error is RelayException && error.status in setOf(401, 403)) || error is SecurityException) {
+                    if (connections.isFatalConnectionError(error)) {
                         activePinnedDevice = null
                         pinStore.saveLastConnectedDeviceId(null)
                         resetConnection(error.message ?: tr(R.string.ui_the_pairing_authorization_has_expired_d4840a))
@@ -1186,6 +1184,7 @@ internal class TokenFlyViewModel(
             it.copy(
                 connection = ConnectionStatus.Unpaired,
                 transportMode = TransportMode.Local,
+                hostCapabilities = HostCapabilities(),
                 isRemote = false,
                 activeDeviceId = null,
                 connectedDeviceName = "",
@@ -1260,15 +1259,12 @@ internal class TokenFlyViewModel(
     private suspend fun persistCurrentCache() {
         val current = state.value
         if (current.connection == ConnectionStatus.Unpaired) return
-        val scopeKey = SessionPinStore.scope(current.isRemote, current.activeDeviceId)
-        val persistedSessions = current.sessions.map { session ->
-            if (session.timeline.none { it.id.startsWith(PENDING_USER_PREFIX) }) session
-            else session.copy(timeline = session.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) })
-        }
-        val snapshot = CachedSessionScope(lastTombstoneCursor = lastTombstoneCursor, sessions = persistedSessions)
-        withContext(Dispatchers.IO) {
-            runCatching { sessionCache.save(scopeKey, snapshot) }
-        }
+        sessionSync.saveScope(
+            remote = current.isRemote,
+            deviceId = current.activeDeviceId,
+            lastTombstoneCursor = lastTombstoneCursor,
+            sessions = current.sessions,
+        )
     }
 
     private suspend fun syncSelectedSessionOnly(sessionId: String) {
@@ -1284,37 +1280,7 @@ internal class TokenFlyViewModel(
                 refreshLocked()
                 return
             }
-            val maxTimelineSeq = cached.timeline
-                .asSequence()
-                .filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
-                .maxOfOrNull { it.sequence }
-                ?: 0L
-            val afterRevision = if (maxTimelineSeq > 0L) minOf(cached.revision, maxTimelineSeq) else null
-            val resp = client.syncSession(
-                id = sessionId,
-                knownEpoch = cached.projectionEpoch,
-                afterRevision = afterRevision,
-                pageSize = 50,
-            )
-            val synced = if (resp.mode == "delta" && cached.projectionEpoch == resp.projectionEpoch) {
-                val shouldDropPending = resp.session.revision > cached.revision || resp.items.any { it.kind == "user" }
-                val baseTimeline = if (shouldDropPending) {
-                    cached.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
-                } else {
-                    cached.timeline
-                }
-                resp.session.copy(
-                    timeline = SessionCacheStore.mergeDeltaTimeline(baseTimeline, resp.items),
-                    hasMoreOlder = cached.hasMoreOlder,
-                    oldestSequence = if (cached.oldestSequence > 0L) cached.oldestSequence else resp.oldestSequence,
-                )
-            } else {
-                resp.session.copy(
-                    timeline = resp.items,
-                    hasMoreOlder = resp.hasMoreOlder,
-                    oldestSequence = resp.oldestSequence,
-                )
-            }
+            val synced = sessionSync.syncSingleSession(client, cached, pageSize = 50)
             if (before == generation && client === api) {
                 consecutiveRefreshFailures = 0
                 val updatedList = state.value.sessions.map { if (it.id == sessionId) synced else it }
@@ -1357,109 +1323,45 @@ internal class TokenFlyViewModel(
         val client = api ?: return
         val before = generation
         try {
-            val syncList = client.sessionsWithTombstones(lastTombstoneCursor)
-            val tombIds = syncList.tombstones.mapTo(HashSet()) { it.first }
-            val nextTombCursor = syncList.tombstones.maxOfOrNull { it.second } ?: lastTombstoneCursor
-            val cutoff = System.currentTimeMillis() - syncList.retentionDays.toLong() * 24L * 60L * 60L * 1000L
-
-            val selectedId = state.value.selectedId
-            val summary = syncList.sessions.firstOrNull { it.id == selectedId }
-            val existingById = state.value.sessions.associateBy { it.id }
-            val cached = existingById[selectedId]
-
-            var syncedSelected: Session? = null
-            if (selectedId != null && summary != null && selectedId !in tombIds) {
-                if (loadedSessionId == selectedId && cached?.revision == summary.revision) {
-                    syncedSelected = cached
-                } else {
-                    val maxTimelineSeq = cached?.timeline
-                        ?.asSequence()
-                        ?.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
-                        ?.maxOfOrNull { it.sequence }
-                        ?: 0L
-                    val afterRevision = if (cached != null && maxTimelineSeq > 0L) {
-                        minOf(cached.revision, maxTimelineSeq)
-                    } else {
-                        null
-                    }
-                    val resp = client.syncSession(
-                        id = selectedId,
-                        knownEpoch = cached?.projectionEpoch,
-                        afterRevision = afterRevision,
-                        pageSize = 50,
-                    )
-                    syncedSelected = if (resp.mode == "delta" && cached != null && cached.projectionEpoch == resp.projectionEpoch) {
-                        val shouldDropPending = resp.session.revision > cached.revision || resp.items.any { it.kind == "user" }
-                        val baseTimeline = if (shouldDropPending) {
-                            cached.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
-                        } else {
-                            cached.timeline
-                        }
-                        val mergedTimeline = SessionCacheStore.mergeDeltaTimeline(baseTimeline, resp.items)
-                        resp.session.copy(
-                            timeline = mergedTimeline,
-                            hasMoreOlder = cached.hasMoreOlder,
-                            oldestSequence = if (cached.oldestSequence > 0L) cached.oldestSequence else resp.oldestSequence,
-                        )
-                    } else {
-                        resp.session.copy(
-                            timeline = resp.items,
-                            hasMoreOlder = resp.hasMoreOlder,
-                            oldestSequence = resp.oldestSequence,
-                        )
-                    }
-                }
-            }
-
+            val currentState = state.value
+            val existingById = currentState.sessions.associateBy { it.id }
+            val result = sessionSync.syncSessionList(
+                client = client,
+                existingSessions = currentState.sessions,
+                selectedId = currentState.selectedId,
+                loadedSessionId = loadedSessionId,
+                lastTombstoneCursor = lastTombstoneCursor,
+                pageSize = 50,
+            )
             if (before == generation && client === api) {
-                lastTombstoneCursor = nextTombCursor
-                loadedSessionId = syncedSelected?.id
-                val updatedList = syncList.sessions
-                    .filter { it.id !in tombIds && SessionCacheStore.keepWithinRetention(it, cutoff) }
-                    .map { item ->
-                        if (item.id == selectedId && syncedSelected != null) {
-                            syncedSelected
-                        } else {
-                            val prev = existingById[item.id]
-                            if (prev != null && prev.projectionEpoch == item.projectionEpoch) {
-                                val prevTimeline = if (item.revision > prev.revision) {
-                                    prev.timeline.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
-                                } else {
-                                    prev.timeline
-                                }
-                                item.copy(
-                                    timeline = prevTimeline,
-                                    approvals = if (prev.revision == item.revision) prev.approvals else item.approvals,
-                                    configOptions = if (item.configOptions.isNotEmpty()) item.configOptions else prev.configOptions,
-                                    hasMoreOlder = prev.hasMoreOlder,
-                                    oldestSequence = prev.oldestSequence,
-                                )
-                            } else {
-                                item
-                            }
-                        }
-                    }
+                lastTombstoneCursor = result.nextTombstoneCursor
+                loadedSessionId = result.loadedSessionId
                 consecutiveRefreshFailures = 0
                 mutableState.update { current ->
                     current.copy(
-                        sessions = updatedList,
-                        retentionDays = syncList.retentionDays,
-                        selectedId = if (current.selectedId in tombIds) null else current.selectedId,
+                        sessions = result.sessions,
+                        retentionDays = result.retentionDays,
+                        selectedId = if (current.selectedId in result.tombstoneIds) null else current.selectedId,
                         connection = ConnectionStatus.Online,
                         error = if (current.connection == ConnectionStatus.Reconnecting) null else current.error,
                     )
                 }
-                handleSessionNotifications(existingById, updatedList)
-                syncKeepAliveService(updatedList)
+                handleSessionNotifications(existingById, result.sessions)
+                syncKeepAliveService(result.sessions)
                 persistCurrentCache()
             }
         } catch (error: Exception) {
             if (error is CancellationException && error !is TimeoutCancellationException) throw error
             if (client === api) {
-                if (error is ApiException && error.status == 401) {
+                if (connections.isFatalConnectionError(error)) {
                     activePinnedDevice = null
                     pinStore.saveLastConnectedDeviceId(null)
-                    resetConnection(tr(R.string.ui_the_connection_credentials_have_expire_9d33d3))
+                    val fatalMsg = if (connections.isProtocolUnsupportedError(error)) {
+                        error.message ?: tr(R.string.ui_the_connection_credentials_have_expire_9d33d3)
+                    } else {
+                        tr(R.string.ui_the_connection_credentials_have_expire_9d33d3)
+                    }
+                    resetConnection(fatalMsg)
                 } else {
                     consecutiveRefreshFailures++
                     val transportStillHealthy = state.value.isRemote && client is RemoteClient && client.isTransportHealthy()
@@ -1551,7 +1453,7 @@ internal class TokenFlyViewModel(
     }
 
     private companion object {
-        const val PENDING_USER_PREFIX = "pending-user:"
+        const val PENDING_USER_PREFIX = SessionSyncRepository.PENDING_USER_PREFIX
         val ACTIVE_SESSION_STATUSES = setOf("starting", "dispatching", "running", "waiting_approval", "cancelling")
     }
 }

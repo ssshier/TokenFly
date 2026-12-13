@@ -1,0 +1,31 @@
+{
+  "request": {
+    "kind": "request",
+    "requestId": "hello_golden_01",
+    "method": "system.hello",
+    "params": {
+      "minProtocolVersion": 2,
+      "maxProtocolVersion": 2,
+      "clientVersion": "0.2.0",
+      "clientPlatform": "android",
+      "capabilities": [
+        "sync.delta",
+        "history.paged",
+        "webrtc.direct",
+        "webrtc.trickle",
+        "media.chunked",
+        "agents.claude",
+        "future.experimental_feature"
+      ],
+      "futureUnknownClientField": "ignored-safely"
+    }
+  },
+  "expectedNegotiatedCapabilities": [
+    "sync.delta",
+    "history.paged",
+    "webrtc.direct",
+    "webrtc.trickle",
+    "media.chunked",
+    "agents.claude"
+  ]
+}
