@@ -121,3 +121,137 @@ test('large images retain original bytes, echo a bounded ACP image and survive e
   const preview = await manager.media('workspace.thumbnail', { ...scope, attachmentId: reply.id });
   assert.ok('dataBase64' in preview);
 });
+
+test('resume parses large inline base64 data-URI images before 64KB chunking and reuses existing attachments', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tf-media-')));
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'tf-data-')));
+  const key = randomBytes(32);
+  const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
+  const replayFile = join(data, 'replay.json');
+  const create = () => new SessionManager({
+    workspace: root,
+    store: new EncryptedStore(data, key),
+    commands: { codex: { command: process.execPath, args: [fixture, 'replay-file', replayFile] } },
+  });
+
+  let manager = create();
+  t.after(() => closeAndRemove(manager, data, root));
+  const { id } = await manager.create('codex');
+
+  // Generate a noisy JPEG whose base64 encoding exceeds 200 KB (> 3 x 64 KB chunks).
+  const jpeg = await sharp(randomBytes(420 * 420 * 3), { raw: { width: 420, height: 420, channels: 3 } })
+    .jpeg({ quality: 95 })
+    .toBuffer();
+  const base64 = jpeg.toString('base64');
+  assert.ok(base64.length > 200 * 1024);
+
+  manager.prompt(id, 'inline_large_img', '请看这张截图', [{
+    name: '1000005498.jpg',
+    mimeType: 'image/jpeg',
+    dataBase64: base64,
+  }]);
+  for (let n = 0; n < 100 && manager.get(id).status !== 'idle'; n++) await delay(30);
+
+  const before = manager.get(id);
+  const originalAttachment = before.timeline[0]?.attachments?.[0];
+  assert.ok(originalAttachment);
+  const uploadsBefore = readdirSync(join(root, '.tokenfly-uploads'));
+
+  // Simulate Codex ACP session/load replaying the image as inline markdown data-URI text + upload summary.
+  writeFileSync(replayFile, JSON.stringify([
+    {
+      sessionUpdate: 'user_message_chunk',
+      content: {
+        type: 'text',
+        text: `请看这张截图\n[@image](data:image/jpeg;base64,${base64})\n已附带上传文件（保存在工作区）：\n- 1000005498.jpg -> ${originalAttachment.relativePath} (image/jpeg, ${originalAttachment.size} bytes)`,
+      },
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: '你好，完成。' },
+    },
+  ]));
+
+  manager.close();
+  manager = create();
+  const resumed = await manager.resume(id);
+
+  assert.equal(resumed.historyTruncated, false);
+  const userItems = resumed.timeline.filter(item => item.kind === 'user');
+  assert.equal(userItems.length, 1);
+  assert.equal(userItems[0].text, '请看这张截图\n\n[附件: 1000005498.jpg]');
+  assert.equal(userItems[0].attachments?.length, 1);
+  assert.equal(userItems[0].attachments?.[0].sha256, originalAttachment.sha256);
+  assert.equal(userItems[0].attachments?.[0].relativePath, originalAttachment.relativePath);
+  assert.ok(resumed.timeline.every(item => !item.text.includes('data:image/') && item.text.length < 1024));
+  // Existing attachment must be reused without writing duplicate files to disk.
+  assert.deepEqual(readdirSync(join(root, '.tokenfly-uploads')), uploadsBefore);
+  // Timed turn notice is preserved because replay matches local timeline.
+  assert.ok(resumed.timeline.some(item => item.code === 'turn.end' && item.params?.durationMs));
+});
+
+test('resume and importNativeSession deduplicate multiple inline images by sha256', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tf-media-')));
+  const data = realpathSync(mkdtempSync(join(tmpdir(), 'tf-data-')));
+  const key = randomBytes(32);
+  const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
+  const replayFile = join(data, 'replay-multi.json');
+  const create = () => new SessionManager({
+    workspace: root,
+    store: new EncryptedStore(data, key),
+    commands: { codex: { command: process.execPath, args: [fixture, 'replay-file', replayFile] } },
+  });
+
+  const img1 = await sharp(randomBytes(260 * 260 * 3), { raw: { width: 260, height: 260, channels: 3 } }).jpeg({ quality: 92 }).toBuffer();
+  const img2 = await sharp(randomBytes(220 * 220 * 3), { raw: { width: 220, height: 220, channels: 3 } }).png().toBuffer();
+  const sha1 = createHash('sha256').update(img1).digest('hex');
+  const sha2 = createHash('sha256').update(img2).digest('hex');
+
+  let manager = create();
+  t.after(() => closeAndRemove(manager, data, root));
+  const { id } = await manager.create('codex');
+  manager.prompt(id, 'multi_img_turn', '对比这两张图', [
+    { name: 'first.jpg', mimeType: 'image/jpeg', dataBase64: img1.toString('base64') },
+    { name: 'second.png', mimeType: 'image/png', dataBase64: img2.toString('base64') },
+  ]);
+  for (let n = 0; n < 100 && manager.get(id).status !== 'idle'; n++) await delay(30);
+  const uploadsBefore = readdirSync(join(root, '.tokenfly-uploads'));
+
+  // Replay without upload paths AND with a duplicate of img1 to verify sha256 matching & deduplication.
+  writeFileSync(replayFile, JSON.stringify([
+    {
+      sessionUpdate: 'user_message_chunk',
+      content: {
+        type: 'text',
+        text: `对比这两张图\n[@image](data:image/jpeg;base64,${img1.toString('base64')})\n![second](data:image/png;base64,${img2.toString('base64')})\n[@image](data:image/jpeg;base64,${img1.toString('base64')})`,
+      },
+    },
+    {
+      sessionUpdate: 'agent_message_chunk',
+      content: { type: 'text', text: '已对比完成。' },
+    },
+  ]));
+
+  manager.close();
+  manager = create();
+  const resumed = await manager.resume(id);
+  const userItems = resumed.timeline.filter(item => item.kind === 'user');
+  assert.equal(userItems.length, 1);
+  assert.deepEqual(userItems[0].attachments?.map(a => a.sha256), [sha1, sha2]);
+  assert.deepEqual(userItems[0].attachments?.map(a => a.name), ['first.jpg', 'second.png']);
+  assert.ok(!userItems[0].text.includes('data:image/'));
+  assert.deepEqual(readdirSync(join(root, '.tokenfly-uploads')), uploadsBefore);
+
+  // Also verify importNativeSession parses inline images cleanly without base64 leakage.
+  const imported = await manager.importNativeSession({
+    agent: 'codex',
+    agentSessionId: 'native-inline-import',
+    workspace: root,
+    title: '外部导入带图会话',
+    keepAlive: false,
+  });
+  const importedUser = imported.timeline.filter(item => item.kind === 'user');
+  assert.equal(importedUser.length, 1);
+  assert.deepEqual(importedUser[0].attachments?.map(a => a.sha256), [sha1, sha2]);
+  assert.ok(!importedUser[0].text.includes('data:image/'));
+});

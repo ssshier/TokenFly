@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import readline from 'node:readline';
 
 if (process.argv[2] === 'ignore-term') {
@@ -51,7 +52,7 @@ input.on('line', (line) => {
   const message = JSON.parse(line);
   if (message.method === 'initialize') {
     const mode = process.argv[2];
-    const caps = mode === 'support-load'
+    const caps = mode === 'support-load' || mode === 'replay-file'
       ? { loadSession: true }
       : mode === 'support-list'
         ? { loadSession: true, sessionCapabilities: { list: {} } }
@@ -173,8 +174,15 @@ input.on('line', (line) => {
     });
   } else if (message.method === 'session/load') {
     const targetSessionId = message.params?.sessionId ?? 'fixture-session';
-    send({ method: 'session/update', params: { sessionId: targetSessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '之前的问题' } } } });
-    send({ method: 'session/update', params: { sessionId: targetSessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '之前的回答' } } } });
+    if (process.argv[2] === 'replay-file' && process.argv[3]) {
+      const updates = JSON.parse(readFileSync(process.argv[3], 'utf8'));
+      for (const update of updates) {
+        send({ method: 'session/update', params: { sessionId: targetSessionId, update } });
+      }
+    } else {
+      send({ method: 'session/update', params: { sessionId: targetSessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '之前的问题' } } } });
+      send({ method: 'session/update', params: { sessionId: targetSessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '之前的回答' } } } });
+    }
     send({ id: message.id, result: {} });
   } else if (message.method === 'session/cancel') {
     if (process.argv[2] !== 'ignore-term') send({ id: promptId, result: { stopReason: 'cancelled' } });

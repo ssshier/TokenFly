@@ -23,6 +23,57 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_SYNC_PAGE_BYTES = 256 * 1024;
 const DEFAULT_SYNC_PAGE_SIZE = 50;
 const NATIVE_DISCOVERY_CACHE_MS = 15_000;
+const REPLAY_PENDING_TEXT_LIMIT = 32 * 1024 * 1024;
+const INLINE_DATA_IMAGE_RE = /!?\[[^\]]*\]\(data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)\)/gi;
+const ATTACHMENT_LABEL_SUFFIX_RE = /(?:^|\n\n)\[附件: [^\n]*\]$/;
+
+type ExtractedInlineImage = {
+  mimeType: string;
+  bytes: Buffer;
+  sha256: string;
+};
+
+function normalizeImageMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase();
+  return lower === 'image/jpg' ? 'image/jpeg' : lower;
+}
+
+function extractInlineDataImages(text: string): { text: string; images: ExtractedInlineImage[] } {
+  if (!text.includes('data:image/')) return { text, images: [] };
+  const images: ExtractedInlineImage[] = [];
+  INLINE_DATA_IMAGE_RE.lastIndex = 0;
+  const stripped = text.replace(INLINE_DATA_IMAGE_RE, (full, rawMime: string, rawBase64: string) => {
+    const mimeType = normalizeImageMime(rawMime);
+    const compact = rawBase64.replace(/\s+/g, '');
+    if (!compact || compact.length > 12 * 1024 * 1024) return full;
+    const bytes = Buffer.from(compact, 'base64');
+    if (bytes.length === 0 || bytes.length > 8 * 1024 * 1024 || rasterMime(bytes) !== mimeType) return full;
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    images.push({ mimeType, bytes, sha256 });
+    return '';
+  });
+  if (images.length === 0) return { text, images };
+  return { text: stripped.replace(/\n{3,}/g, '\n\n').trim(), images };
+}
+
+function formatTextWithAttachments(text: string, attachments: MediaAttachment[]): string {
+  const trimmed = text.trim();
+  if (attachments.length === 0) return trimmed;
+  if (ATTACHMENT_LABEL_SUFFIX_RE.test(trimmed)) return trimmed;
+  const label = `[附件: ${attachments.map((file) => file.name).join(', ')}]`;
+  return trimmed ? `${trimmed}\n\n${label}` : label;
+}
+
+function dedupeAttachments(attachments: MediaAttachment[]): MediaAttachment[] {
+  const seen = new Set<string>();
+  const result: MediaAttachment[] = [];
+  for (const file of attachments) {
+    if (seen.has(file.sha256)) continue;
+    seen.add(file.sha256);
+    result.push(file);
+  }
+  return result;
+}
 export interface TimelineItem {
   attachments?: MediaAttachment[];
   id: string;
@@ -178,6 +229,11 @@ export interface BatchImportResult {
 }
 type Operation = { textHash: string; runId: string };
 type LiveApproval = { public: Approval; requestId: string | number };
+type ReplayPending = {
+  kind: 'user' | 'assistant';
+  text: string;
+  attachments: MediaAttachment[];
+};
 type LiveSession = {
   view: SessionView;
   client?: AcpClient;
@@ -190,6 +246,7 @@ type LiveSession = {
   operations: Map<string, Operation>;
   approvals: Map<string, LiveApproval>;
   replay?: SessionView;
+  replayPending?: ReplayPending;
 };
 
 export interface SessionManagerOptions {
@@ -927,14 +984,17 @@ export class SessionManager {
       }
       live.acceptsImages = asObject(asObject(init.agentCapabilities)?.promptCapabilities)?.image !== false;
       live.replay = { ...this.copy(view), timeline: [], historyTruncated: false };
+      live.replayPending = undefined;
       const loaded = asObject(await client.request('session/load', {
         sessionId: params.agentSessionId,
         cwd: targetWorkspace,
         mcpServers: [],
       }, 20_000));
       if (live.client !== client) throw new Error('ACP connection closed during session import');
+      this.flushReplayPending(live);
       const replay = live.replay;
       live.replay = undefined;
+      live.replayPending = undefined;
       if (replay && replay.timeline.length > 0) {
         view.timeline = replay.timeline;
         view.historyTruncated = replay.historyTruncated;
@@ -963,6 +1023,7 @@ export class SessionManager {
       return this.copy(view);
     } catch (error) {
       live.replay = undefined;
+      live.replayPending = undefined;
       live.client = undefined;
       client.close();
       this.cancelFlush(id);
@@ -1030,16 +1091,19 @@ export class SessionManager {
       }
       session.acceptsImages = asObject(asObject(init.agentCapabilities)?.promptCapabilities)?.image !== false;
       session.replay = { ...this.copy(session.view), timeline: [], historyTruncated: false };
+      session.replayPending = undefined;
       loadDispatched = true;
       await client.request('session/load', { sessionId: session.agentSessionId, cwd: session.view.workspace, mcpServers: [] }, 20_000);
       if (session.client !== client) throw new Error('ACP connection closed during session recovery');
+      this.flushReplayPending(session);
       const replay = session.replay;
       session.replay = undefined;
+      session.replayPending = undefined;
       if (replay && replay.timeline.length > 0) {
         // ACP backends may replay only the text that contained our generated upload paths.
         for (const old of session.view.timeline) {
           if (!old.attachments?.length || old.kind !== 'user') continue;
-          const match = replay.timeline.find(item => item.kind === 'user' && old.attachments!.every(a => item.text.includes(a.relativePath)));
+          const match = replay.timeline.find(item => item.kind === 'user' && !item.attachments?.length && old.attachments!.every(a => item.text.includes(a.relativePath)));
           if (match) {
             match.attachments = old.attachments;
             match.text = old.text;
@@ -1062,6 +1126,7 @@ export class SessionManager {
       return this.copy(session.view);
     } catch (error) {
       session.replay = undefined;
+      session.replayPending = undefined;
       client.close();
       const rejected = error instanceof RequestError && [-32000, -32601, -32602].includes(error.code);
       session.view.status = loadDispatched && !rejected ? 'unknown' : 'failed';
@@ -1594,44 +1659,117 @@ export class SessionManager {
     this.appendView(session.view, 'notice', text, () => this.touch(session), false, session, { code, params });
   }
 
+  private resolveReplayImageAttachment(
+    session: LiveSession,
+    kind: 'user' | 'assistant',
+    mimeType: string,
+    bytes: Buffer,
+    sha256: string,
+    pendingAttachments: MediaAttachment[],
+  ): MediaAttachment {
+    const existing = pendingAttachments.find((file) => file.sha256 === sha256)
+      ?? session.view.timeline.flatMap((item) => item.attachments ?? []).find((file) => file.sha256 === sha256)
+      ?? session.replay?.timeline.flatMap((item) => item.attachments ?? []).find((file) => file.sha256 === sha256);
+    if (existing) return existing;
+    const workspace = this.resolveWorkspace((session.replay ?? session.view).workspace);
+    return this.uploads.save(workspace, 'image.' + mimeType.slice(6), mimeType, bytes, kind === 'user' ? 'upload' : 'agent');
+  }
+
+  private flushReplayPending(session: LiveSession): void {
+    const replay = session.replay;
+    const pending = session.replayPending;
+    if (!replay || !pending) return;
+    session.replayPending = undefined;
+    const changed = () => { replay.revision += 1; };
+    const { text: strippedText, images } = extractInlineDataImages(pending.text);
+
+    if (pending.kind === 'user') {
+      const matchedOld = session.view.timeline.find(
+        (old) => old.kind === 'user' && old.attachments?.length && old.attachments.every((file) => strippedText.includes(file.relativePath)),
+      );
+      if (matchedOld) {
+        this.appendView(replay, 'user', matchedOld.text, changed, false, undefined, { attachments: matchedOld.attachments });
+        return;
+      }
+    }
+
+    const combinedAttachments: MediaAttachment[] = [...pending.attachments];
+    for (const img of images) {
+      try {
+        const file = this.resolveReplayImageAttachment(session, pending.kind, img.mimeType, img.bytes, img.sha256, combinedAttachments);
+        combinedAttachments.push(file);
+      } catch {
+        this.appendView(replay, 'notice', 'Image unavailable', changed);
+      }
+    }
+    const attachments = dedupeAttachments(combinedAttachments);
+    if (attachments.length > 0) {
+      const visibleText = formatTextWithAttachments(strippedText, attachments);
+      this.appendView(replay, pending.kind, visibleText, changed, false, undefined, { attachments });
+    } else if (strippedText.length > 0) {
+      this.appendView(replay, pending.kind, strippedText, changed, pending.kind === 'user');
+    }
+  }
+
   private onUpdate(session: LiveSession, params: unknown): void {
     const outer = asObject(params);
     if (outer?.sessionId !== session.agentSessionId) return;
     const update = asObject(outer.update);
     if (!update) return;
     const block = asObject(update.content);
-    if (block?.type === 'image' && (update.sessionUpdate === 'agent_message_chunk' ||
-        (session.replay && update.sessionUpdate === 'user_message_chunk'))) {
-      if (!session.replay && !session.activeRunId) return;
-      const view = session.replay ?? session.view;
-      const changed = session.replay ? () => { view.revision++; } : () => this.touch(session);
-      const kind = update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant';
+    if (session.replay) {
+      const replay = session.replay;
+      const changed = () => { replay.revision += 1; };
+      if (update.sessionUpdate === 'user_message_chunk' || update.sessionUpdate === 'agent_message_chunk') {
+        const kind = update.sessionUpdate === 'user_message_chunk' ? 'user' : 'assistant';
+        if (session.replayPending && session.replayPending.kind !== kind) {
+          this.flushReplayPending(session);
+        }
+        if (block?.type === 'image') {
+          session.replayPending ??= { kind, text: '', attachments: [] };
+          try {
+            if (typeof block.data !== 'string' || block.data.length > 12 * 1024 * 1024 ||
+                typeof block.mimeType !== 'string' || !/^image\/(png|jpeg|webp|gif)$/.test(block.mimeType)) throw new Error();
+            const bytes = Buffer.from(block.data, 'base64');
+            if (bytes.length > 8 * 1024 * 1024 || rasterMime(bytes) !== block.mimeType) throw new Error();
+            const sha256 = createHash('sha256').update(bytes).digest('hex');
+            const file = this.resolveReplayImageAttachment(session, kind, block.mimeType, bytes, sha256, session.replayPending.attachments);
+            if (!session.replayPending.attachments.some((existing) => existing.sha256 === file.sha256)) {
+              session.replayPending.attachments.push(file);
+            }
+          } catch {
+            this.flushReplayPending(session);
+            this.appendView(replay, 'notice', 'Image unavailable', changed);
+          }
+        } else if (typeof block?.text === 'string') {
+          if (session.replayPending && session.replayPending.text.length + block.text.length > REPLAY_PENDING_TEXT_LIMIT) {
+            this.flushReplayPending(session);
+          }
+          session.replayPending ??= { kind, text: '', attachments: [] };
+          session.replayPending.text += block.text;
+        }
+      } else if (update.sessionUpdate === 'agent_thought_chunk' && typeof block?.text === 'string') {
+        this.flushReplayPending(session);
+        this.appendView(replay, 'thought', block.text, changed);
+      } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
+        this.flushReplayPending(session);
+        this.appendView(replay, 'tool', typeof update.title === 'string' ? update.title : '工具调用', changed);
+      }
+      return;
+    }
+    if (block?.type === 'image' && update.sessionUpdate === 'agent_message_chunk') {
+      if (!session.activeRunId) return;
+      const view = session.view;
+      const changed = () => this.touch(session);
       try {
         if (typeof block.data !== 'string' || block.data.length > 12 * 1024 * 1024 ||
             typeof block.mimeType !== 'string' || !/^image\/(png|jpeg|webp|gif)$/.test(block.mimeType)) throw new Error();
         const bytes = Buffer.from(block.data, 'base64');
         if (bytes.length > 8 * 1024 * 1024 || rasterMime(bytes) !== block.mimeType) throw new Error();
-        const sha = createHash('sha256').update(bytes).digest('hex');
-        const file = (session.replay && session.view.timeline.flatMap(i => i.attachments ?? []).find(a => a.sha256 === sha))
-          ?? this.uploads.save(this.resolveWorkspace(view.workspace), 'image.' + block.mimeType.slice(6), block.mimeType, bytes, 'agent');
-        this.appendView(view, kind, '[附件: ' + file.name + ']', changed, false, session.replay ? undefined : session, { attachments: [file] });
+        const file = this.uploads.save(this.resolveWorkspace(view.workspace), 'image.' + block.mimeType.slice(6), block.mimeType, bytes, 'agent');
+        this.appendView(view, 'assistant', '[附件: ' + file.name + ']', changed, false, session, { attachments: [file] });
       } catch {
         this.appendView(view, 'notice', 'Image unavailable', changed);
-      }
-      return;
-    }
-    if (session.replay) {
-      const replay = session.replay;
-      const content = asObject(update.content);
-      const changed = () => { replay.revision += 1; };
-      if (update.sessionUpdate === 'user_message_chunk' && typeof content?.text === 'string') {
-        this.appendView(replay, 'user', content.text, changed, true);
-      } else if (update.sessionUpdate === 'agent_message_chunk' && typeof content?.text === 'string') {
-        this.appendView(replay, 'assistant', content.text, changed);
-      } else if (update.sessionUpdate === 'agent_thought_chunk' && typeof content?.text === 'string') {
-        this.appendView(replay, 'thought', content.text, changed);
-      } else if (update.sessionUpdate === 'tool_call' || update.sessionUpdate === 'tool_call_update') {
-        this.appendView(replay, 'tool', typeof update.title === 'string' ? update.title : '工具调用', changed);
       }
       return;
     }
