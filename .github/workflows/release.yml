@@ -18,7 +18,7 @@ permissions:
 jobs:
   verify:
     name: Pre-release Verification
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -89,32 +89,6 @@ jobs:
           path: |
             apps/desktop/dist/*.exe
             apps/desktop/dist/latest.yml
-          if-no-files-found: error
-
-  package-desktop-linux:
-    name: Package Linux Desktop
-    needs: verify
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/desktop/package-lock.json
-      - run: npm run setup
-      - name: Build Linux AppImage & DEB
-        run: npm run package:linux
-      - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-linux
-          path: |
-            apps/desktop/dist/*.AppImage
-            apps/desktop/dist/*.deb
-            apps/desktop/dist/latest-linux.yml
           if-no-files-found: error
 
   package-android:
@@ -189,7 +163,6 @@ jobs:
     needs:
       - package-desktop-mac
       - package-desktop-win
-      - package-desktop-linux
       - package-android
       - publish-relay-image
     runs-on: ubuntu-latest
