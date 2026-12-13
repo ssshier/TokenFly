@@ -8,6 +8,18 @@ plugins {
 
 val packageJson = providers.fileContents(rootProject.layout.projectDirectory.file("../package.json")).asText
 val tokenFlyVersion = (JsonSlurper().parseText(packageJson.get()) as Map<*, *>)["version"] as String
+val derivedVersionCode = run {
+    val envCode = System.getenv("TOKENFLY_ANDROID_VERSION_CODE")?.trim()?.toIntOrNull()
+    if (envCode != null && envCode > 0) {
+        envCode
+    } else {
+        val parts = tokenFlyVersion.substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        val major = parts.getOrElse(0) { 0 }
+        val minor = parts.getOrElse(1) { 0 }
+        val patch = parts.getOrElse(2) { 0 }
+        maxOf(1, major * 10000 + minor * 100 + patch)
+    }
+}
 
 android {
     namespace = "com.tokenfly.app"
@@ -16,7 +28,7 @@ android {
         applicationId = "com.tokenfly.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
+        versionCode = derivedVersionCode
         versionName = tokenFlyVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -37,12 +49,19 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
+        abortOnError = true
+        lintConfig = file("lint.xml")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

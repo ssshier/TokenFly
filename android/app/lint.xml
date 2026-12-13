@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Keep dependency upgrade hints and targetSdk cadence informational so CI release builds stay deterministic. -->
+    <issue id="GradleDependency" severity="warning" />
+    <issue id="NewerVersionAvailable" severity="warning" />
+    <issue id="OldTargetApi" severity="warning" />
+    <issue id="AndroidGradlePluginVersion" severity="warning" />
+</lint>
