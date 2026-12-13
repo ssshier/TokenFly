@@ -173,11 +173,17 @@ export function SettingsPage({
                       {updateState?.currentVersion ? ` · v${updateState.currentVersion}` : ''}
                       {updateState?.status === 'available' && updateState.latestVersion
                         ? ` (${t(locale, 'updateAvailable')} v${updateState.latestVersion})`
-                        : updateState?.status === 'up-to-date'
-                          ? ` (${t(locale, 'upToDate')})`
-                          : updateState?.status === 'error'
-                            ? ` (${t(locale, 'updateCheckFailed')})`
-                            : ''}
+                        : updateState?.status === 'downloading'
+                          ? ` (${t(locale, 'downloadingUpdate', { progress: updateState.downloadProgress ?? 0 })})`
+                          : updateState?.status === 'downloaded'
+                            ? ` (${t(locale, 'updateReadyToInstall')})`
+                            : updateState?.status === 'installing'
+                              ? ` (${t(locale, 'installingUpdate')})`
+                              : updateState?.status === 'up-to-date'
+                                ? ` (${t(locale, 'upToDate')})`
+                                : updateState?.status === 'error'
+                                  ? ` (${t(locale, 'updateCheckFailed')})`
+                                  : ''}
                     </span>
                   </div>
                   <div style={{ display: 'inline-flex', gap: 8 }}>
@@ -185,19 +191,43 @@ export function SettingsPage({
                       <button
                         type="button"
                         className="btn-primary"
-                        onClick={() => void window.tokenflyDesktop?.openReleasePage?.()}
+                        onClick={() => {
+                          if (updateState.canAutoInstall && window.tokenflyDesktop?.downloadUpdate) {
+                            void window.tokenflyDesktop.downloadUpdate().then(setUpdateState).catch(() => {});
+                          } else {
+                            void window.tokenflyDesktop?.openReleasePage?.();
+                          }
+                        }}
                       >
                         <Download size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
-                        {t(locale, 'downloadUpdate')}
+                        {updateState.canAutoInstall ? t(locale, 'downloadAndInstallUpdate') : t(locale, 'downloadUpdate')}
+                      </button>
+                    )}
+                    {updateState?.status === 'downloaded' && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => void window.tokenflyDesktop?.installUpdate?.()}
+                      >
+                        <Download size={12} style={{ marginRight: 4, verticalAlign: -1 }} />
+                        {t(locale, 'restartToInstallUpdate')}
                       </button>
                     )}
                     <button
                       type="button"
                       className="btn-subtle"
-                      disabled={updateState?.status === 'checking'}
+                      disabled={
+                        updateState?.status === 'checking' ||
+                        updateState?.status === 'downloading' ||
+                        updateState?.status === 'installing'
+                      }
                       onClick={() => void window.tokenflyDesktop?.checkForUpdates?.().then(setUpdateState).catch(() => {})}
                     >
-                      {updateState?.status === 'checking' ? t(locale, 'checkingUpdates') : t(locale, 'checkForUpdates')}
+                      {updateState?.status === 'checking'
+                        ? t(locale, 'checkingUpdates')
+                        : updateState?.status === 'downloading'
+                          ? t(locale, 'downloadingUpdate', { progress: updateState.downloadProgress ?? 0 })
+                          : t(locale, 'checkForUpdates')}
                     </button>
                   </div>
                 </div>

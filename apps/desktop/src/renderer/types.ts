@@ -143,10 +143,14 @@ export type ControlEvent =
   | { type: 'relay.updated' };
 
 export interface DesktopUpdateState {
-  status: 'idle' | 'checking' | 'available' | 'up-to-date' | 'error';
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'up-to-date' | 'error';
   currentVersion: string;
   latestVersion?: string;
   releaseUrl?: string;
+  canAutoInstall?: boolean;
+  assetName?: string;
+  downloadProgress?: number;
+  downloadedPath?: string;
   checkedAt?: number;
   error?: string;
 }
@@ -173,6 +177,8 @@ export interface DesktopBridge {
   notify(title: string, body: string): Promise<void>;
   getUpdateState?: () => Promise<DesktopUpdateState>;
   checkForUpdates?: () => Promise<DesktopUpdateState>;
+  downloadUpdate?: () => Promise<DesktopUpdateState>;
+  installUpdate?: () => Promise<boolean>;
   openReleasePage?: () => Promise<boolean>;
   onUpdateState?: (listener: (state: DesktopUpdateState) => void) => () => void;
 }

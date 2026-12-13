@@ -16,6 +16,8 @@ export interface TokenFlyDesktopBridge {
   notify(title: string, body: string): Promise<void>;
   getUpdateState(): Promise<DesktopUpdateState>;
   checkForUpdates(): Promise<DesktopUpdateState>;
+  downloadUpdate(): Promise<DesktopUpdateState>;
+  installUpdate(): Promise<boolean>;
   openReleasePage(): Promise<boolean>;
   onUpdateState(listener: (state: DesktopUpdateState) => void): () => void;
 }
@@ -34,6 +36,8 @@ const bridge: TokenFlyDesktopBridge = {
   notify: (title, body) => ipcRenderer.invoke('notify:send', { title, body }),
   getUpdateState: () => ipcRenderer.invoke('updater:get-state'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
   openReleasePage: () => ipcRenderer.invoke('updater:open-release'),
   onUpdateState: (listener) => {
     const handler = (_event: Electron.IpcRendererEvent, state: DesktopUpdateState) => listener(state);

@@ -504,4 +504,19 @@
     <string name="media_failed">다운로드 실패</string>
     <string name="media_copy">경로 복사</string>
     <string name="media_quote">대화에 추가</string>
+    <string name="update_title">앱 업데이트</string>
+    <string name="update_search_terms">업데이트 버전 업그레이드 apk 다운로드</string>
+    <string name="update_current_version">현재 버전: v%1$s</string>
+    <string name="update_check_now">업데이트 확인</string>
+    <string name="update_checking">업데이트 확인 중…</string>
+    <string name="update_up_to_date">최신 버전을 사용 중입니다.</string>
+    <string name="update_available_version">새 버전 v%1$s을(를) 사용할 수 있습니다.</string>
+    <string name="update_download_and_install">다운로드 및 설치</string>
+    <string name="update_downloading_percent">다운로드 중 %1$d%%</string>
+    <string name="update_ready_to_install">v%1$s 다운로드 및 검증이 완료되었습니다.</string>
+    <string name="update_install_now">지금 설치</string>
+    <string name="update_open_releases">릴리스 페이지 열기</string>
+    <string name="update_grant_install_permission">설치 권한 허용</string>
+    <string name="update_install_permission_hint">시스템 설정에서 TokenFly의 출처를 알 수 없는 앱 설치를 허용한 뒤 돌아와 지금 설치를 눌러 주세요.</string>
+    <string name="update_failed">업데이트 확인 실패</string>
 </resources>

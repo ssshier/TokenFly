@@ -19,10 +19,12 @@ import { TokenFlyCoreManager } from './core-process';
 import { DesktopUpdater } from './updater';
 
 const coreManager = new TokenFlyCoreManager();
-const desktopUpdater = new DesktopUpdater();
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let isQuitting = false;
+const desktopUpdater = new DesktopUpdater(app.getVersion(), () => {
+  isQuitting = true;
+});
 let keepAwakeBlockerId: number | null = null;
 let trayStatus = { activeCount: 0, approvalCount: 0, mobileOnline: 0 };
 
@@ -104,19 +106,34 @@ function updateTrayMenu(): void {
       },
     },
     {
-      label: desktopUpdater.getState().status === 'available'
-        ? `发现新版本 v${desktopUpdater.getState().latestVersion}`
-        : '检查更新...',
+      label: (() => {
+        const st = desktopUpdater.getState();
+        if (st.status === 'downloaded' && st.latestVersion) return `重启并安装 v${st.latestVersion}`;
+        if (st.status === 'downloading') return `正在下载更新 (${st.downloadProgress ?? 0}%)...`;
+        if (st.status === 'available' && st.latestVersion) {
+          return st.canAutoInstall ? `下载新版本 v${st.latestVersion}` : `发现新版本 v${st.latestVersion}`;
+        }
+        return '检查更新...';
+      })(),
+      enabled: desktopUpdater.getState().status !== 'downloading' && desktopUpdater.getState().status !== 'installing',
       click: () => {
         const current = desktopUpdater.getState();
-        if (current.status === 'available') {
-          void desktopUpdater.openReleasePage();
+        if (current.status === 'downloaded') {
+          void desktopUpdater.installDownloadedUpdate();
+        } else if (current.status === 'available') {
+          if (current.canAutoInstall) {
+            void desktopUpdater.downloadUpdate();
+          } else {
+            void desktopUpdater.openReleasePage();
+          }
         } else {
           void desktopUpdater.checkForUpdates().then((next) => {
             if (next.status === 'available' && Notification.isSupported()) {
               new Notification({
                 title: 'TokenFly 有新版本可用',
-                body: `v${next.latestVersion} 已发布，可在设置页或托盘菜单打开下载页。`,
+                body: next.canAutoInstall
+                  ? `v${next.latestVersion} 已发布，可在设置页或托盘菜单直接下载并重启安装。`
+                  : `v${next.latestVersion} 已发布，可在设置页或托盘菜单打开下载页。`,
               }).show();
             }
           });
@@ -248,6 +265,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('updater:get-state', () => desktopUpdater.getState());
   ipcMain.handle('updater:check', () => desktopUpdater.checkForUpdates());
+  ipcMain.handle('updater:download', () => desktopUpdater.downloadUpdate());
+  ipcMain.handle('updater:install', () => desktopUpdater.installDownloadedUpdate());
   ipcMain.handle('updater:open-release', () => desktopUpdater.openReleasePage());
 }
 

@@ -504,4 +504,19 @@
     <string name="media_failed">ダウンロード失敗</string>
     <string name="media_copy">パスをコピー</string>
     <string name="media_quote">会話に追加</string>
+    <string name="update_title">アプリのアップデート</string>
+    <string name="update_search_terms">アップデート 更新 バージョン apk ダウンロード</string>
+    <string name="update_current_version">現在のバージョン: v%1$s</string>
+    <string name="update_check_now">アップデートを確認</string>
+    <string name="update_checking">アップデートを確認中…</string>
+    <string name="update_up_to_date">最新バージョンを使用しています。</string>
+    <string name="update_available_version">新しいバージョン v%1$s が利用可能です。</string>
+    <string name="update_download_and_install">ダウンロードしてインストール</string>
+    <string name="update_downloading_percent">ダウンロード中 %1$d%%</string>
+    <string name="update_ready_to_install">v%1$s のダウンロードと検証が完了しました。</string>
+    <string name="update_install_now">今すぐインストール</string>
+    <string name="update_open_releases">リリースページを開く</string>
+    <string name="update_grant_install_permission">インストール許可を設定</string>
+    <string name="update_install_permission_hint">システム設定で TokenFly の不明なアプリのインストールを許可してから、戻って「今すぐインストール」をタップしてください。</string>
+    <string name="update_failed">アップデートの確認に失敗しました</string>
 </resources>

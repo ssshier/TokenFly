@@ -34,18 +34,27 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import android.content.Intent
+import android.net.Uri
+import java.io.File
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -71,6 +80,7 @@ private enum class SettingsModal {
     Workspaces,
     Retention,
     Security,
+    AppUpdate,
 }
 
 private data class SettingsRowModel(
@@ -88,6 +98,7 @@ private data class SettingsRowModel(
 @Composable
 internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     val colors = LocalTokenFlyColors.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     var searchQuery by remember { mutableStateOf("") }
@@ -95,6 +106,19 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     var showDeviceSwitcher by remember { mutableStateOf(false) }
     var renamingDeviceId by remember { mutableStateOf<String?>(null) }
     var showNativeSync by remember { mutableStateOf(false) }
+    val updateScope = rememberCoroutineScope()
+    var updateState by remember { mutableStateOf(AppUpdateState()) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, needsInstallPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && needsInstallPermission) {
+                needsInstallPermission = !AppUpdater.canRequestPackageInstalls(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     BackHandler { model.closeSettings() }
 
@@ -242,6 +266,18 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
             searchTerms = tr(R.string.ui_privacy_security_end_to_end_e2ee_noise_146b02),
             leading = { SettingsShieldGlyph(colors.ink) },
             onClick = { activeModal = SettingsModal.Security },
+        ),
+        SettingsRowModel(
+            id = "app_update",
+            title = stringResource(R.string.update_title),
+            value = if (updateState.status == AppUpdateStatus.Available && !updateState.latestVersion.isNullOrBlank()) {
+                "v${updateState.latestVersion}"
+            } else {
+                "v${BuildConfig.VERSION_NAME}"
+            },
+            searchTerms = stringResource(R.string.update_search_terms),
+            leading = { WaveformSyncGlyph(colors.ink) },
+            onClick = { activeModal = SettingsModal.AppUpdate },
         ),
         SettingsRowModel(
             id = "disconnect",
@@ -722,6 +758,184 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                     fontSize = 14.sp,
                     lineHeight = 20.sp,
                 )
+            }
+        }
+        SettingsModal.AppUpdate -> {
+            val canDirectDownload = !updateState.apkDownloadUrl.isNullOrBlank() && !updateState.checksumsUrl.isNullOrBlank()
+            fun runCheck() {
+                if (updateState.status == AppUpdateStatus.Checking || updateState.status == AppUpdateStatus.Downloading) return
+                updateScope.launch {
+                    needsInstallPermission = false
+                    updateState = updateState.copy(status = AppUpdateStatus.Checking, error = null)
+                    try {
+                        updateState = AppUpdater.checkForUpdates(BuildConfig.VERSION_NAME)
+                    } catch (error: CancellationException) {
+                        if (updateState.status == AppUpdateStatus.Checking) {
+                            updateState = updateState.copy(status = AppUpdateStatus.Idle)
+                        }
+                        throw error
+                    }
+                }
+            }
+            fun triggerInstall(apkFile: File) {
+                if (!AppUpdater.canRequestPackageInstalls(context)) {
+                    needsInstallPermission = true
+                    return
+                }
+                needsInstallPermission = false
+                try {
+                    AppUpdater.launchApkInstaller(context, apkFile)
+                } catch (error: Exception) {
+                    updateState = updateState.copy(
+                        status = AppUpdateStatus.Error,
+                        error = error.message ?: "Failed to open installer",
+                    )
+                }
+            }
+            fun startDownloadAndInstall() {
+                if (updateState.status == AppUpdateStatus.Downloading) return
+                updateScope.launch {
+                    needsInstallPermission = false
+                    updateState = updateState.copy(
+                        status = AppUpdateStatus.Downloading,
+                        downloadProgress = 0f,
+                        error = null,
+                    )
+                    try {
+                        val apkFile = AppUpdater.downloadUpdate(context, updateState) { progress ->
+                            updateState = updateState.copy(downloadProgress = progress)
+                        }
+                        updateState = updateState.copy(
+                            status = AppUpdateStatus.Downloaded,
+                            downloadProgress = 1f,
+                            downloadedApkPath = apkFile.absolutePath,
+                        )
+                        triggerInstall(apkFile)
+                    } catch (error: CancellationException) {
+                        if (updateState.status == AppUpdateStatus.Downloading) {
+                            updateState = updateState.copy(status = AppUpdateStatus.Available, downloadProgress = 0f)
+                        }
+                        throw error
+                    } catch (error: Exception) {
+                        updateState = updateState.copy(
+                            status = AppUpdateStatus.Error,
+                            error = error.message ?: "Download failed",
+                        )
+                    }
+                }
+            }
+
+            LaunchedEffect(activeModal) {
+                if (updateState.status == AppUpdateStatus.Idle || updateState.status == AppUpdateStatus.Error) {
+                    runCheck()
+                }
+            }
+
+            val downloadedFile = updateState.downloadedApkPath?.let(::File)?.takeIf { it.exists() }
+            val primaryLabel = when {
+                needsInstallPermission -> stringResource(R.string.update_grant_install_permission)
+                updateState.status == AppUpdateStatus.Checking -> stringResource(R.string.update_checking)
+                updateState.status == AppUpdateStatus.Downloading -> stringResource(
+                    R.string.update_downloading_percent,
+                    (updateState.downloadProgress * 100).toInt(),
+                )
+                updateState.status == AppUpdateStatus.Downloaded && downloadedFile != null -> stringResource(R.string.update_install_now)
+                updateState.status == AppUpdateStatus.Available && canDirectDownload -> stringResource(R.string.update_download_and_install)
+                updateState.status == AppUpdateStatus.Available && !updateState.releaseUrl.isNullOrBlank() -> stringResource(R.string.update_open_releases)
+                else -> stringResource(R.string.update_check_now)
+            }
+            val primaryEnabled = updateState.status != AppUpdateStatus.Checking && updateState.status != AppUpdateStatus.Downloading
+
+            TokenFlySheetDialog(
+                onDismissRequest = { activeModal = null },
+                title = stringResource(R.string.update_title),
+                subtitle = stringResource(R.string.update_current_version, BuildConfig.VERSION_NAME),
+                primaryLabel = primaryLabel,
+                primaryEnabled = primaryEnabled,
+                onPrimaryClick = {
+                    when {
+                        needsInstallPermission -> {
+                            context.startActivity(AppUpdater.createUnknownSourcesSettingsIntent(context))
+                        }
+                        updateState.status == AppUpdateStatus.Downloaded && downloadedFile != null -> {
+                            triggerInstall(downloadedFile)
+                        }
+                        updateState.status == AppUpdateStatus.Available && canDirectDownload -> {
+                            startDownloadAndInstall()
+                        }
+                        updateState.status == AppUpdateStatus.Available && !updateState.releaseUrl.isNullOrBlank() -> {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(updateState.releaseUrl))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                        else -> runCheck()
+                    }
+                },
+                secondaryLabel = tr(R.string.ui_close_3fd47e),
+                onSecondaryClick = { activeModal = null },
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val statusText = when (updateState.status) {
+                        AppUpdateStatus.Idle, AppUpdateStatus.Checking -> stringResource(R.string.update_checking)
+                        AppUpdateStatus.UpToDate -> stringResource(R.string.update_up_to_date)
+                        AppUpdateStatus.Available -> stringResource(
+                            R.string.update_available_version,
+                            updateState.latestVersion.orEmpty(),
+                        )
+                        AppUpdateStatus.Downloading -> stringResource(
+                            R.string.update_downloading_percent,
+                            (updateState.downloadProgress * 100).toInt(),
+                        )
+                        AppUpdateStatus.Downloaded -> stringResource(
+                            R.string.update_ready_to_install,
+                            updateState.latestVersion.orEmpty(),
+                        )
+                        AppUpdateStatus.Error -> updateState.error ?: stringResource(R.string.update_failed)
+                    }
+                    Text(
+                        text = statusText,
+                        color = if (updateState.status == AppUpdateStatus.Error) colors.errorText else colors.ink,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 20.sp,
+                    )
+                    if (updateState.status == AppUpdateStatus.Downloading) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                                .background(colors.subtle),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(updateState.downloadProgress.coerceIn(0.02f, 1f))
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.statusAccent),
+                            )
+                        }
+                    }
+                    if (needsInstallPermission) {
+                        Text(
+                            text = stringResource(R.string.update_install_permission_hint),
+                            color = colors.muted,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                        )
+                    }
+                    if (!updateState.releaseNotes.isNullOrBlank() && updateState.status in setOf(AppUpdateStatus.Available, AppUpdateStatus.Downloading, AppUpdateStatus.Downloaded)) {
+                        Text(
+                            text = updateState.releaseNotes.orEmpty().take(500),
+                            color = colors.muted,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp,
+                            maxLines = 8,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
         null -> Unit

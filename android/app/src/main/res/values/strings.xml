@@ -504,4 +504,19 @@
     <string name="media_failed">Download failed</string>
     <string name="media_copy">Copy path</string>
     <string name="media_quote">Add to chat</string>
+    <string name="update_title">App updates</string>
+    <string name="update_search_terms">update version upgrade apk release download</string>
+    <string name="update_current_version">Current version: v%1$s</string>
+    <string name="update_check_now">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">You are on the latest version.</string>
+    <string name="update_available_version">New version v%1$s is available.</string>
+    <string name="update_download_and_install">Download &amp; install</string>
+    <string name="update_downloading_percent">Downloading %1$d%%</string>
+    <string name="update_ready_to_install">v%1$s downloaded and verified. Ready to install.</string>
+    <string name="update_install_now">Install now</string>
+    <string name="update_open_releases">Open Releases</string>
+    <string name="update_grant_install_permission">Allow install</string>
+    <string name="update_install_permission_hint">Please enable \"Install unknown apps\" for TokenFly in system settings, then return and tap Install now.</string>
+    <string name="update_failed">Update check failed</string>
 </resources>
