@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { isAgentKind } from '../../../../../packages/protocol/src/agents';
 import codex from '../assets/agents/codex-color.svg';
+import claude from '../assets/agents/claude.svg';
 import opencode from '../assets/agents/opencode.svg';
 import pi from '../assets/agents/pi.svg';
 import omp from '../assets/agents/omp.svg';
@@ -152,7 +153,7 @@ export function ThemeModeIcon({ mode, size = 14 }: { mode: ThemeMode; size?: num
   }
 }
 
-const agentLogos: Record<AgentKind, string> = { codex, opencode, pi, omp };
+const agentLogos: Record<AgentKind, string> = { codex, claude, opencode, pi, omp };
 
 export function AgentIcon({ agent, size = 13 }: { agent: string; size?: number }) {
   if (!isAgentKind(agent)) return <Cpu size={size} className="agent-glyph" />;

@@ -12,7 +12,7 @@ const key = Buffer.from(process.env.TOKENFLY_STORAGE_KEY, 'base64');
 const agent = fileURLToPath(new URL('../../../tests/fixtures/fake-agent.mjs', import.meta.url));
 const command = { command: process.execPath, args: [agent, 'skills'] };
 const store = new EncryptedStore(dataDir, key);
-const manager = new SessionManager({ workspace, store, commands: { codex: command, opencode: command, pi: command, omp: command } });
+const manager = new SessionManager({ workspace, store, commands: { codex: command, claude: command, opencode: command, pi: command, omp: command } });
 const token = randomBytes(32).toString('hex');
 const server = createDevServer(manager, token, { allowDesktopOrigins: true });
 

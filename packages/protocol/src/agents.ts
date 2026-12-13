@@ -1,4 +1,4 @@
-export const AGENT_IDS = ['codex', 'opencode', 'pi', 'omp'] as const;
+export const AGENT_IDS = ['codex', 'claude', 'opencode', 'pi', 'omp'] as const;
 export type AgentKind = typeof AGENT_IDS[number];
 
 export function isAgentKind(value: unknown): value is AgentKind {

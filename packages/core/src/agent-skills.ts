@@ -1,5 +1,6 @@
 import type { AcpClient } from '../../acp-client/src/client.ts';
 import type { AgentKind } from '../../protocol/src/agents.ts';
+import { getAgentAdapter } from './adapters/index.ts';
 
 export interface AgentSkill {
   name: string;
@@ -7,23 +8,13 @@ export interface AgentSkill {
   description: string;
 }
 
-// OpenCode advertises built-ins and skills together, without a type discriminator.
-export function agentSkills(agent: AgentKind, commands: unknown): AgentSkill[] {
-  const skills = new Map<string, AgentSkill>();
-  if (!Array.isArray(commands)) return [];
-  const prefix = agent === 'codex' ? '$' : agent === 'opencode' ? '' : 'skill:';
-  for (const command of commands) {
-    if (typeof command?.name !== 'string') continue;
-    const raw = command.name.replace(/^\//, '');
-    if (!raw.startsWith(prefix)) continue;
-    const name = raw.slice(prefix.length);
-    if (!name || name.length > 160 || /[\s\p{C}]/u.test(name) || skills.has(name)) continue;
-    const description = typeof command.description === 'string'
-      ? command.description.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
-    skills.set(name, { name, invocation: agent === 'codex' ? raw : '/' + raw, description });
-    if (skills.size >= 512) break;
-  }
-  return [...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
+export function agentSkills(
+  agent: AgentKind,
+  commands: unknown,
+  workspace?: string,
+  env?: NodeJS.ProcessEnv,
+): AgentSkill[] {
+  return getAgentAdapter(agent).extractSkills(commands, workspace, env);
 }
 
 // Each ACP process owns one session. Notifications can arrive before session/new
@@ -34,12 +25,12 @@ export class SkillCatalog {
   private sessionId?: string;
   private skills: AgentSkill[] = [];
 
-  constructor(client: AcpClient, agent: AgentKind) {
+  constructor(client: AcpClient, agent: AgentKind, workspace?: string, env?: NodeJS.ProcessEnv) {
     client.once('closed', this.notify);
     client.on('update', ({ sessionId, update }) => {
       if (update?.sessionUpdate !== 'available_commands_update' || typeof sessionId !== 'string') return;
       this.sessionId = sessionId;
-      this.skills = agentSkills(agent, update.availableCommands);
+      this.skills = agentSkills(agent, update.availableCommands, workspace, env);
       this.notify();
     });
   }

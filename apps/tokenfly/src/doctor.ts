@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { enrichAgentPath, resolveExternalAgentCommand, resolveSystemCodexBinary } from '../../../packages/core/src/agent-cli.ts';
+import { listAgentAdapters, type AgentDoctorItem } from '../../../packages/core/src/adapters/index.ts';
+import { enrichAgentPath } from '../../../packages/core/src/agent-cli.ts';
 import { currentPlatform, type PlatformAdapter } from '../../../packages/platform/src/index.ts';
 import {
   resolveConfigPath,
@@ -27,6 +27,7 @@ export interface DoctorReport {
   platform: string;
   nodeVersion: string;
   checks: DoctorCheck[];
+  agents: AgentDoctorItem[];
 }
 
 async function checkBinary(command: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string | null> {
@@ -39,14 +40,6 @@ async function checkBinary(command: string, args: string[], env?: NodeJS.Process
       windowsHide: isWin,
     });
     return stdout.trim().split(/\r?\n/)[0] || 'available';
-  } catch {
-    return null;
-  }
-}
-
-function checkPackageResolvable(specifier: string): string | null {
-  try {
-    return fileURLToPath(import.meta.resolve(specifier));
   } catch {
     return null;
   }
@@ -137,35 +130,15 @@ export async function runDoctor(options: {
     detail: gitVersion ?? 'git not found in PATH (workspace diff will be unavailable)',
   });
 
-  // 7. ACP agent adapters
+  // 7. ACP agent adapters (unified via AgentAdapter registry)
   const source = options.env ?? process.env;
   const env = { ...source, PATH: enrichAgentPath(source) };
-  const codexAdapter = checkPackageResolvable('@agentclientprotocol/codex-acp');
-  const systemCodex = resolveSystemCodexBinary(env);
-  checks.push({
-    name: 'agent:codex',
-    status: codexAdapter ? 'ok' : 'warn',
-    detail: codexAdapter
-      ? `bundled @agentclientprotocol/codex-acp ready${systemCodex ? ` (codex CLI: ${systemCodex})` : ''}`
-      : 'package not found',
-  });
-
-  const piBin = checkPackageResolvable('@openma/pi-acp');
-  checks.push({
-    name: 'agent:pi',
-    status: piBin ? 'ok' : 'warn',
-    detail: piBin ? 'bundled @openma/pi-acp ready' : 'package not found',
-  });
-
-  for (const agent of ['opencode', 'omp'] as const) {
-    const { command } = resolveExternalAgentCommand(agent, env);
-    const version = await checkBinary(command, ['--version'], env);
+  const agents = await Promise.all(listAgentAdapters().map((adapter) => adapter.diagnose(env)));
+  for (const agent of agents) {
     checks.push({
-      name: 'agent:' + agent,
-      status: version ? 'ok' : 'warn',
-      detail: version
-        ? `${version} (${command})`
-        : `${agent} CLI not found or failed to start (optional)`,
+      name: `agent:${agent.id}`,
+      status: agent.status,
+      detail: agent.detail,
     });
   }
 
@@ -174,5 +147,6 @@ export async function runDoctor(options: {
     platform: platform.id,
     nodeVersion: process.versions.node,
     checks,
+    agents,
   };
 }

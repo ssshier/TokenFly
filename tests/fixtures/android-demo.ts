@@ -23,7 +23,7 @@ execFileSync('git', ['init', '-q', workspace], { env: gitEnv });
 execFileSync('git', ['-C', workspace, 'add', '.'], { env: gitEnv });
 execFileSync('git', ['-C', workspace, '-c', 'user.name=TokenFly Test', '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'fixture'], { env: gitEnv });
 writeFileSync(join(workspace, 'src', 'app.ts'), 'export const status = "running";\n');
-const manager = new SessionManager({ workspace, commands: { codex: command, opencode: command, pi: command, omp: command } });
+const manager = new SessionManager({ workspace, commands: { codex: command, claude: command, opencode: command, pi: command, omp: command } });
 const server = createDevServer(manager, 'f'.repeat(64));
 server.listen(8787, '127.0.0.1', () => console.log('Android test fixture ready'));
 process.on('SIGINT', () => { server.closeAllConnections(); server.close(); manager.close(); rmSync(workspace, { recursive: true, force: true }); });

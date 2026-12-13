@@ -190,8 +190,8 @@ try {
     assert.ok(field.gap >= 10 && field.inset >= 10 && field.centered && field.clickable, 'settings chevron spacing and hit area');
   }
   await evaluate(`document.querySelector('.settings-back').click()`);
-  await waitFor(`document.querySelectorAll('.empty-agent-pill img.agent-glyph').length === 4 &&
-    [...document.querySelectorAll('.empty-agent-pill img')].every((img) => img.naturalWidth > 0)`, 'four brand icons');
+  await waitFor(`document.querySelectorAll('.empty-agent-pill img.agent-glyph').length === 5 &&
+    [...document.querySelectorAll('.empty-agent-pill img')].every((img) => img.naturalWidth > 0)`, 'five brand icons');
   if (process.platform === 'win32') {
     const checkCaption = async (leftControl) => {
       assert.ok(await evaluate(`(() => {
@@ -240,7 +240,7 @@ try {
   await click('.settings-back');
   const logos = await evaluate(`Object.fromEntries([...document.querySelectorAll('.empty-agent-pill')].map(
     (pill) => [pill.textContent, pill.querySelector('img').src]))`);
-  assert.equal(new Set(Object.values(logos)).size, 4);
+  assert.equal(new Set(Object.values(logos)).size, 5);
   assert.equal(await evaluate(`document.querySelector('textarea').value`), 'draft before settings');
   const composerBorder = await evaluate(`getComputedStyle(document.querySelector('.composer-card')).borderColor`);
   await evaluate(`document.querySelector('textarea').focus()`);

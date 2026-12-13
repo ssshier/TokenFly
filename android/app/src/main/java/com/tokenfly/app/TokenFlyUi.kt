@@ -163,6 +163,7 @@ internal fun ErrorBanner(
 
 internal fun agentLabel(agent: String): String = when (agent) {
     "codex" -> "Codex CLI"
+    "claude" -> "Claude Code"
     "opencode" -> "OpenCode"
     "pi" -> "Pi Agent"
     "omp" -> "OMP"
@@ -173,6 +174,7 @@ internal fun agentLabel(agent: String): String = when (agent) {
 internal fun AgentIcon(agent: String, modifier: Modifier = Modifier.size(18.dp), tint: Color = LocalTokenFlyColors.current.ink) {
     val resource = when (agent) {
         "codex" -> R.drawable.agent_codex
+        "claude" -> R.drawable.agent_claude
         "opencode" -> R.drawable.agent_opencode
         "pi" -> R.drawable.agent_pi
         "omp" -> R.drawable.agent_omp

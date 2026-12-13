@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpathSync, statSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import { Uploads, cleanFileName, rasterMime, readMedia, type MediaAttachment } from './media.ts';
 import { SkillCatalog, type AgentSkill } from './agent-skills.ts';
-import { enrichAgentPath, resolveExternalAgentCommand, resolveSystemCodexBinary } from './agent-cli.ts';
+import { enrichAgentPath } from './agent-cli.ts';
+import { getAgentAdapter } from './adapters/index.ts';
 import { AcpClient, type PermissionRequest } from '../../acp-client/src/client.ts';
 import { RequestError } from '@agentclientprotocol/sdk';
 import { currentPlatform, type PlatformAdapter } from '../../platform/src/index.ts';
@@ -272,42 +272,9 @@ export interface SessionPersistence {
   close(): void;
 }
 
-function resolveDefaultCodexCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
-  const override = env.CODEX_ACP_BIN?.trim();
-  if (override) return { command: override, args: [] };
-  try {
-    return {
-      command: process.execPath,
-      args: [fileURLToPath(import.meta.resolve('@agentclientprotocol/codex-acp'))],
-    };
-  } catch {
-    return { command: 'codex-acp', args: [] };
-  }
-}
-
-
-function hasBundledCodexPackage(): boolean {
-  try {
-    import.meta.resolve('@openai/codex/bin/codex.js');
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function resolveDefaultPiCommand(env: NodeJS.ProcessEnv): { command: string; args: string[] } {
-  try {
-    const binPath = fileURLToPath(new URL('./bin.js', import.meta.resolve('@openma/pi-acp')));
-    const pkgDir = env.PI_ACP_PI_PACKAGE_DIR ?? fileURLToPath(new URL('../', import.meta.resolve('@earendil-works/pi-coding-agent')));
-    return { command: process.execPath, args: [binPath, '--pi-package-dir', pkgDir] };
-  } catch {
-    return { command: 'openma-pi-acp', args: [] };
-  }
-}
-
-function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter = currentPlatform): NodeJS.ProcessEnv {
+function agentEnvironment(source: NodeJS.ProcessEnv, agent?: AgentKind, platform: PlatformAdapter = currentPlatform): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
-  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|OMP_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|ELECTRON_RUN_AS_NODE)$/i;
+  const allowed = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_.+|TMPDIR|TEMP|TMP|TERM|SYSTEMROOT|USERPROFILE|XDG_.+|CODEX_.+|CLAUDE_.+|OPENAI_API_KEY|OPENAI_BASE_URL|OPENAI_ORG_ID|OPENAI_PROJECT|ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|ANTHROPIC_BASE_URL|GEMINI_API_KEY|GOOGLE_GENERATIVE_AI_API_KEY|OPENROUTER_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|XAI_API_KEY|MISTRAL_API_KEY|COHERE_API_KEY|OLLAMA_.+|AZURE_.+|AWS_.+|VERTEX_.+|OPENCODE_.+|PI_.+|OMP_.+|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|ELECTRON_RUN_AS_NODE)$/i;
   const platformKeys = new Set(platform.getExtraAgentEnvKeys().map((key) => key.toUpperCase()));
   for (const [key, value] of Object.entries(source)) {
     if (value !== undefined && !key.startsWith('TOKENFLY_') && (allowed.test(key) || platformKeys.has(key.toUpperCase()))) {
@@ -316,12 +283,11 @@ function agentEnvironment(source: NodeJS.ProcessEnv, platform: PlatformAdapter =
   }
   const enrichedPath = enrichAgentPath(source);
   if (enrichedPath !== undefined) result.PATH = enrichedPath;
-  if (!result.CODEX_PATH) {
-    const systemCodex = resolveSystemCodexBinary(result);
-    if (systemCodex) {
-      result.CODEX_PATH = systemCodex;
-    } else if (!hasBundledCodexPackage()) {
-      result.CODEX_PATH = process.platform === 'win32' ? 'codex.exe' : 'codex';
+  if (agent) {
+    getAgentAdapter(agent).prepareEnvironment?.(result, source);
+  } else {
+    for (const id of AGENT_IDS) {
+      getAgentAdapter(id).prepareEnvironment?.(result, source);
     }
   }
   // Additional provider variables are opt-in and are never sent to the Android client.
@@ -852,8 +818,8 @@ export class SessionManager {
     for (const agent of targetAgents) {
       let probedAgent = false;
       for (const workspace of targetWorkspaces) {
-        const config = this.resolveAgentCommand(agent);
-        const client = new AcpClient({ command: config.command, args: config.args, cwd: workspace, env: this.resolveAgentEnv() });
+        const config = this.resolveAgentCommand(agent, workspace);
+        const client = new AcpClient({ command: config.command, args: config.args, cwd: workspace, env: this.resolveAgentEnv(agent) });
         try {
           const init = asObject(await client.initialize());
           if (init?.protocolVersion !== 1) continue;
@@ -1473,9 +1439,9 @@ export class SessionManager {
   }
 
   private async probeAgent(agent: AgentKind, targetWorkspace: string, cacheKey: string): Promise<SessionConfigOption[]> {
-    const config = this.resolveAgentCommand(agent);
-    const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.resolveAgentEnv() });
-    const catalog = new SkillCatalog(client, agent);
+    const config = this.resolveAgentCommand(agent, targetWorkspace);
+    const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.resolveAgentEnv(agent) });
+    const catalog = new SkillCatalog(client, agent, targetWorkspace, this.rawEnv);
     let collecting = false;
     try {
       const init = asObject(await client.initialize());
@@ -1532,23 +1498,21 @@ export class SessionManager {
     return session;
   }
 
-  private resolveAgentCommand(agent: AgentKind): { command: string; args: string[] } {
+  private resolveAgentCommand(agent: AgentKind, workspace?: string): { command: string; args: string[] } {
     const override = this.commandOverrides[agent];
     if (override) return override;
-    if (agent === 'codex') return resolveDefaultCodexCommand(this.rawEnv);
-    if (agent === 'pi') return resolveDefaultPiCommand(this.rawEnv);
-    return resolveExternalAgentCommand(agent, this.rawEnv);
+    return getAgentAdapter(agent).resolveCommand(this.rawEnv, workspace);
   }
 
-  private resolveAgentEnv(): NodeJS.ProcessEnv {
-    return agentEnvironment(this.rawEnv);
+  private resolveAgentEnv(agent?: AgentKind): NodeJS.ProcessEnv {
+    return agentEnvironment(this.rawEnv, agent);
   }
 
   private startAgent(session: LiveSession): AcpClient {
-    const config = this.resolveAgentCommand(session.view.agent);
-    const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.resolveAgentEnv(), maxLineBytes: 12 * 1024 * 1024 });
+    const config = this.resolveAgentCommand(session.view.agent, session.view.workspace);
+    const client = new AcpClient({ command: config.command, args: config.args, cwd: session.view.workspace, env: this.resolveAgentEnv(session.view.agent), maxLineBytes: 12 * 1024 * 1024 });
     session.client = client;
-    session.skills = new SkillCatalog(client, session.view.agent);
+    session.skills = new SkillCatalog(client, session.view.agent, session.view.workspace, this.rawEnv);
     client.on('update', (params: unknown) => this.onUpdate(session, params));
     client.on('permission', (permission: PermissionRequest) => this.onPermission(session, permission));
     client.on('closed', () => {

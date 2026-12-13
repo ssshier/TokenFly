@@ -854,6 +854,7 @@ export function t(locale: ResolvedLocale, key: MessageKey, params?: Record<strin
 export function agentDisplayName(agent: string): string {
   switch (agent) {
     case 'codex': return 'Codex CLI';
+    case 'claude': return 'Claude Code';
     case 'opencode': return 'OpenCode';
     case 'pi': return 'Pi Agent';
     case 'omp': return 'OMP';

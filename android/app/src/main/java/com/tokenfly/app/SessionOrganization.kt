@@ -28,7 +28,7 @@ internal data class SessionGroup(
     val sessions: List<Session> = emptyList(),
 )
 
-internal val AGENT_IDS = listOf("codex", "opencode", "pi", "omp")
+internal val AGENT_IDS = listOf("codex", "claude", "opencode", "pi", "omp")
 internal val NEW_SESSION_AGENTS = AGENT_IDS.sortedBy { it != "opencode" }
 private val AGENT_ORDER = AGENT_IDS.withIndex().associate { it.value to it.index }
 

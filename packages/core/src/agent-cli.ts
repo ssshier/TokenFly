@@ -181,6 +181,7 @@ function coreUserInstallDirs(source: NodeJS.ProcessEnv, platform: NodeJS.Platfor
     const appData = source.APPDATA || join(home, 'AppData', 'Roaming');
     return [
       join(home, '.opencode', 'bin'),
+      join(home, '.claude', 'local'),
       join(home, '.local', 'bin'),
       join(home, '.bun', 'bin'),
       join(appData, 'npm'),
@@ -188,6 +189,7 @@ function coreUserInstallDirs(source: NodeJS.ProcessEnv, platform: NodeJS.Platfor
   }
   return [
     join(home, '.opencode', 'bin'),
+    join(home, '.claude', 'local'),
     join(home, '.local', 'bin'),
     join(home, '.bun', 'bin'),
   ];
@@ -282,6 +284,16 @@ export function resolveSystemCodexBinary(env: NodeJS.ProcessEnv): string | undef
   const home = resolveUserHome(env, process.platform);
   return findCliBinary('codex', env, {
     extraDirs: [join(home, '.codex', 'packages', 'standalone')],
+  });
+}
+
+export function resolveClaudeBinary(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | undefined {
+  const override = env.CLAUDE_BIN?.trim() || env.CLAUDE_PATH?.trim();
+  if (override) return override;
+  const home = resolveUserHome(env, platform);
+  return findCliBinary('claude', env, {
+    platform,
+    extraDirs: [join(home, '.claude', 'local')],
   });
 }
 
