@@ -59,6 +59,8 @@ export interface LocalServerControlOptions {
   rejectPendingPairing?: (pendingId: string) => void;
   listClients?: () => Array<{ clientId: string; clientName: string; createdAt: number; revokedAt: number | null }>;
   revokeClient?: (clientId: string) => { revoked: boolean; revocationEpoch: number; closedSessions: number };
+  deleteClient?: (clientId: string) => { deleted: boolean; revocationEpoch: number; closedSessions: number };
+  clearRevokedClients?: () => { deletedCount: number; revocationEpoch: number };
   subscribeControlEvents?: (listener: (event: LocalControlEvent) => void) => () => void;
 }
 
@@ -190,6 +192,7 @@ export function createDevServer(
     const agentOptionsMatch = /^\/api\/agents\/([^/]+)\/(options|skills)$/.exec(url.pathname);
     const pairingActionMatch = /^\/api\/pairing\/([^/]+)\/(accept|reject)$/.exec(url.pathname);
     const revokeClientMatch = /^\/api\/clients\/([^/]+)\/revoke$/.exec(url.pathname);
+    const deleteClientMatch = /^\/api\/clients\/([^/]+)$/.exec(url.pathname);
 
     try {
       if (request.method === 'GET' && url.pathname === '/api/info') {
@@ -243,9 +246,15 @@ export function createDevServer(
         }
       } else if (request.method === 'GET' && url.pathname === '/api/clients') {
         reply(200, { clients: control?.listClients?.() ?? [] });
+      } else if (request.method === 'POST' && url.pathname === '/api/clients/clear-revoked') {
+        if (!control?.clearRevokedClients) throw new Error('Relay pairing is not configured');
+        reply(200, control.clearRevokedClients());
       } else if (request.method === 'POST' && revokeClientMatch) {
         if (!control?.revokeClient) throw new Error('Relay pairing is not configured');
         reply(200, control.revokeClient(revokeClientMatch[1]));
+      } else if (request.method === 'DELETE' && deleteClientMatch) {
+        if (!control?.deleteClient) throw new Error('Relay pairing is not configured');
+        reply(200, control.deleteClient(deleteClientMatch[1]));
       } else if (request.method === 'GET' && url.pathname === '/api/workspaces') {
         reply(200, { workspaces: manager.listWorkspaces() });
       } else if (request.method === 'GET' && url.pathname === '/api/workspaces/browse') {

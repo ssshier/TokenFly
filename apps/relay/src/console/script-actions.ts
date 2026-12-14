@@ -50,8 +50,12 @@ export const CONSOLE_JS_ACTIONS = `  function openResetModal(acc) {
     const isAdmin = me.account.role === 'admin';
     document.querySelectorAll('.admin-only').forEach((el) => el.classList.toggle('hidden', !isAdmin));
 
-    const myRes = await api('/api/v1/account/endpoints');
+    const [myRes, tokRes] = await Promise.all([
+      api('/api/v1/account/endpoints'),
+      api('/api/v1/account/enrollment-tokens').catch(() => ({ items: [] })),
+    ]);
     state.myEndpoints = myRes.items || [];
+    state.enrollmentTokens = tokRes.items || [];
 
     if (isAdmin) {
       const [accRes, epRes, iceRes] = await Promise.all([
@@ -68,6 +72,7 @@ export const CONSOLE_JS_ACTIONS = `  function openResetModal(acc) {
     }
 
     renderKpis();
+    renderEnrollmentTokens();
     renderMyEndpoints();
   }
 
@@ -165,10 +170,11 @@ export const CONSOLE_JS_ACTIONS = `  function openResetModal(acc) {
       row.append(code, btn);
       const note = document.createElement('div');
       note.className = 'muted small';
-      note.textContent = '可用 ' + issued.maxUses + ' 次 · 过期时间 ' + fmtTime(issued.expiresAt);
+      note.textContent = '可用 ' + (issued.remainingUses || maxUses) + ' 次 · 过期时间 ' + fmtTime(issued.expiresAt);
       box.append(row, note);
       box.classList.remove('hidden');
       showToast('已生成一次性注册令牌');
+      await refresh();
     } catch (err) {
       showToast(err.message);
     }
@@ -244,6 +250,54 @@ export const CONSOLE_JS_ACTIONS = `  function openResetModal(acc) {
       const saved = await api('/api/v1/admin/ice-config', { method: 'PUT', body: JSON.stringify(payload) });
       if (saved && saved.config) renderIceConfig(saved.config);
       showToast('ICE / TURN 配置已保存');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('ice-reset-btn').addEventListener('click', async () => {
+    if (!confirm('确认清空自定义 ICE / TURN 配置并恢复默认公共 STUN？')) return;
+    try {
+      const res = await api('/api/v1/admin/ice-config', { method: 'DELETE' });
+      if (res && res.config) renderIceConfig(res.config);
+      showToast('已重置为默认 ICE 配置');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('clear-my-revoked-btn').addEventListener('click', async () => {
+    if (!confirm('确认永久删除当前账号下所有已吊销设备记录？')) return;
+    try {
+      const res = await api('/api/v1/account/endpoints/clear-revoked', { method: 'POST', body: '{}' });
+      showToast('已清理 ' + (res.deletedCount || 0) + ' 条已吊销设备记录');
+      await refresh();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('clear-all-revoked-btn').addEventListener('click', async () => {
+    if (!confirm('确认永久删除全站所有已吊销设备记录？')) return;
+    try {
+      const res = await api('/api/v1/admin/endpoints/clear-revoked', { method: 'POST', body: '{}' });
+      showToast('已清理 ' + (res.deletedCount || 0) + ' 条已吊销设备记录');
+      await refresh();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  $('cleanup-expired-btn').addEventListener('click', async () => {
+    try {
+      const res = await api('/api/v1/admin/maintenance/cleanup', { method: 'POST', body: '{}' });
+      const c = (res && res.cleaned) || {};
+      const summary = '已清理：过期会话 ' + (c.sessionsRemoved || 0)
+        + ' 条，过期/耗尽令牌 ' + (c.enrollmentTokensRemoved || 0)
+        + ' 条，过期 Nonce ' + (c.replayNoncesRemoved || 0) + ' 条';
+      $('maintenance-result').textContent = summary;
+      showToast('过期数据清理完成');
+      await refresh();
     } catch (err) {
       showToast(err.message);
     }

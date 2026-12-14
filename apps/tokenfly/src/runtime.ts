@@ -327,6 +327,21 @@ export async function startTokenFlyCore(
       emitControlEvent({ type: 'relay.updated' });
       return { ...res, closedSessions: 0 };
     },
+    deleteClient: (clientId: string) => {
+      if (relayBridge) {
+        const res = relayBridge.deleteClient(clientId);
+        emitControlEvent({ type: 'relay.updated' });
+        return res;
+      }
+      const res = pairingManager.deleteClient(clientId);
+      emitControlEvent({ type: 'relay.updated' });
+      return { ...res, closedSessions: 0 };
+    },
+    clearRevokedClients: () => {
+      const res = relayBridge ? relayBridge.clearRevokedClients() : pairingManager.clearRevokedClients();
+      emitControlEvent({ type: 'relay.updated' });
+      return res;
+    },
     subscribeControlEvents: (listener) => {
       controlListeners.add(listener);
       return () => { controlListeners.delete(listener); };
@@ -417,7 +432,7 @@ export async function startTokenFlyCore(
   }
 
   if (!config.noInteractive && !config.jsonReady && process.stdin.isTTY) {
-    const commandsHint = 'help | status | sessions | workspaces | add-workspace <dir> | relay connect <url> <user> <pass> [--save] | relay disconnect [--clear] | pair | confirm <id> | reject <id> | clients | revoke <clientId> | quit';
+    const commandsHint = 'help | status | sessions | workspaces | add-workspace <dir> | relay connect <url> <user> <pass> [--save] | relay disconnect [--clear] | pair | confirm <id> | reject <id> | clients | revoke <clientId> | delete-client <clientId> | clear-revoked | quit';
     log(`Interactive commands: ${commandsHint}`);
 
     rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -488,6 +503,12 @@ export async function startTokenFlyCore(
         } else if (cmd === 'revoke' && arg) {
           const res = relayBridge ? relayBridge.revokeClient(arg) : { ...pairingManager.revokeClient(arg), closedSessions: 0 };
           log(`Revoked=${res.revoked} epoch=${res.revocationEpoch} closed=${res.closedSessions}`);
+        } else if (cmd === 'delete-client' && arg) {
+          const res = relayBridge ? relayBridge.deleteClient(arg) : { ...pairingManager.deleteClient(arg), closedSessions: 0 };
+          log(`Deleted=${res.deleted} epoch=${res.revocationEpoch} closed=${res.closedSessions}`);
+        } else if (cmd === 'clear-revoked') {
+          const res = relayBridge ? relayBridge.clearRevokedClients() : pairingManager.clearRevokedClients();
+          log(`Cleared=${res.deletedCount} epoch=${res.revocationEpoch}`);
         } else if (cmd === 'quit' || cmd === 'exit') {
           closeAll();
         } else {

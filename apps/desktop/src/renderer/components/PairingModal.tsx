@@ -1,4 +1,4 @@
-import { QrCode, Smartphone, X } from 'lucide-react';
+import { QrCode, Smartphone, Trash2, X } from 'lucide-react';
 import { t, type ResolvedLocale } from '../i18n';
 import type { TokenFlyApiClient } from '../api';
 import type { PairedClient, PendingPairing, RelayStatus } from '../types';
@@ -231,40 +231,84 @@ export function PairingModal({
           </div>
         )}
 
-        {pairedClients.length > 0 && client && (
-          <div className="pairing-section">
-            <div className="pairing-section-title">{t(locale, 'pairedDevices')}</div>
-            <div className="pairing-device-list">
-              {[...pairedClients]
-                .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)))
-                .map((c) => (
-                  <div key={c.clientId} className={`pairing-device-row ${c.revokedAt ? 'revoked' : ''}`}>
-                    <div className="pairing-device-info">
-                      <span className="pairing-device-icon"><Smartphone size={14} /></span>
-                      <span className="pairing-device-name" title={c.clientName}>{c.clientName}</span>
+        {pairedClients.length > 0 && client && (() => {
+          const revokedCount = pairedClients.filter((c) => c.revokedAt !== null).length;
+          const refreshClients = () => client.listClients().then((r) => onPairedClientsChange(r.clients));
+          return (
+            <div className="pairing-section">
+              <div className="pairing-section-head">
+                <div className="pairing-section-title">{t(locale, 'pairedDevices')}</div>
+                {revokedCount > 0 && (
+                  <button
+                    type="button"
+                    className="pairing-clear-btn"
+                    onClick={() => {
+                      onRelayError(null);
+                      void client.clearRevokedClients()
+                        .then(refreshClients)
+                        .catch((err) => {
+                          onRelayError(err instanceof Error ? err.message : 'Failed to clear revoked devices');
+                        });
+                    }}
+                  >
+                    {t(locale, 'clearRevoked')} ({revokedCount})
+                  </button>
+                )}
+              </div>
+              <div className="pairing-device-list">
+                {[...pairedClients]
+                  .sort((a, b) => Number(Boolean(a.revokedAt)) - Number(Boolean(b.revokedAt)))
+                  .map((c) => (
+                    <div key={c.clientId} className={`pairing-device-row ${c.revokedAt ? 'revoked' : ''}`}>
+                      <div className="pairing-device-info">
+                        <span className="pairing-device-icon"><Smartphone size={14} /></span>
+                        <span className="pairing-device-name" title={c.clientName}>{c.clientName}</span>
+                      </div>
+                      <div className="pairing-device-actions">
+                        {c.revokedAt ? (
+                          <span className="pairing-revoked-badge">{t(locale, 'revoked')}</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn-danger-ghost"
+                            onClick={() => {
+                              onRelayError(null);
+                              void client.revokeClient(c.clientId)
+                                .then(refreshClients)
+                                .catch((err) => {
+                                  onRelayError(err instanceof Error ? err.message : 'Failed to revoke device');
+                                });
+                            }}
+                          >
+                            {t(locale, 'revoke')}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="pairing-delete-btn"
+                          title={t(locale, 'deleteDevice')}
+                          aria-label={t(locale, 'deleteDevice')}
+                          onClick={() => {
+                            if (!c.revokedAt && !window.confirm(t(locale, 'confirmDeleteActiveDevice', { name: c.clientName }))) {
+                              return;
+                            }
+                            onRelayError(null);
+                            void client.deleteClient(c.clientId)
+                              .then(refreshClients)
+                              .catch((err) => {
+                                onRelayError(err instanceof Error ? err.message : 'Failed to delete device');
+                              });
+                          }}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
                     </div>
-                    {c.revokedAt ? (
-                      <span className="pairing-revoked-badge">{t(locale, 'revoked')}</span>
-                    ) : (
-                      <button
-                        className="btn-danger-ghost"
-                        onClick={() => {
-                          onRelayError(null);
-                          void client.revokeClient(c.clientId)
-                            .then(() => client.listClients().then((r) => onPairedClientsChange(r.clients)))
-                            .catch((err) => {
-                              onRelayError(err instanceof Error ? err.message : 'Failed to revoke device');
-                            });
-                        }}
-                      >
-                        {t(locale, 'revoke')}
-                      </button>
-                    )}
-                  </div>
-                ))}
+                  ))}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

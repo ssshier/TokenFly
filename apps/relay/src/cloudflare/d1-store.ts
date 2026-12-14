@@ -1,4 +1,5 @@
 import {
+  HEX_8,
   HEX_16,
   HEX_32,
   constantTimeEqualBytes,
@@ -23,6 +24,7 @@ import {
   type AccountSession,
   type DeviceRole,
   type EnrollmentTokenRecord,
+  type MaintenanceCleanupResult,
   type RelayAccount,
   type RelayEndpointRecord,
   type RelayIceConfig,
@@ -373,6 +375,40 @@ export class D1RelayStore implements RelayStore {
     return { token, tokenId, expiresAt, remainingUses };
   }
 
+  async listEnrollmentTokens(accountId: string): Promise<EnrollmentTokenRecord[]> {
+    const now = Date.now();
+    await this.db
+      .prepare('DELETE FROM enrollment_tokens WHERE expires_at <= ? OR remaining_uses <= 0')
+      .bind(now)
+      .run();
+    const res = await this.db
+      .prepare(
+        'SELECT token_id, account_id, remaining_uses, expires_at FROM enrollment_tokens WHERE account_id = ? ORDER BY expires_at ASC',
+      )
+      .bind(accountId)
+      .all<{ token_id: string; account_id: string; remaining_uses: number; expires_at: number }>();
+    return res.results.map((row) => ({
+      tokenId: row.token_id,
+      accountId: row.account_id,
+      remainingUses: Number(row.remaining_uses),
+      expiresAt: Number(row.expires_at),
+    }));
+  }
+
+  async deleteEnrollmentToken(tokenId: string, ownerAccountId?: string): Promise<boolean> {
+    if (!HEX_8.test(tokenId)) return false;
+    const row = await this.db
+      .prepare('SELECT account_id FROM enrollment_tokens WHERE token_id = ?')
+      .bind(tokenId)
+      .first<{ account_id: string }>();
+    if (!row) return false;
+    if (ownerAccountId !== undefined && row.account_id !== ownerAccountId) {
+      throw new Error('Forbidden enrollment token deletion');
+    }
+    const res = await this.db.prepare('DELETE FROM enrollment_tokens WHERE token_id = ?').bind(tokenId).run();
+    return Number(res.meta?.changes ?? 0) > 0;
+  }
+
   async validateEnrollmentToken(rawToken: string): Promise<EnrollmentTokenRecord | undefined> {
     if (!HEX_32.test(rawToken)) return undefined;
     const now = Date.now();
@@ -560,6 +596,24 @@ export class D1RelayStore implements RelayStore {
     return Number(res.meta?.changes ?? 0) > 0;
   }
 
+  async deleteEndpoint(id: string, ownerAccountId?: string): Promise<boolean> {
+    if (!HEX_16.test(id)) return false;
+    const existing = await this.getEndpoint(id);
+    if (!existing) return false;
+    if (ownerAccountId !== undefined && existing.accountId !== ownerAccountId) {
+      throw new Error('Forbidden endpoint deletion');
+    }
+    const res = await this.db.prepare('DELETE FROM endpoints WHERE id = ?').bind(id).run();
+    return Number(res.meta?.changes ?? 0) > 0;
+  }
+
+  async clearRevokedEndpoints(ownerAccountId?: string): Promise<number> {
+    const res = ownerAccountId !== undefined
+      ? await this.db.prepare('DELETE FROM endpoints WHERE revoked = 1 AND account_id = ?').bind(ownerAccountId).run()
+      : await this.db.prepare('DELETE FROM endpoints WHERE revoked = 1').run();
+    return Number(res.meta?.changes ?? 0);
+  }
+
   async getIceConfig(): Promise<RelayIceConfig | undefined> {
     const row = await this.db
       .prepare("SELECT value FROM relay_info WHERE key = 'ice-config'")
@@ -611,5 +665,23 @@ export class D1RelayStore implements RelayStore {
       .bind(JSON.stringify(stored))
       .run();
     return normalized;
+  }
+
+  async deleteIceConfig(): Promise<boolean> {
+    const res = await this.db.prepare("DELETE FROM relay_info WHERE key = 'ice-config'").run();
+    return Number(res.meta?.changes ?? 0) > 0;
+  }
+
+  async cleanupExpiredData(): Promise<MaintenanceCleanupResult> {
+    const now = Date.now();
+    const results = await this.db.batch([
+      this.db.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').bind(now),
+      this.db.prepare('DELETE FROM enrollment_tokens WHERE expires_at <= ? OR remaining_uses <= 0').bind(now),
+    ]);
+    return {
+      sessionsRemoved: Number(results[0]?.meta?.changes ?? 0),
+      enrollmentTokensRemoved: Number(results[1]?.meta?.changes ?? 0),
+      replayNoncesRemoved: 0,
+    };
   }
 }

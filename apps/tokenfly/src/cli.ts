@@ -182,7 +182,27 @@ if (firstArg === 'clients') {
       }
       process.exit(revoked ? 0 : 1);
     }
-    fail(`Unknown clients subcommand "${action}". Use: list | revoke <clientId>`, 2);
+    if (action === 'delete') {
+      const clientId = rawArgs[2];
+      if (!clientId || clientId.startsWith('-')) fail('Usage: tokenfly clients delete <clientId>', 2);
+      const { deleted, revocationEpoch } = store.deleteClient(clientId);
+      if (jsonOutput) {
+        console.log(JSON.stringify({ clientId, deleted, revocationEpoch }));
+      } else {
+        console.log(deleted ? `Deleted client ${clientId}` : `Client not found: ${clientId}`);
+      }
+      process.exit(deleted ? 0 : 1);
+    }
+    if (action === 'clear-revoked') {
+      const { deletedCount, revocationEpoch } = store.clearRevokedClients();
+      if (jsonOutput) {
+        console.log(JSON.stringify({ deletedCount, revocationEpoch }));
+      } else {
+        console.log(`Cleared ${deletedCount} revoked client(s)`);
+      }
+      process.exit(0);
+    }
+    fail(`Unknown clients subcommand "${action}". Use: list | revoke <clientId> | delete <clientId> | clear-revoked`, 2);
   } finally {
     store.close();
   }

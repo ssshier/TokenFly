@@ -288,3 +288,167 @@ test('login endpoint rate-limits brute force attempts cleanly', async (t) => {
   });
   assert.equal(limited.status, 429);
 });
+
+test('supports endpoint deletion, revoked cleanup, enrollment token management, ICE reset, and maintenance cleanup', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'tokenfly-relay-delete-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { relay, root } = await startServer(t, dir);
+
+  const login = async (username: string, password: string) => {
+    const res = await fetch(`${root}/api/v1/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    });
+    assert.equal(res.status, 200);
+    return (await res.json() as { token: string }).token;
+  };
+
+  const adminToken = await login(adminUser, adminPass);
+  const adminHeaders = { authorization: `Bearer ${adminToken}`, 'content-type': 'application/json' };
+  const memberPass = 'MemberPassword!987654';
+  const createAcc = await fetch(`${root}/api/v1/admin/accounts`, {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ username: aliceEmail, password: memberPass, role: 'user' }),
+  });
+  assert.equal(createAcc.status, 201);
+  const { account: aliceAcc } = await createAcc.json() as { account: { id: string } };
+  const aliceToken = await login(aliceEmail, memberPass);
+  const aliceHeaders = { authorization: `Bearer ${aliceToken}`, 'content-type': 'application/json' };
+
+  // Enrollment token create -> list -> delete + block registration
+  const tokCreate = await fetch(`${root}/api/v1/account/enrollment-tokens`, {
+    method: 'POST',
+    headers: aliceHeaders,
+    body: JSON.stringify({ maxUses: 2, ttlMs: 120_000 }),
+  });
+  assert.equal(tokCreate.status, 201);
+  const tokIssued = await tokCreate.json() as { token: string; tokenId: string };
+  const tokList1 = await (await fetch(`${root}/api/v1/account/enrollment-tokens`, { headers: aliceHeaders })).json() as {
+    items: Array<{ tokenId: string; remainingUses: number }>;
+  };
+  assert.equal(tokList1.items.length, 1);
+  assert.equal(tokList1.items[0].tokenId, tokIssued.tokenId);
+
+  // Admin (different user) cannot delete Alice's account-scoped enrollment token via /account endpoint
+  const wrongOwnerDel = await fetch(`${root}/api/v1/account/enrollment-tokens/${tokIssued.tokenId}`, {
+    method: 'DELETE',
+    headers: adminHeaders,
+  });
+  assert.equal(wrongOwnerDel.status, 403);
+
+  const delTok = await fetch(`${root}/api/v1/account/enrollment-tokens/${tokIssued.tokenId}`, {
+    method: 'DELETE',
+    headers: aliceHeaders,
+  });
+  assert.equal(delTok.status, 200);
+  const tokList2 = await (await fetch(`${root}/api/v1/account/enrollment-tokens`, { headers: aliceHeaders })).json() as {
+    items: Array<{ tokenId: string }>;
+  };
+  assert.equal(tokList2.items.length, 0);
+  const unauthEp = RelayRoutingIdentity.temporary();
+  await assert.rejects(() => new AuthenticatedRelayClient(root, relay.relayId, unauthEp).register(tokIssued.token), /401/);
+
+  // Register two endpoints for Alice and one for Admin
+  const aliceEp1 = RelayRoutingIdentity.temporary();
+  const aliceEp2 = RelayRoutingIdentity.temporary();
+  const adminEp1 = RelayRoutingIdentity.temporary();
+  const aliceClient2 = new AuthenticatedRelayClient(root, relay.relayId, aliceEp2);
+  await new AuthenticatedRelayClient(root, relay.relayId, aliceEp1).register(aliceToken, 'Alice 1');
+  await aliceClient2.register(aliceToken, 'Alice 2');
+  await new AuthenticatedRelayClient(root, relay.relayId, adminEp1).register(adminToken, 'Admin 1');
+
+  // Open live WS for aliceEp2 to verify active deletion disconnects & rejects reconnect
+  const liveWs = await aliceClient2.connect('c'.repeat(32), 'a');
+  liveWs.on('error', () => {});
+  const closedPromise = once(liveWs, 'close');
+
+  // Revoke aliceEp1 then clear-revoked for Alice -> only aliceEp1 deleted
+  assert.equal((await fetch(`${root}/api/v1/account/endpoints/${aliceEp1.endpointId}/revoke`, {
+    method: 'POST', headers: aliceHeaders, body: '{}',
+  })).status, 200);
+  const aliceCleared = await (await fetch(`${root}/api/v1/account/endpoints/clear-revoked`, {
+    method: 'POST', headers: aliceHeaders, body: '{}',
+  })).json() as { deletedCount: number };
+  assert.equal(aliceCleared.deletedCount, 1);
+  const aliceListAfterClear = await (await fetch(`${root}/api/v1/account/endpoints`, { headers: aliceHeaders })).json() as {
+    items: Array<{ id: string }>;
+  };
+  assert.deepEqual(aliceListAfterClear.items.map((e) => e.id), [aliceEp2.endpointId]);
+
+  // Alice cannot delete Admin's endpoint via /account/endpoints
+  assert.equal((await fetch(`${root}/api/v1/account/endpoints/${adminEp1.endpointId}`, {
+    method: 'DELETE', headers: aliceHeaders,
+  })).status, 403);
+
+  // Alice deletes active aliceEp2 -> terminates WS & removes endpoint permanently
+  assert.equal((await fetch(`${root}/api/v1/account/endpoints/${aliceEp2.endpointId}`, {
+    method: 'DELETE', headers: aliceHeaders,
+  })).status, 200);
+  await closedPromise;
+  const rejectedWs = await aliceClient2.connect('c'.repeat(32), 'a');
+  const [wsErr] = await once(rejectedWs, 'error');
+  assert.match(String(wsErr), /401|Unexpected server response/i);
+  await assert.rejects(() => aliceClient2.connect('c'.repeat(32), 'a', { useLegacyChallenge: true }), /401/);
+  const aliceListAfterDel = await (await fetch(`${root}/api/v1/account/endpoints`, { headers: aliceHeaders })).json() as {
+    items: Array<{ id: string }>;
+  };
+  assert.equal(aliceListAfterDel.items.length, 0);
+
+  // Admin revokes adminEp1 and clears all revoked across site
+  assert.equal((await fetch(`${root}/api/v1/admin/endpoints/${adminEp1.endpointId}/revoke`, {
+    method: 'POST', headers: adminHeaders, body: '{}',
+  })).status, 200);
+  const adminCleared = await (await fetch(`${root}/api/v1/admin/endpoints/clear-revoked`, {
+    method: 'POST', headers: adminHeaders, body: '{}',
+  })).json() as { deletedCount: number };
+  assert.equal(adminCleared.deletedCount, 1);
+  const adminListAfterClear = await (await fetch(`${root}/api/v1/admin/endpoints`, { headers: adminHeaders })).json() as {
+    items: Array<{ id: string }>;
+  };
+  assert.equal(adminListAfterClear.items.length, 0);
+
+  // ICE config set & delete reset
+  assert.equal((await fetch(`${root}/api/v1/admin/ice-config`, {
+    method: 'PUT',
+    headers: adminHeaders,
+    body: JSON.stringify({
+      stunUrls: ['stun:custom.example.com:3478'],
+      enableDefaultStun: false,
+      turn: { mode: 'static', urls: ['turn:turn.example.com:3478'], username: 'u', credential: 'p' },
+    }),
+  })).status, 200);
+  const iceDeleted = await (await fetch(`${root}/api/v1/admin/ice-config`, {
+    method: 'DELETE', headers: adminHeaders,
+  })).json() as { deleted: boolean; config: { stunUrls: string[]; turn: { mode: string } } };
+  assert.equal(iceDeleted.deleted, true);
+  assert.equal(iceDeleted.config.turn.mode, 'none');
+  const iceAfterReset = await (await fetch(`${root}/api/v1/admin/ice-config`, { headers: adminHeaders })).json() as {
+    config: { stunUrls: string[]; turn: { mode: string } };
+  };
+  assert.equal(iceAfterReset.config.turn.mode, 'none');
+
+  // Maintenance cleanup HTTP endpoint returns structured removal counters
+  const cleanupRes = await (await fetch(`${root}/api/v1/admin/maintenance/cleanup`, {
+    method: 'POST', headers: adminHeaders, body: '{}',
+  })).json() as { cleaned: { sessionsRemoved: number; enrollmentTokensRemoved: number; replayNoncesRemoved: number } };
+  assert.equal(typeof cleanupRes.cleaned.sessionsRemoved, 'number');
+  assert.equal(typeof cleanupRes.cleaned.enrollmentTokensRemoved, 'number');
+  assert.equal(typeof cleanupRes.cleaned.replayNoncesRemoved, 'number');
+
+  // Verify RelayIdentityStore.cleanupExpiredData removes expired sessions, enrollment tokens, and replay nonces
+  await relay.close();
+  const db = new DatabaseSync(join(dir, 'relay.sqlite'));
+  db.prepare('INSERT INTO account_sessions(token_hash, account_id, expires_at) VALUES (?, ?, ?)').run('expired_sess_hash', aliceAcc.id, Date.now() - 10_000);
+  db.prepare('INSERT INTO enrollment_tokens(token_hash, token_id, account_id, remaining_uses, expires_at) VALUES (?, ?, ?, ?, ?)').run('expired_tok_hash', '1'.repeat(16), aliceAcc.id, 1, Date.now() - 10_000);
+  db.prepare('INSERT INTO replay_nonces(cache_key, expires_at) VALUES (?, ?)').run('ep:expired_nonce', Date.now() - 10_000);
+  db.close();
+
+  const storeCheck = new RelayIdentityStore(dir);
+  t.after(() => storeCheck.close());
+  const cleaned = storeCheck.cleanupExpiredData();
+  assert.ok(cleaned.sessionsRemoved >= 1);
+  assert.ok(cleaned.enrollmentTokensRemoved >= 1);
+  assert.ok(cleaned.replayNoncesRemoved >= 1);
+});

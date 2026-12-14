@@ -4,6 +4,7 @@ export const CONSOLE_JS_CORE = `
     account: null,
     relayId: '',
     myEndpoints: [],
+    enrollmentTokens: [],
     accounts: [],
     allEndpoints: [],
     activeRooms: 0,

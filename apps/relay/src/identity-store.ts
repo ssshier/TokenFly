@@ -2,7 +2,8 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { CONFIG_SECRET_ENC_PREFIX, PBKDF2_ITERATIONS, PBKDF2_PREFIX, parseConfigEncryptionKey } from './core/crypto.ts';
+import { CONFIG_SECRET_ENC_PREFIX, HEX_8, PBKDF2_ITERATIONS, PBKDF2_PREFIX, parseConfigEncryptionKey } from './core/crypto.ts';
+import type { MaintenanceCleanupResult } from './core/store.ts';
 
 export type AccountRole = 'admin' | 'user';
 export type DeviceRole = 'host' | 'client' | '';
@@ -470,6 +471,33 @@ export class RelayIdentityStore {
     return { token, tokenId, expiresAt, remainingUses };
   }
 
+  listEnrollmentTokens(accountId: string): EnrollmentTokenRecord[] {
+    const now = Date.now();
+    this.database.prepare('DELETE FROM enrollment_tokens WHERE expires_at <= ? OR remaining_uses <= 0').run(now);
+    const rows = this.database.prepare(
+      'SELECT token_id, account_id, remaining_uses, expires_at FROM enrollment_tokens WHERE account_id = ? ORDER BY expires_at ASC',
+    ).all(accountId) as Array<{ token_id: string; account_id: string; remaining_uses: number; expires_at: number }>;
+    return rows.map((row) => ({
+      tokenId: row.token_id,
+      accountId: row.account_id,
+      remainingUses: row.remaining_uses,
+      expiresAt: row.expires_at,
+    }));
+  }
+
+  deleteEnrollmentToken(tokenId: string, ownerAccountId?: string): boolean {
+    if (!HEX_8.test(tokenId)) return false;
+    const row = this.database.prepare(
+      'SELECT account_id FROM enrollment_tokens WHERE token_id = ?',
+    ).get(tokenId) as { account_id: string } | undefined;
+    if (!row) return false;
+    if (ownerAccountId !== undefined && row.account_id !== ownerAccountId) {
+      throw new Error('Forbidden enrollment token deletion');
+    }
+    const result = this.database.prepare('DELETE FROM enrollment_tokens WHERE token_id = ?').run(tokenId);
+    return Number(result.changes) > 0;
+  }
+
   validateEnrollmentToken(rawToken: string): EnrollmentTokenRecord | undefined {
     if (!HEX_32.test(rawToken)) return undefined;
     const now = Date.now();
@@ -626,6 +654,32 @@ export class RelayIdentityStore {
     return Number(result.changes) > 0;
   }
 
+  deleteEndpoint(id: string, ownerAccountId?: string): boolean {
+    if (!HEX_16.test(id)) return false;
+    const existing = this.get(id);
+    if (!existing) return false;
+    if (ownerAccountId !== undefined && existing.accountId !== ownerAccountId) {
+      throw new Error('Forbidden endpoint deletion');
+    }
+    this.database.exec('BEGIN IMMEDIATE;');
+    try {
+      const result = this.database.prepare('DELETE FROM endpoints WHERE id = ?').run(id);
+      this.database.prepare('DELETE FROM replay_nonces WHERE cache_key LIKE ?').run(`${id}:%`);
+      this.database.exec('COMMIT;');
+      return Number(result.changes) > 0;
+    } catch (error) {
+      this.database.exec('ROLLBACK;');
+      throw error;
+    }
+  }
+
+  clearRevokedEndpoints(ownerAccountId?: string): number {
+    const result = ownerAccountId !== undefined
+      ? this.database.prepare('DELETE FROM endpoints WHERE revoked = 1 AND account_id = ?').run(ownerAccountId)
+      : this.database.prepare('DELETE FROM endpoints WHERE revoked = 1').run();
+    return Number(result.changes);
+  }
+
   consumeReplayNonce(
     endpointId: string,
     nonce: string,
@@ -705,6 +759,30 @@ export class RelayIdentityStore {
       "INSERT INTO relay_info(key, value) VALUES ('ice-config', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
     ).run(JSON.stringify(stored));
     return normalized;
+  }
+
+  deleteIceConfig(): boolean {
+    const result = this.database.prepare("DELETE FROM relay_info WHERE key = 'ice-config'").run();
+    return Number(result.changes) > 0;
+  }
+
+  cleanupExpiredData(): MaintenanceCleanupResult {
+    const now = Date.now();
+    this.database.exec('BEGIN IMMEDIATE;');
+    try {
+      const sessions = this.database.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').run(now);
+      const tokens = this.database.prepare('DELETE FROM enrollment_tokens WHERE expires_at <= ? OR remaining_uses <= 0').run(now);
+      const nonces = this.database.prepare('DELETE FROM replay_nonces WHERE expires_at <= ?').run(now);
+      this.database.exec('COMMIT;');
+      return {
+        sessionsRemoved: Number(sessions.changes),
+        enrollmentTokensRemoved: Number(tokens.changes),
+        replayNoncesRemoved: Number(nonces.changes),
+      };
+    } catch (error) {
+      this.database.exec('ROLLBACK;');
+      throw error;
+    }
   }
 
   close(): void {

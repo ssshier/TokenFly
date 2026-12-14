@@ -320,4 +320,12 @@ export class TokenFlyApiClient {
   revokeClient(clientId: string) {
     return this.request<{ revoked: boolean }>(`/api/clients/${clientId}/revoke`, { method: 'POST', body: '{}' });
   }
+
+  deleteClient(clientId: string) {
+    return this.request<{ deleted: boolean }>(`/api/clients/${clientId}`, { method: 'DELETE' });
+  }
+
+  clearRevokedClients() {
+    return this.request<{ deletedCount: number }>('/api/clients/clear-revoked', { method: 'POST', body: '{}' });
+  }
 }

@@ -521,6 +521,52 @@ export class PairingStore {
     }
   }
 
+  deleteClient(clientId: string): { deleted: boolean; revocationEpoch: number; routingEndpointId?: string } {
+    if (!HEX_16.test(clientId)) throw new Error('Invalid client ID');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const existing = this.db.prepare(
+        'SELECT routing_endpoint_id, revoked_at FROM paired_clients WHERE client_id = ?'
+      ).get(clientId) as { routing_endpoint_id: string | null; revoked_at: number | null } | undefined;
+      if (!existing) {
+        const epoch = this.getRevocationEpoch();
+        this.db.exec('COMMIT');
+        return { deleted: false, revocationEpoch: epoch };
+      }
+      let epoch = this.getRevocationEpoch();
+      if (existing.revoked_at === null) {
+        epoch += 1;
+        this.db.prepare('UPDATE metadata SET value = ? WHERE key = ?').run(String(epoch), 'revocation_epoch');
+      }
+      this.db.prepare('DELETE FROM paired_clients WHERE client_id = ?').run(clientId);
+      this.db.exec('COMMIT');
+      return {
+        deleted: true,
+        revocationEpoch: epoch,
+        ...(existing.routing_endpoint_id ? { routingEndpointId: existing.routing_endpoint_id } : {}),
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  clearRevokedClients(): { deletedCount: number; revocationEpoch: number } {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = this.db.prepare('DELETE FROM paired_clients WHERE revoked_at IS NOT NULL').run();
+      const revocationEpoch = this.getRevocationEpoch();
+      this.db.exec('COMMIT');
+      return {
+        deletedCount: Number(result.changes ?? 0),
+        revocationEpoch,
+      };
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   listClients(): PairedClientRecord[] {
     const rows = this.db.prepare(
       `SELECT client_id, client_name, e2ee_public_key, room_id, routing_endpoint_id, revocation_epoch, revoked_at, created_at, last_seen_at
@@ -1181,11 +1227,24 @@ export class PairingManager {
 
   revokeClient(clientId: string): { revoked: boolean; revocationEpoch: number; closedSessions: number; routingEndpointId?: string } {
     const result = this.store.revokeClient(clientId);
+    return { ...result, closedSessions: this.closeClientSessions(clientId) };
+  }
+
+  deleteClient(clientId: string): { deleted: boolean; revocationEpoch: number; closedSessions: number; routingEndpointId?: string } {
+    const result = this.store.deleteClient(clientId);
+    return { ...result, closedSessions: this.closeClientSessions(clientId) };
+  }
+
+  clearRevokedClients(): { deletedCount: number; revocationEpoch: number } {
+    return this.store.clearRevokedClients();
+  }
+
+  private closeClientSessions(clientId: string): number {
     const live = Array.from(this.activeSessions.get(clientId) ?? []);
     for (const session of live) {
       session.close();
     }
-    return { ...result, closedSessions: live.length };
+    return live.length;
   }
 
   listClients(): PairedClientRecord[] {

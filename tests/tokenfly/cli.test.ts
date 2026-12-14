@@ -123,6 +123,24 @@ test('CLI revocation blocks existing encrypted sessions in another process', asy
     client.close();
     reconnectClient.close();
     otherClient.close();
+
+    // Delete active remaining client & clear revoked entries via CLI
+    const listBefore = cli('clients', 'list', '--config', configPath, '--data-dir', directory, '--json');
+    assert.equal(listBefore.status, 0, listBefore.stderr);
+    const remaining = (JSON.parse(listBefore.stdout) as { clients: Array<{ clientId: string; revokedAt: number | null }> }).clients;
+    assert.equal(remaining.length, 2);
+
+    const cleared = cli('clients', 'clear-revoked', '--config', configPath, '--data-dir', directory, '--json');
+    assert.equal(cleared.status, 0, cleared.stderr);
+    assert.equal((JSON.parse(cleared.stdout) as { deletedCount: number }).deletedCount, 1);
+
+    const activeOne = remaining.find((c) => c.revokedAt === null)!;
+    const deleted = cli('clients', 'delete', activeOne.clientId, '--config', configPath, '--data-dir', directory, '--json');
+    assert.equal(deleted.status, 0, deleted.stderr);
+    assert.equal((JSON.parse(deleted.stdout) as { deleted: boolean }).deleted, true);
+
+    const listAfter = cli('clients', 'list', '--config', configPath, '--data-dir', directory, '--json');
+    assert.equal((JSON.parse(listAfter.stdout) as { clients: unknown[] }).clients.length, 0);
   } finally {
     manager.close();
     store.close();

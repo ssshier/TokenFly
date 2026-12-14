@@ -483,6 +483,19 @@ export class DaemonRelayBridge {
     return result;
   }
 
+  deleteClient(clientId: string): { deleted: boolean; revocationEpoch: number; closedSessions: number; routingEndpointId?: string } {
+    const target = this.pairing.listClients().find((c) => c.clientId === clientId);
+    const result = this.pairing.deleteClient(clientId);
+    if (target) {
+      this.closeRoom(target.roomId);
+    }
+    return result;
+  }
+
+  clearRevokedClients(): { deletedCount: number; revocationEpoch: number } {
+    return this.pairing.clearRevokedClients();
+  }
+
   /** Immediately clears reconnect backoff and probes open sockets (e.g. after system wake or network change). */
   reconnectNow(): void {
     if (this.closed) return;

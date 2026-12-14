@@ -541,6 +541,11 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         json(response, 200, { items, relayId: identities.relayId });
         return;
       }
+      if (request.method === 'GET' && url.pathname === '/api/v1/account/enrollment-tokens') {
+        const account = requireAccount(request);
+        json(response, 200, { items: identities.listEnrollmentTokens(account.id) });
+        return;
+      }
       if (request.method === 'POST' && url.pathname === '/api/v1/account/enrollment-tokens') {
         const account = requireAccount(request);
         const body = await bodyObject(request);
@@ -548,6 +553,27 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         const ttlMs = typeof body.ttlMs === 'number' ? body.ttlMs : undefined;
         const issued = identities.createEnrollmentToken(account.id, { maxUses, ttlMs });
         json(response, 201, issued);
+        return;
+      }
+      const accountEnrollmentDeleteMatch = /^\/api\/v1\/account\/enrollment-tokens\/([0-9a-f]{16})$/.exec(url.pathname);
+      if (request.method === 'DELETE' && accountEnrollmentDeleteMatch) {
+        const account = requireAccount(request);
+        const tokenId = accountEnrollmentDeleteMatch[1];
+        try {
+          if (!identities.deleteEnrollmentToken(tokenId, account.id)) {
+            throw new HttpStatusError(404, 'Enrollment token not found');
+          }
+        } catch (err) {
+          if (err instanceof HttpStatusError) throw err;
+          throw new HttpStatusError(403, 'Forbidden enrollment token deletion');
+        }
+        json(response, 200, { deleted: true });
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/api/v1/account/endpoints/clear-revoked') {
+        const account = requireAccount(request);
+        const deletedCount = identities.clearRevokedEndpoints(account.id);
+        json(response, 200, { deletedCount });
         return;
       }
       const accountRevokeMatch = /^\/api\/v1\/account\/endpoints\/([0-9a-f]{32})\/revoke$/.exec(url.pathname);
@@ -562,6 +588,20 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         }
         terminateEndpoint(endpointId);
         json(response, 200, { revoked: true });
+        return;
+      }
+      const accountDeleteEndpointMatch = /^\/api\/v1\/account\/endpoints\/([0-9a-f]{32})$/.exec(url.pathname);
+      if (request.method === 'DELETE' && accountDeleteEndpointMatch) {
+        const account = requireAccount(request);
+        const endpointId = accountDeleteEndpointMatch[1];
+        try {
+          if (!identities.deleteEndpoint(endpointId, account.id)) throw new HttpStatusError(404, 'Endpoint not found');
+        } catch (err) {
+          if (err instanceof HttpStatusError) throw err;
+          throw new HttpStatusError(403, 'Forbidden endpoint deletion');
+        }
+        terminateEndpoint(endpointId);
+        json(response, 200, { deleted: true });
         return;
       }
       if (url.pathname.startsWith('/api/v1/admin/')) {
@@ -623,12 +663,35 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           json(response, 200, { config: redactIceConfig(next) });
           return;
         }
+        if (request.method === 'DELETE' && url.pathname === '/api/v1/admin/ice-config') {
+          identities.deleteIceConfig();
+          json(response, 200, { deleted: true, config: redactIceConfig(undefined) });
+          return;
+        }
+        if (request.method === 'POST' && url.pathname === '/api/v1/admin/maintenance/cleanup') {
+          const cleaned = identities.cleanupExpiredData();
+          json(response, 200, { cleaned });
+          return;
+        }
+        if (request.method === 'POST' && url.pathname === '/api/v1/admin/endpoints/clear-revoked') {
+          const deletedCount = identities.clearRevokedEndpoints();
+          json(response, 200, { deletedCount });
+          return;
+        }
         const adminRevokeMatch = /^\/api\/v1\/admin\/endpoints\/([0-9a-f]{32})\/revoke$/.exec(url.pathname);
         if (request.method === 'POST' && adminRevokeMatch) {
           const endpointId = adminRevokeMatch[1];
           if (!identities.revoke(endpointId)) throw new HttpStatusError(404, 'Endpoint not found');
           terminateEndpoint(endpointId);
           json(response, 200, { revoked: true });
+          return;
+        }
+        const adminDeleteEndpointMatch = /^\/api\/v1\/admin\/endpoints\/([0-9a-f]{32})$/.exec(url.pathname);
+        if (request.method === 'DELETE' && adminDeleteEndpointMatch) {
+          const endpointId = adminDeleteEndpointMatch[1];
+          if (!identities.deleteEndpoint(endpointId)) throw new HttpStatusError(404, 'Endpoint not found');
+          terminateEndpoint(endpointId);
+          json(response, 200, { deleted: true });
           return;
         }
         json(response, 404, { error: 'Not found' });

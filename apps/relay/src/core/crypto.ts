@@ -5,6 +5,7 @@
 
 const textEncoder = new TextEncoder();
 
+export const HEX_8 = /^[0-9a-f]{16}$/;
 export const HEX_16 = /^[0-9a-f]{32}$/;
 export const HEX_32 = /^[0-9a-f]{64}$/;
 export const P256_PUBLIC = /^04[0-9a-f]{128}$/;

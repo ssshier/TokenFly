@@ -399,6 +399,26 @@ code {
   flex-wrap: wrap;
 }
 
+.btn-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.enroll-list-wrap {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.enroll-list-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
 .search-input { width: 220px; padding: 7px 14px; border-radius: var(--radius-pill); }
 .select-input {
   width: auto;

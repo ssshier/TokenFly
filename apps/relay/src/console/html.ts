@@ -160,6 +160,22 @@ export const CONSOLE_HTML = `<!doctype html>
               <button type="submit" class="pill-btn primary">生成令牌</button>
             </form>
             <div id="enroll-output" class="token-box hidden"></div>
+            <div id="enrollment-list-wrap" class="enroll-list-wrap hidden">
+              <div class="enroll-list-title">有效注册令牌</div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>令牌 ID</th>
+                      <th>剩余次数</th>
+                      <th>过期时间</th>
+                      <th class="col-actions">操作</th>
+                    </tr>
+                  </thead>
+                  <tbody id="enrollment-tokens-body"></tbody>
+                </table>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -177,6 +193,7 @@ export const CONSOLE_HTML = `<!doctype html>
                 <option value="active">未吊销</option>
                 <option value="revoked">已吊销</option>
               </select>
+              <button id="clear-my-revoked-btn" class="chip-btn danger hidden" type="button">清理已吊销</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -275,7 +292,7 @@ export const CONSOLE_HTML = `<!doctype html>
           <div class="card-head">
             <div>
               <h2>全站设备端点</h2>
-              <p class="muted">查看所有账号已注册的设备连接状态，可随时强制吊销并断开连接。</p>
+              <p class="muted">查看所有账号已注册的设备连接状态，可随时强制吊销、删除或清理已吊销记录。</p>
             </div>
             <div class="toolbar">
               <input id="all-device-search" class="search-input" type="search" placeholder="搜索邮箱、设备名或端点 ID..." />
@@ -285,6 +302,7 @@ export const CONSOLE_HTML = `<!doctype html>
                 <option value="active">未吊销</option>
                 <option value="revoked">已吊销</option>
               </select>
+              <button id="clear-all-revoked-btn" class="chip-btn danger hidden" type="button">清理已吊销</button>
             </div>
           </div>
           <div class="table-wrap">
@@ -302,6 +320,17 @@ export const CONSOLE_HTML = `<!doctype html>
               <tbody id="all-endpoints-body"></tbody>
             </table>
           </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <h2>系统数据维护</h2>
+              <p class="muted">清理已过期的登录会话、注册令牌与防重放 Nonce，保持中继存储整洁。</p>
+            </div>
+            <button id="cleanup-expired-btn" class="pill-btn ghost" type="button">清理过期数据</button>
+          </div>
+          <div id="maintenance-result" class="muted small"></div>
         </div>
       </section>
 
@@ -356,8 +385,9 @@ export const CONSOLE_HTML = `<!doctype html>
               </label>
             </div>
             <div id="ice-config-hint" class="muted small"></div>
-            <div>
+            <div class="btn-row">
               <button type="submit" class="pill-btn primary">保存 ICE / TURN 配置</button>
+              <button id="ice-reset-btn" type="button" class="pill-btn ghost">清空并恢复默认</button>
             </div>
           </form>
         </div>

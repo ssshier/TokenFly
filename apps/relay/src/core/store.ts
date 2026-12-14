@@ -51,6 +51,12 @@ export interface EnrollmentTokenRecord {
   expiresAt: number;
 }
 
+export interface MaintenanceCleanupResult {
+  sessionsRemoved: number;
+  enrollmentTokensRemoved: number;
+  replayNoncesRemoved: number;
+}
+
 export interface RelayIceConfig {
   stunUrls: string[];
   turnUrls: string[];
@@ -108,6 +114,8 @@ export interface RelayStore {
     accountId: string,
     options?: { maxUses?: number; ttlMs?: number },
   ): Promise<{ token: string; tokenId: string; expiresAt: number; remainingUses: number }>;
+  listEnrollmentTokens(accountId: string): Promise<EnrollmentTokenRecord[]>;
+  deleteEnrollmentToken(tokenId: string, ownerAccountId?: string): Promise<boolean>;
   validateEnrollmentToken(rawToken: string): Promise<EnrollmentTokenRecord | undefined>;
   consumeEnrollmentToken(rawToken: string): Promise<EnrollmentTokenRecord | undefined>;
   registerEndpoint(
@@ -119,6 +127,10 @@ export interface RelayStore {
   listEndpoints(accountId?: string): Promise<Array<RelayEndpointRecord & { ownerUsername?: string }>>;
   touchEndpoint(id: string): Promise<void>;
   revokeEndpoint(id: string, ownerAccountId?: string): Promise<boolean>;
+  deleteEndpoint(id: string, ownerAccountId?: string): Promise<boolean>;
+  clearRevokedEndpoints(ownerAccountId?: string): Promise<number>;
   getIceConfig(): Promise<RelayIceConfig | undefined>;
   setIceConfig(config: RelayIceConfig): Promise<RelayIceConfig>;
+  deleteIceConfig(): Promise<boolean>;
+  cleanupExpiredData(): Promise<MaintenanceCleanupResult>;
 }

@@ -339,3 +339,66 @@ test('allows revoked identity to re-pair with fresh invite, rotates room, and se
   manager.close();
   store.close();
 });
+
+test('deleteClient closes sessions, bumps revocation epoch, prevents reconnect, and clearRevokedClients cleans only revoked entries', () => {
+  const daemon = loadOrCreateDaemonIdentity({ allowEphemeral: true });
+  const store = new PairingStore();
+  const manager = new PairingManager({ deviceId: daemon.deviceId, keyPair: daemon.keyPair, store });
+
+  const pairClient = (name: string) => {
+    const keys = generateX25519KeyPair();
+    const id = randomBytes(16).toString('hex');
+    const invite = manager.createInvite({ relayUrl: 'wss://relay.example.com/ws' });
+    const client = new ClientE2eeSession({ mode: 'pairing', qr: invite.qr, clientKeyPair: keys, clientId: id, clientName: name });
+    const session = manager.openSession('pairing');
+    const step2 = client.receiveFrame(session.receiveFrame(client.start()).outgoing[0]);
+    let pending = session.getPendingPairing();
+    for (const frame of step2.outgoing) pending = session.receiveFrame(frame).pendingPairing ?? pending;
+    assert.ok(pending);
+    const confirmed = pending.confirm();
+    for (const frame of confirmed.outgoing) client.receiveFrame(frame);
+    return { id, keys, client, session, roomId: confirmed.record.roomId, daemonKey: client.getDaemonPublicKey()! };
+  };
+
+  const activeDeleteTarget = pairClient('Delete Active');
+  const revokeOnlyTarget = pairClient('Revoked First');
+  const keepTarget = pairClient('Keep Active');
+
+  assert.equal(manager.revokeClient(revokeOnlyTarget.id).revoked, true);
+  assert.equal(manager.listClients().length, 3);
+
+  const epochBeforeDelete = store.getRevocationEpoch();
+  const delRes = manager.deleteClient(activeDeleteTarget.id);
+  assert.equal(delRes.deleted, true);
+  assert.equal(delRes.closedSessions, 1);
+  assert.equal(delRes.revocationEpoch, epochBeforeDelete + 1);
+  assert.equal(activeDeleteTarget.session.getPhase(), 'closed');
+
+  // Deleted client can no longer reconnect using its previous room
+  const staleReconnect = new ClientE2eeSession({
+    mode: 'reconnect',
+    deviceId: daemon.deviceId,
+    pinnedDaemonPublicKey: activeDeleteTarget.daemonKey,
+    clientKeyPair: activeDeleteTarget.keys,
+  });
+  const staleDaemonSession = manager.openSession('reconnect', undefined, activeDeleteTarget.roomId);
+  const step2 = staleReconnect.receiveFrame(staleDaemonSession.receiveFrame(staleReconnect.start()).outgoing[0]);
+  assert.throws(() => staleDaemonSession.receiveFrame(step2.outgoing[0]), /revoked|unknown/i);
+  staleReconnect.close();
+
+  // Only Revoked First + Keep Active remain; clearRevokedClients deletes only Revoked First without bumping epoch
+  assert.equal(manager.listClients().length, 2);
+  const cleared = manager.clearRevokedClients();
+  assert.equal(cleared.deletedCount, 1);
+  assert.equal(cleared.revocationEpoch, delRes.revocationEpoch);
+  assert.deepEqual(manager.listClients().map((c) => c.clientId), [keepTarget.id]);
+
+  // Deleting an unknown client returns deleted: false
+  assert.equal(manager.deleteClient('f'.repeat(32)).deleted, false);
+
+  activeDeleteTarget.client.close();
+  revokeOnlyTarget.client.close();
+  keepTarget.client.close();
+  manager.close();
+  store.close();
+});
