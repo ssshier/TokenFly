@@ -676,16 +676,15 @@ export function App() {
 
   // Probe model & config options when creating a new session
   const targetNewWorkspace = newWorkspace || defaultWorkspace;
-  useEffect(() => {
-    if (selectedId !== null || !client || !targetNewWorkspace) {
-      return;
-    }
-    let cancelled = false;
-    setNewSessionOptions([]);
+  const optionsRequestRef = useRef(0);
+  const loadNewSessionOptions = useCallback((refresh: boolean) => {
+    if (!client || !targetNewWorkspace) return;
+    const requestId = ++optionsRequestRef.current;
+    if (!refresh) setNewSessionOptions([]);
     setLoadingNewOptions(true);
-    client.probeAgentOptions(newAgent, targetNewWorkspace)
+    client.probeAgentOptions(newAgent, targetNewWorkspace, refresh)
       .then((res) => {
-        if (cancelled) return;
+        if (requestId !== optionsRequestRef.current) return;
         const opts = Array.isArray(res.options) ? res.options : [];
         setNewSessionOptions(opts);
         setNewConfigValues((prev) => {
@@ -698,17 +697,29 @@ export function App() {
           return next;
         });
       })
-      .catch(() => {
-        if (!cancelled) {
+      .catch((err) => {
+        if (requestId !== optionsRequestRef.current) return;
+        if (refresh) {
+          setErrorBanner(err instanceof Error ? err.message : 'Failed to refresh models');
+        } else {
           setNewSessionOptions([]);
           setNewConfigValues({});
         }
       })
       .finally(() => {
-        if (!cancelled) setLoadingNewOptions(false);
+        if (requestId === optionsRequestRef.current) setLoadingNewOptions(false);
       });
-    return () => { cancelled = true; };
-  }, [client, selectedId, newAgent, targetNewWorkspace]);
+  }, [client, newAgent, targetNewWorkspace]);
+
+  useEffect(() => {
+    if (selectedId !== null || !client || !targetNewWorkspace) {
+      optionsRequestRef.current += 1;
+      setLoadingNewOptions(false);
+      return;
+    }
+    loadNewSessionOptions(false);
+    return () => { optionsRequestRef.current += 1; };
+  }, [client, selectedId, newAgent, targetNewWorkspace, loadNewSessionOptions]);
 
   const startNewChatIn = useCallback((opts?: { agent?: AgentKind; workspace?: string }) => {
     if (opts?.agent) setNewAgent(opts.agent);
@@ -1899,14 +1910,23 @@ export function App() {
                       </span>
                     )}
 
-                    {!activeSession && loadingNewOptions ? (
+                    {!activeSession && loadingNewOptions && newSessionOptions.length === 0 ? (
                       <span className="tf-pill-control loading-pill">
                         <Loader2 size={12} className="spin" />
                         <span>{t(locale, 'loadingModels')}</span>
                       </span>
                     ) : (model || effort || speed) && (
-                      <ModelPicker key={activeSession?.id ?? newAgent} model={model} effort={effort} speed={speed}
-                        locale={locale} disabled={configDisabled} onChange={handleConfigOptionChange} />
+                      <ModelPicker
+                        key={activeSession?.id ?? newAgent}
+                        model={model}
+                        effort={effort}
+                        speed={speed}
+                        locale={locale}
+                        disabled={configDisabled}
+                        onChange={handleConfigOptionChange}
+                        onRefresh={!activeSession ? () => loadNewSessionOptions(true) : undefined}
+                        refreshing={!activeSession && loadingNewOptions}
+                      />
                     )}
 
                     {(isRunning || activeSession?.status === 'cancelling') && activeSession && client ? (

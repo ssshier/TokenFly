@@ -169,3 +169,81 @@ test('supports registered multi-workspace selection and runtime model/thinking c
   assert.match(userAttMsg.text, /请看这些附件/);
   assert.match(userAttMsg.text, /\[附件: screen\.png, note\.txt\]/);
 });
+
+test('probeAgentOptions expires cache and ignores stale live sessions; resume refreshes configOptions', async (t) => {
+  const ws = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-models-ws-')));
+  const uploadsRoot = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-models-uploads-')));
+  const modelsFile = join(ws, 'models.json');
+  const writeModels = (models: Array<{ value: string; name: string }>) => {
+    writeFileSync(modelsFile, JSON.stringify(models), 'utf8');
+  };
+  writeModels([
+    { value: 'magpie/imwork/gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+    { value: 'magpie/imwork/gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+  ]);
+
+  let currentTime = 1_700_000_000_000;
+  const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
+  const manager = new SessionManager({
+    workspace: ws,
+    uploadsDir: uploadsRoot,
+    maxSessions: 3,
+    now: () => currentTime,
+    commands: {
+      opencode: { command: process.execPath, args: [fixture, 'support-load', `--models-file=${modelsFile}`] },
+    },
+  });
+  t.after(() => {
+    manager.close();
+    rmSync(ws, { recursive: true, force: true });
+    rmSync(uploadsRoot, { recursive: true, force: true });
+  });
+
+  // 1. Create a live session while only 6.1 and 6.2 exist.
+  const oldSession = await manager.create('opencode', 'op_old_models_01', { workspace: ws });
+  const initialModels = oldSession.configOptions?.find((o) => o.id === 'model')?.options.map((o) => o.value) ?? [];
+  assert.deepEqual(initialModels, ['magpie/imwork/gpt-6.1-terra', 'magpie/imwork/gpt-6.2-astra']);
+
+  // 2. Update external model catalog to include 6.3 while oldSession stays live.
+  writeModels([
+    { value: 'magpie/imwork/gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+    { value: 'magpie/imwork/gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+    { value: 'magpie/imwork/gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+  ]);
+
+  // Within TTL, cached options are returned.
+  const cachedOpts = await manager.probeAgentOptions('opencode', ws, false);
+  assert.deepEqual(
+    cachedOpts.find((o) => o.id === 'model')?.options.map((o) => o.value),
+    ['magpie/imwork/gpt-6.1-terra', 'magpie/imwork/gpt-6.2-astra'],
+  );
+
+  // Force refresh bypasses both cache and the older live session.
+  const forcedOpts = await manager.probeAgentOptions('opencode', ws, true);
+  assert.deepEqual(
+    forcedOpts.find((o) => o.id === 'model')?.options.map((o) => o.value),
+    ['magpie/imwork/gpt-6.1-terra', 'magpie/imwork/gpt-6.2-astra', 'magpie/imwork/gpt-6.3-astra'],
+  );
+
+  // Update models again and advance clock past 60s TTL; normal probe should auto-refresh despite oldSession still being live.
+  writeModels([
+    { value: 'magpie/imwork/gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+    { value: 'magpie/imwork/gpt-6.2-astra', name: 'GPT-6.2 Astra' },
+    { value: 'magpie/imwork/gpt-6.3-astra', name: 'GPT-6.3 Astra' },
+    { value: 'magpie/imwork/gpt-6.4-nova', name: 'GPT-6.4 Nova' },
+  ]);
+  currentTime += 61_000;
+  const expiredOpts = await manager.probeAgentOptions('opencode', ws, false);
+  assert.deepEqual(
+    expiredOpts.find((o) => o.id === 'model')?.options.map((o) => o.value),
+    ['magpie/imwork/gpt-6.1-terra', 'magpie/imwork/gpt-6.2-astra', 'magpie/imwork/gpt-6.3-astra', 'magpie/imwork/gpt-6.4-nova'],
+  );
+
+  // 3. Close and resume oldSession: session/load should refresh its configOptions with the latest models.
+  manager.closeSession(oldSession.id);
+  const resumed = await manager.resume(oldSession.id);
+  assert.deepEqual(
+    resumed.configOptions?.find((o) => o.id === 'model')?.options.map((o) => o.value),
+    ['magpie/imwork/gpt-6.1-terra', 'magpie/imwork/gpt-6.2-astra', 'magpie/imwork/gpt-6.3-astra', 'magpie/imwork/gpt-6.4-nova'],
+  );
+});

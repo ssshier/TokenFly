@@ -235,9 +235,11 @@ export class TokenFlyApiClient {
     );
   }
 
-  probeAgentOptions(agent: AgentKind, workspace: string) {
+  probeAgentOptions(agent: AgentKind, workspace: string, refresh = false) {
+    const query = new URLSearchParams({ workspace });
+    if (refresh) query.set('refresh', '1');
     return this.request<{ options: SessionConfigOption[] }>(
-      `/api/agents/${agent}/options?workspace=${encodeURIComponent(workspace)}`,
+      `/api/agents/${agent}/options?${query}`,
     );
   }
 

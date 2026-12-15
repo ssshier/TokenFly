@@ -11,14 +11,19 @@ const send = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0
 let promptId;
 let activeText;
 
+const modelsArg = process.argv.find((arg) => arg.startsWith('--models-file='));
+const dynamicModels = modelsArg
+  ? JSON.parse(readFileSync(modelsArg.slice('--models-file='.length), 'utf8'))
+  : null;
+
 const configOptions = [
   {
     id: 'model',
     name: 'Model',
     category: 'model',
     type: 'select',
-    currentValue: 'model-a',
-    options: [
+    currentValue: dynamicModels?.[0]?.value ?? 'model-a',
+    options: dynamicModels ?? [
       { value: 'model-a', name: 'Model A' },
       { value: 'model-b', name: 'Model B' },
     ],
@@ -183,7 +188,7 @@ input.on('line', (line) => {
       send({ method: 'session/update', params: { sessionId: targetSessionId, update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '之前的问题' } } } });
       send({ method: 'session/update', params: { sessionId: targetSessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '之前的回答' } } } });
     }
-    send({ id: message.id, result: {} });
+    send({ id: message.id, result: { configOptions } });
   } else if (message.method === 'session/cancel') {
     if (process.argv[2] !== 'ignore-term') send({ id: promptId, result: { stopReason: 'cancelled' } });
   } else if (message.id === 'permission-1' && message.result) {

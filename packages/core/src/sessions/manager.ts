@@ -46,6 +46,7 @@ import {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NATIVE_DISCOVERY_CACHE_MS = 15_000;
+const AGENT_OPTIONS_CACHE_MS = 60_000;
 
 type Operation = { textHash: string; runId: string };
 type LiveApproval = { public: Approval; requestId: string | number };
@@ -80,7 +81,7 @@ export class SessionManager {
   private readonly creations = new Map<string, { agent: AgentKind; workspace: string; result: Promise<SessionView> }>();
   private readonly pendingProbes = new Map<string, Promise<SessionConfigOption[]>>();
   private readonly skillProbes = new Map<string, Promise<AgentSkill[]>>();
-  private readonly agentOptionsCache = new Map<string, SessionConfigOption[]>();
+  private readonly agentOptionsCache = new Map<string, { at: number; options: SessionConfigOption[] }>();
   private readonly nativeDiscoveryCache = new Map<string, { at: number; result: NativeDiscoveryResult }>();
   private readonly commandOverrides: Partial<Record<AgentKind, { command: string; args: string[] }>>;
   private readonly rawEnv: NodeJS.ProcessEnv;
@@ -319,7 +320,7 @@ export class SessionManager {
       live.agentSessionId = created.sessionId;
       view.nativeSessionId = created.sessionId;
       view.configOptions = parseConfigOptions(created);
-      this.agentOptionsCache.set(`${agent}:${targetWorkspace}`, structuredClone(view.configOptions));
+      this.cacheAgentOptions(agent, targetWorkspace, view.configOptions);
 
       if (initialConfig) {
         for (const [configId, value] of Object.entries(initialConfig)) {
@@ -683,7 +684,7 @@ export class SessionManager {
       const loadedConfig = parseConfigOptions(loaded);
       if (loadedConfig.length > 0) {
         view.configOptions = loadedConfig;
-        this.agentOptionsCache.set(`${params.agent}:${targetWorkspace}`, structuredClone(loadedConfig));
+        this.cacheAgentOptions(params.agent, targetWorkspace, loadedConfig);
       }
       if (stayLive) {
         view.status = 'idle';
@@ -772,9 +773,14 @@ export class SessionManager {
       session.replay = { ...this.copy(session.view), timeline: [], historyTruncated: false };
       session.replayPending = undefined;
       loadDispatched = true;
-      await client.request('session/load', { sessionId: session.agentSessionId, cwd: session.view.workspace, mcpServers: [] }, 20_000);
+      const loaded = asObject(await client.request('session/load', { sessionId: session.agentSessionId, cwd: session.view.workspace, mcpServers: [] }, 20_000));
       if (session.client !== client) throw new Error('ACP connection closed during session recovery');
       this.flushReplayPending(session);
+      const loadedConfig = parseConfigOptions(loaded);
+      if (loadedConfig.length > 0) {
+        session.view.configOptions = loadedConfig;
+        this.cacheAgentOptions(session.view.agent, session.view.workspace, loadedConfig);
+      }
       const replay = session.replay;
       session.replay = undefined;
       session.replayPending = undefined;
@@ -1108,7 +1114,7 @@ export class SessionManager {
     if (!option) throw new Error('Unsupported config option');
     if (!option.options.some((choice) => choice.value === value)) throw new Error('Unsupported config option value');
     session.view.configOptions = await this.applyAcpConfigChoice(session.client, session.agentSessionId, currentOptions, option, value);
-    this.agentOptionsCache.set(`${session.view.agent}:${session.view.workspace}`, structuredClone(session.view.configOptions ?? []));
+    this.cacheAgentOptions(session.view.agent, session.view.workspace, session.view.configOptions ?? []);
     this.touch(session);
     this.flush(session);
     return this.copy(session.view);
@@ -1132,17 +1138,19 @@ export class SessionManager {
     return structuredClone(await this.skillProbes.get(key) ?? []);
   }
 
+  private cacheAgentOptions(agent: AgentKind, workspace: string, options: SessionConfigOption[]): void {
+    this.agentOptionsCache.set(`${agent}:${workspace}`, { at: this.now(), options: structuredClone(options) });
+  }
+
   async probeAgentOptions(agent: AgentKind, workspace?: string, forceRefresh = false): Promise<SessionConfigOption[]> {
     if (!isAgentKind(agent)) throw new Error('Unsupported agent');
     const targetWorkspace = this.resolveWorkspace(workspace);
     const cacheKey = `${agent}:${targetWorkspace}`;
     if (!forceRefresh) {
-      const live = [...this.sessions.values()].find(
-        (s) => s.client && s.view.agent === agent && s.view.workspace === targetWorkspace && (s.view.configOptions?.length ?? 0) > 0,
-      );
-      if (live) return structuredClone(live.view.configOptions ?? []);
       const cached = this.agentOptionsCache.get(cacheKey);
-      if (cached) return structuredClone(cached);
+      if (cached && this.now() - cached.at <= AGENT_OPTIONS_CACHE_MS) {
+        return structuredClone(cached.options);
+      }
     }
     const pending = this.pendingProbes.get(cacheKey);
     if (pending) return structuredClone(await pending);
@@ -1157,7 +1165,7 @@ export class SessionManager {
 
   private async probeAgent(agent: AgentKind, targetWorkspace: string, cacheKey: string): Promise<SessionConfigOption[]> {
     const config = this.resolveAgentCommand(agent, targetWorkspace);
-    const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.resolveAgentEnv(agent) });
+    const client = new AcpClient({ command: config.command, args: config.args, cwd: targetWorkspace, env: this.resolveAgentEnv(agent), maxLineBytes: 12 * 1024 * 1024 });
     const catalog = new SkillCatalog(client, agent, targetWorkspace, this.rawEnv);
     let collecting = false;
     try {
@@ -1165,7 +1173,7 @@ export class SessionManager {
       if (init?.protocolVersion !== 1) throw new Error('Agent does not support ACP v1');
       const created = asObject(await client.request('session/new', { cwd: targetWorkspace, mcpServers: [] }, 30_000));
       const options = parseConfigOptions(created);
-      this.agentOptionsCache.set(cacheKey, structuredClone(options));
+      this.cacheAgentOptions(agent, targetWorkspace, options);
       if (typeof created?.sessionId === 'string') {
         this.skillProbes.set(cacheKey, catalog.list(created.sessionId).finally(() => client.close()));
         collecting = true;
@@ -1487,7 +1495,7 @@ export class SessionManager {
       const next = parseConfigOptions(update);
       if (next.length > 0) {
         session.view.configOptions = next;
-        this.agentOptionsCache.set(`${session.view.agent}:${session.view.workspace}`, structuredClone(next));
+        this.cacheAgentOptions(session.view.agent, session.view.workspace, next);
         this.touch(session);
       }
       return;

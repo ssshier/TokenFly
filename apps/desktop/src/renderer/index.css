@@ -2682,7 +2682,7 @@ button {
 }
 .model-overview strong { font-size: 14px; color: var(--accent-text); font-weight: 550; }
 .model-overview .icon-btn, .model-list-header .icon-btn { position: absolute; left: 0; color: var(--text-muted); }
-.model-overview .effort-reset { left: auto; right: 0; }
+.model-overview .effort-reset, .model-list-header .model-refresh { left: auto; right: 0; }
 .speed-toggle[aria-pressed=true] { color: var(--accent-text); }
 .model-name {
   display: flex;

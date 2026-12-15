@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, RotateCcw, Zap } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, RefreshCw, RotateCcw, Zap } from 'lucide-react';
 import { t, type ResolvedLocale } from '../i18n';
 import type { SessionConfigOption } from '../types';
 
@@ -18,13 +18,15 @@ function selection(option?: SessionConfigOption) {
   return option?.options.find((choice) => choice.value === option.currentValue);
 }
 
-export function ModelPicker({ model, effort, speed, locale, disabled, onChange }: {
+export function ModelPicker({ model, effort, speed, locale, disabled, onChange, onRefresh, refreshing = false }: {
   model?: SessionConfigOption;
   effort?: SessionConfigOption;
   speed?: SessionConfigOption;
   locale: ResolvedLocale;
   disabled: boolean;
   onChange: (id: string, value: string) => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 }) {
   const id = useId();
   const menu = useRef<HTMLDivElement>(null);
@@ -89,6 +91,10 @@ export function ModelPicker({ model, effort, speed, locale, disabled, onChange }
                 <ChevronLeft size={16} />
               </button>}
               <strong>{t(locale, 'modelLabel')}</strong>
+              {onRefresh && <button type="button" className="icon-btn model-refresh" title={t(locale, 'refresh')}
+                disabled={disabled || refreshing} onClick={onRefresh}>
+                <RefreshCw size={14} className={refreshing ? 'spin' : undefined} />
+              </button>}
             </div>
             {model.options.length > 6 && <input className="model-search" autoFocus placeholder={t(locale, 'searchModels')}
               value={query} onChange={(event) => setQuery(event.target.value)} />}
