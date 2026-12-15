@@ -39,6 +39,7 @@ import {
 type RoomAttachment = {
   kind: 'room';
   endpointId: string;
+  accountId?: string;
   roomId: string;
   role: RelayRole;
 };
@@ -46,6 +47,7 @@ type RoomAttachment = {
 type MultiplexAttachment = {
   kind: 'multiplex';
   endpointId: string;
+  accountId?: string;
   joinedRooms: string[];
 };
 
@@ -54,6 +56,7 @@ type SocketAttachment = RoomAttachment | MultiplexAttachment;
 type RoomParticipant = {
   socket: CfWebSocket;
   endpointId: string;
+  accountId?: string;
   multiplexed: boolean;
 };
 
@@ -145,6 +148,13 @@ export class RelayHubDO {
           wall_deadline INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_pairing_grants_exp ON pairing_grants(wall_deadline);
+
+        CREATE TABLE IF NOT EXISTS login_rate_limits (
+          bucket_key TEXT PRIMARY KEY,
+          count INTEGER NOT NULL,
+          until INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_login_rate_limits_until ON login_rate_limits(until);
       `);
     }
 
@@ -166,19 +176,20 @@ export class RelayHubDO {
       if (att.kind === 'room') {
         this.clients.set(ws, att);
         const room = this.rooms.get(att.roomId) ?? {};
-        room[att.role] = { socket: ws, endpointId: att.endpointId, multiplexed: false };
+        room[att.role] = { socket: ws, endpointId: att.endpointId, ...(att.accountId ? { accountId: att.accountId } : {}), multiplexed: false };
         this.rooms.set(att.roomId, room);
       } else if (att.kind === 'multiplex') {
         const joined = Array.isArray(att.joinedRooms) ? att.joinedRooms : [];
         const normalized: MultiplexAttachment = {
           kind: 'multiplex',
           endpointId: att.endpointId,
+          ...(att.accountId ? { accountId: att.accountId } : {}),
           joinedRooms: joined,
         };
         this.clients.set(ws, normalized);
         for (const roomId of joined) {
           const room = this.rooms.get(roomId) ?? {};
-          room.a = { socket: ws, endpointId: att.endpointId, multiplexed: true };
+          room.a = { socket: ws, endpointId: att.endpointId, ...(att.accountId ? { accountId: att.accountId } : {}), multiplexed: true };
           this.rooms.set(roomId, room);
         }
       }
@@ -187,13 +198,46 @@ export class RelayHubDO {
 
   private allowRate(bucketKey: string, limitPerMin: number): boolean {
     const now = Date.now();
+    if (this.sql && (bucketKey.startsWith('login:') || bucketKey.startsWith('login-user:'))) {
+      this.sql.exec('DELETE FROM login_rate_limits WHERE until <= ? OR until > ?', now, now + 60_000);
+      const rows = this.sql.exec<{ count: number; until: number }>(
+        'SELECT count, until FROM login_rate_limits WHERE bucket_key = ?',
+        bucketKey,
+      ).toArray();
+      const row = rows[0];
+      if (row) {
+        const nextCount = Number(row.count) + 1;
+        this.sql.exec('UPDATE login_rate_limits SET count = ? WHERE bucket_key = ?', nextCount, bucketKey);
+        return nextCount <= limitPerMin;
+      }
+      const cnt = Number(this.sql.exec<{ cnt: number }>('SELECT COUNT(*) AS cnt FROM login_rate_limits').one().cnt ?? 0);
+      if (cnt >= MAX_RATE_BUCKETS) {
+        this.sql.exec(
+          'DELETE FROM login_rate_limits WHERE bucket_key IN (SELECT bucket_key FROM login_rate_limits ORDER BY until ASC LIMIT 1)',
+        );
+      }
+      this.sql.exec(
+        'INSERT INTO login_rate_limits(bucket_key, count, until) VALUES (?, 1, ?)',
+        bucketKey,
+        now + 60_000,
+      );
+      return 1 <= limitPerMin;
+    }
     for (const [k, v] of this.rateBuckets) {
       if (now < v.until - 60_000 || now >= v.until) this.rateBuckets.delete(k);
     }
     let entry = this.rateBuckets.get(bucketKey);
     if (!entry) {
-      if (this.rateBuckets.size >= MAX_RATE_BUCKETS) return false;
+      while (this.rateBuckets.size >= MAX_RATE_BUCKETS) {
+        const oldest = this.rateBuckets.keys().next().value;
+        if (!oldest) break;
+        this.rateBuckets.delete(oldest);
+      }
       entry = { count: 0, until: now + 60_000 };
+      this.rateBuckets.set(bucketKey, entry);
+    } else {
+      // Refresh insertion order for LRU eviction.
+      this.rateBuckets.delete(bucketKey);
       this.rateBuckets.set(bucketKey, entry);
     }
     return ++entry.count <= limitPerMin;
@@ -501,11 +545,13 @@ export class RelayHubDO {
     // WebSocket upgrade routes forwarded from the Worker entry point after auth.
     if (url.pathname === '/_ws/multiplex') {
       const endpointId = url.searchParams.get('endpointId') ?? '';
+      const rawAccountId = url.searchParams.get('accountId') ?? '';
+      const accountId = HEX_16.test(rawAccountId) ? rawAccountId : undefined;
       if (!HEX_16.test(endpointId)) return new Response('Bad Request', { status: 400 });
       if (this.clients.size >= this.maxClients) return new Response('Service Unavailable', { status: 503 });
 
       const [clientWs, serverWs] = createCfWebSocketPair();
-      const attachment: MultiplexAttachment = { kind: 'multiplex', endpointId, joinedRooms: [] };
+      const attachment: MultiplexAttachment = { kind: 'multiplex', endpointId, ...(accountId ? { accountId } : {}), joinedRooms: [] };
       this.ctx.acceptWebSocket(serverWs, [`ep:${endpointId}`]);
       serverWs.serializeAttachment(attachment);
       this.clients.set(serverWs, attachment);
@@ -514,6 +560,8 @@ export class RelayHubDO {
 
     if (url.pathname === '/_ws/room') {
       const endpointId = url.searchParams.get('endpointId') ?? '';
+      const rawAccountId = url.searchParams.get('accountId') ?? '';
+      const accountId = HEX_16.test(rawAccountId) ? rawAccountId : undefined;
       const roomId = url.searchParams.get('roomId') ?? '';
       const roleParam = url.searchParams.get('role');
       if (!HEX_16.test(endpointId) || !HEX_16.test(roomId) || (roleParam !== 'a' && roleParam !== 'b')) {
@@ -526,18 +574,21 @@ export class RelayHubDO {
       if ((superseded && superseded.endpointId !== endpointId) || currentRoom[otherRole]?.endpointId === endpointId) {
         return new Response('Conflict', { status: 409 });
       }
+      if (currentRoom[otherRole] && (currentRoom[otherRole]!.accountId ?? '') !== (accountId ?? '')) {
+        return new Response('Forbidden', { status: 403 });
+      }
       if (this.clients.size >= this.maxClients && !superseded) {
         return new Response('Service Unavailable', { status: 503 });
       }
 
       const [clientWs, serverWs] = createCfWebSocketPair();
-      const attachment: RoomAttachment = { kind: 'room', endpointId, roomId, role };
+      const attachment: RoomAttachment = { kind: 'room', endpointId, ...(accountId ? { accountId } : {}), roomId, role };
       this.ctx.acceptWebSocket(serverWs, [`ep:${endpointId}`, `room:${roomId}`]);
       serverWs.serializeAttachment(attachment);
 
       this.clients.set(serverWs, attachment);
       this.droppedRooms.delete(roomId);
-      const selfParticipant: RoomParticipant = { socket: serverWs, endpointId, multiplexed: false };
+      const selfParticipant: RoomParticipant = { socket: serverWs, endpointId, ...(accountId ? { accountId } : {}), multiplexed: false };
       currentRoom[role] = selfParticipant;
       this.rooms.set(roomId, currentRoom);
 
@@ -677,7 +728,7 @@ export class RelayHubDO {
   }
 
   private handleMultiplexMessage(ws: CfWebSocket, att: MultiplexAttachment, message: string | ArrayBuffer): void {
-    const selfParticipant: RoomParticipant = { socket: ws, endpointId: att.endpointId, multiplexed: true };
+    const selfParticipant: RoomParticipant = { socket: ws, endpointId: att.endpointId, ...(att.accountId ? { accountId: att.accountId } : {}), multiplexed: true };
     const joinedSet = new Set(att.joinedRooms);
 
     if (typeof message === 'string') {
@@ -710,7 +761,11 @@ export class RelayHubDO {
           return;
         }
         const superseded = room.a && room.a.socket !== ws ? room.a : undefined;
-        if ((superseded && superseded.endpointId !== att.endpointId) || room.b?.endpointId === att.endpointId) {
+        if (
+          (superseded && superseded.endpointId !== att.endpointId) ||
+          room.b?.endpointId === att.endpointId ||
+          (room.b && (room.b.accountId ?? '') !== (att.accountId ?? ''))
+        ) {
           this.notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
           return;
         }

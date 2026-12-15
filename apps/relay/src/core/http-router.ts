@@ -227,14 +227,21 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
       if (typeof body.username !== 'string' || typeof body.password !== 'string') {
         throw new HttpStatusError(400, 'Username and password required');
       }
+      const loginUser = body.username.trim().toLowerCase();
+      if (loginUser && !(await hub.allowRate(`login-user:${loginUser}`, 20))) {
+        return jsonResponse(429, { error: 'Too many login attempts' }, { 'retry-after': '60' });
+      }
       const account = await store.authenticateAccount(body.username, body.password);
       if (!account) {
         return jsonResponse(401, { error: 'Invalid credentials or disabled account' });
       }
       const session = await store.createSession(account.id);
+      const cookieOnly = body.cookieOnly === true;
       return jsonResponse(
         200,
-        { account, token: session.token, expiresAt: session.expiresAt, relayId },
+        cookieOnly
+          ? { account, expiresAt: session.expiresAt, relayId }
+          : { account, token: session.token, expiresAt: session.expiresAt, relayId },
         { 'set-cookie': sessionCookieHeader(session.token, 8 * 3600, config.secureCookies) },
       );
     }
@@ -528,7 +535,9 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
         if (regAuth.kind !== 'pairing' || regAuth.grantHash !== challenge.pairingGrantHash) {
           return jsonResponse(401, { error: 'Invalid pairing enrollment' });
         }
-        if (!(await hub.hasValidPairingGrant(challenge.pairingGrantHash))) {
+        // Atomically consume the one-time pairing grant before mutating endpoint state
+        // to eliminate TOCTOU races under concurrent registration requests.
+        if (!(await hub.consumePairingGrant(challenge.pairingGrantHash))) {
           return jsonResponse(401, { error: 'Pairing enrollment expired or already used' });
         }
       } else if (regAuth.kind === 'pairing') {
@@ -547,9 +556,6 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
         label: challenge.label,
         allowReactivate: Boolean(challenge.pairingGrantHash || regAuth.kind === 'server_admin'),
       });
-      if (challenge.pairingGrantHash) {
-        await hub.consumePairingGrant(challenge.pairingGrantHash);
-      }
       for (const oldId of replacedEndpointIds) {
         await hub.terminateEndpoint(oldId);
       }

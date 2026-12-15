@@ -1,3 +1,4 @@
+import { HttpStatusError } from '../core/ice.ts';
 import {
   HEX_8,
   HEX_16,
@@ -66,11 +67,13 @@ function mapAccountRow(row: Record<string, unknown>): RelayAccount {
 export class D1RelayStore implements RelayStore {
   private readonly db: D1Database;
   private readonly configKey?: Uint8Array<ArrayBuffer>;
+  private readonly requireEncryptedTurnSecrets: boolean;
   private cachedRelayId?: string;
 
-  constructor(db: D1Database, options: { configKey?: string } = {}) {
+  constructor(db: D1Database, options: { configKey?: string; requireEncryptedTurnSecrets?: boolean } = {}) {
     this.db = db;
     this.configKey = parseConfigEncryptionKey(options.configKey);
+    this.requireEncryptedTurnSecrets = Boolean(options.requireEncryptedTurnSecrets);
   }
 
   async getRelayId(): Promise<string> {
@@ -652,6 +655,9 @@ export class D1RelayStore implements RelayStore {
       turnTtlSeconds: config.turnTtlSeconds,
       enableDefaultStun: config.enableDefaultStun,
     };
+    if ((normalized.turnSecret || normalized.turnPassword) && !this.configKey && this.requireEncryptedTurnSecrets) {
+      throw new HttpStatusError(400, 'TOKENFLY_RELAY_CONFIG_KEY must be configured before storing TURN credentials');
+    }
     const stored: RelayIceConfig = {
       ...normalized,
       ...(normalized.turnSecret && this.configKey

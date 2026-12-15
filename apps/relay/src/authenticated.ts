@@ -25,7 +25,7 @@ import {
 export { connectionProof, directConnectionProof, iceConfigProof, multiplexConnectionProof, registrationProof } from '../../../packages/protocol/src/relay-auth.ts';
 
 type Role = RelayRole;
-type RoomParticipant = { socket: WebSocket; endpointId: string; multiplexed: boolean };
+type RoomParticipant = { socket: WebSocket; endpointId: string; accountId?: string; multiplexed: boolean };
 type Room = Partial<Record<Role, RoomParticipant>>;
 type BaseChallenge = { id: string; nonce: string; endpointId: string; deadline: number; wallDeadline: number };
 type Challenge = (BaseChallenge & { purpose: 'register'; publicKey: string; accountId?: string; deviceId?: string; deviceRole?: 'host' | 'client'; label?: string; enrollmentToken?: string; pairingGrantHash?: string }) |
@@ -314,7 +314,10 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const allowedHosts = explicitHosts.length > 0 ? new Set(explicitHosts) : undefined;
   const trustedProxyIps = normalizeTrustedProxyIps(options.trustedProxyIps);
   const clock = options.clock ?? { wall: () => Date.now(), monotonic: () => performance.now() };
-  const identities = new RelayIdentityStore(options.dataDir, { configKey: options.configKey });
+  const identities = new RelayIdentityStore(options.dataDir, {
+    configKey: options.configKey,
+    requireEncryptedTurnSecrets: Boolean(allowedHosts),
+  });
   if (options.adminAccount) {
     identities.ensureAdminAccount(
       options.adminAccount.username,
@@ -344,8 +347,16 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     }
     let entry = rateBuckets.get(bucketKey);
     if (!entry) {
-      if (rateBuckets.size >= MAX_RATE_BUCKETS) return false;
+      while (rateBuckets.size >= MAX_RATE_BUCKETS) {
+        const oldest = rateBuckets.keys().next().value;
+        if (!oldest) break;
+        rateBuckets.delete(oldest);
+      }
       entry = { count: 0, until: now + 60_000 };
+      rateBuckets.set(bucketKey, entry);
+    } else {
+      // Refresh insertion order for LRU eviction.
+      rateBuckets.delete(bucketKey);
       rateBuckets.set(bucketKey, entry);
     }
     return ++entry.count <= limitPerMin;
@@ -510,11 +521,24 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         }
         const body = await bodyObject(request);
         if (typeof body.username !== 'string' || typeof body.password !== 'string') throw new HttpStatusError(400, 'Username and password required');
+        const loginUser = body.username.trim().toLowerCase();
+        if (loginUser && !allowRate(`login-user:${loginUser}`, 20)) {
+          response.setHeader('retry-after', '60');
+          json(response, 429, { error: 'Too many login attempts' });
+          return;
+        }
         const account = identities.authenticateAccount(body.username, body.password);
         if (!account) { json(response, 401, { error: 'Invalid credentials or disabled account' }); return; }
         const session = identities.createSession(account.id);
+        const cookieOnly = body.cookieOnly === true;
         response.setHeader('set-cookie', sessionCookieHeader(session.token, 8 * 3600, secureCookies));
-        json(response, 200, { account, token: session.token, expiresAt: session.expiresAt, relayId: identities.relayId });
+        json(
+          response,
+          200,
+          cookieOnly
+            ? { account, expiresAt: session.expiresAt, relayId: identities.relayId }
+            : { account, token: session.token, expiresAt: session.expiresAt, relayId: identities.relayId },
+        );
         return;
       }
       if (request.method === 'POST' && url.pathname === '/api/v1/auth/logout') {
@@ -781,13 +805,13 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
           json(response, 401, { error: 'Invalid or expired proof' }); return;
         }
         if (challenge.pairingGrantHash) {
-          const grant = pairingGrants.get(challenge.pairingGrantHash);
-          if (!grant || !pairingGrantIsValid(grant)) {
-            pairingGrants.delete(challenge.pairingGrantHash);
-            json(response, 401, { error: 'Pairing enrollment expired or already used' }); return;
-          }
           if (regAuth.kind !== 'pairing' || regAuth.grantHash !== challenge.pairingGrantHash) {
             json(response, 401, { error: 'Invalid pairing enrollment' }); return;
+          }
+          const grant = pairingGrants.get(challenge.pairingGrantHash);
+          pairingGrants.delete(challenge.pairingGrantHash);
+          if (!grant || !pairingGrantIsValid(grant)) {
+            json(response, 401, { error: 'Pairing enrollment expired or already used' }); return;
           }
         } else if (regAuth.kind === 'pairing') {
           json(response, 401, { error: 'Invalid pairing enrollment' }); return;
@@ -799,17 +823,17 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
             return;
           }
         }
-        const result = identities.register(challenge.endpointId, Buffer.from(challenge.publicKey, 'hex'), {
+        const { status, replacedEndpointIds } = identities.registerEndpoint(challenge.endpointId, Buffer.from(challenge.publicKey, 'hex'), {
           accountId: challenge.accountId,
           deviceId: challenge.deviceId,
           deviceRole: challenge.deviceRole,
           label: challenge.label,
           allowReactivate: Boolean(challenge.pairingGrantHash || regAuth.kind === 'server_admin'),
         });
-        if (challenge.pairingGrantHash) {
-          pairingGrants.delete(challenge.pairingGrantHash);
+        for (const oldId of replacedEndpointIds) {
+          terminateEndpoint(oldId);
         }
-        json(response, result === 'created' ? 201 : 200, { registered: true });
+        json(response, status === 'created' ? 201 : 200, { registered: true });
       } else if (url.pathname === '/v1/connections/challenge') {
         const body = await bodyObject(request);
         if (typeof body.endpointId !== 'string' || !HEX_16.test(body.endpointId) || typeof body.roomId !== 'string' || !HEX_16.test(body.roomId) ||
@@ -884,7 +908,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
       sockets.handleUpgrade(request, socket, head, (client) => {
         clients.set(client, endpointId);
         identities.touchEndpoint(endpointId);
-        const selfParticipant: RoomParticipant = { socket: client, endpointId, multiplexed: true };
+        const selfParticipant: RoomParticipant = { socket: client, endpointId, ...(endpoint.accountId ? { accountId: endpoint.accountId } : {}), multiplexed: true };
         const joinedRooms = new Set<string>();
         let alive = true;
         let frameCount = 0;
@@ -923,7 +947,11 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
                 return;
               }
               const superseded = room.a && room.a.socket !== client ? room.a : undefined;
-              if ((superseded && superseded.endpointId !== endpointId) || room.b?.endpointId === endpointId) {
+              if (
+                (superseded && superseded.endpointId !== endpointId) ||
+                room.b?.endpointId === endpointId ||
+                (room.b && (room.b.accountId ?? '') !== (endpoint.accountId ?? ''))
+              ) {
                 notifyParticipant(selfParticipant, roomId, 'peer-unavailable');
                 return;
               }
@@ -1027,6 +1055,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
     const otherRole: Role = role === 'a' ? 'b' : 'a';
     const existing = room[role];
     if ((existing && existing.endpointId !== endpointId) || room[otherRole]?.endpointId === endpointId) { deny(409, 'Conflict'); return; }
+    if (room[otherRole] && (room[otherRole]!.accountId ?? '') !== (endpoint.accountId ?? '')) { deny(403, 'Forbidden'); return; }
     if (clients.size >= maxClients && !existing) { deny(503, 'Service Unavailable'); return; }
     sockets.handleUpgrade(request, socket, head, (client) => {
       const currentRoom = rooms.get(roomId) ?? {};
@@ -1035,10 +1064,14 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
         client.close(1008, 'Conflict');
         return;
       }
+      if (currentRoom[otherRole] && (currentRoom[otherRole]!.accountId ?? '') !== (endpoint.accountId ?? '')) {
+        client.close(1008, 'Forbidden');
+        return;
+      }
       clients.set(client, endpointId);
       identities.touchEndpoint(endpointId);
       droppedRooms.delete(roomId);
-      const selfParticipant: RoomParticipant = { socket: client, endpointId, multiplexed: false };
+      const selfParticipant: RoomParticipant = { socket: client, endpointId, ...(endpoint.accountId ? { accountId: endpoint.accountId } : {}), multiplexed: false };
       currentRoom[role] = selfParticipant;
       rooms.set(roomId, currentRoom);
       if (superseded && superseded.socket !== client) {

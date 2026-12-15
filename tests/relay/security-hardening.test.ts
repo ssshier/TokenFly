@@ -160,3 +160,64 @@ test('revoked endpoints cannot silently reactivate via same-account registration
   );
   assert.equal(store.get(endpointId)?.revoked, false);
 });
+
+test('RelayIdentityStore.registerEndpoint returns replacedEndpointIds for same deviceId and role', (t) => {
+  const store = new RelayIdentityStore();
+  t.after(() => store.close());
+
+  const account = store.createAccount({
+    username: 'bob@example.com',
+    password: 'strong-password-5678',
+    role: 'user',
+  });
+  const deviceId = randomBytes(16).toString('hex');
+  const oldEp = randomBytes(16).toString('hex');
+  const newEp = randomBytes(16).toString('hex');
+
+  const first = store.registerEndpoint(oldEp, fakeP256PublicKey(), {
+    accountId: account.id,
+    deviceId,
+    deviceRole: 'host',
+    label: 'MacBook',
+  });
+  assert.equal(first.status, 'created');
+  assert.deepEqual(first.replacedEndpointIds, []);
+
+  const second = store.registerEndpoint(newEp, fakeP256PublicKey(), {
+    accountId: account.id,
+    deviceId,
+    deviceRole: 'host',
+    label: 'MacBook',
+  });
+  assert.equal(second.status, 'created');
+  assert.deepEqual(second.replacedEndpointIds, [oldEp]);
+  assert.equal(store.get(oldEp), undefined);
+  assert.ok(store.get(newEp));
+});
+
+test('RelayIdentityStore rejects plaintext TURN secrets when requireEncryptedTurnSecrets is enabled', (t) => {
+  const store = new RelayIdentityStore(undefined, { requireEncryptedTurnSecrets: true });
+  t.after(() => store.close());
+
+  assert.throws(
+    () =>
+      store.setIceConfig({
+        stunUrls: ['stun:stun.example.com:3478'],
+        turnUrls: ['turn:turn.example.com:3478'],
+        turnSecret: 'plaintext-secret',
+        turnTtlSeconds: 600,
+        enableDefaultStun: false,
+      }),
+    /TOKENFLY_RELAY_CONFIG_KEY/,
+  );
+
+  // STUN-only config without TURN secrets is still allowed.
+  const stunOnly = store.setIceConfig({
+    stunUrls: ['stun:stun.example.com:3478'],
+    turnUrls: [],
+    turnTtlSeconds: 600,
+    enableDefaultStun: false,
+  });
+  assert.deepEqual(stunOnly.stunUrls, ['stun:stun.example.com:3478']);
+});
+

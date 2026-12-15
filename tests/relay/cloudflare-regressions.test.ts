@@ -124,3 +124,101 @@ test('single-room takeover detaches all old multiplex rooms without dropping the
   hub.webSocketClose(peer);
   assert.equal(await rooms(), 0);
 });
+
+test('Worker login cookieOnly omits plaintext token and enforces per-username rate limit', async (t) => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  const database = localD1(db);
+  const store = new D1RelayStore(database);
+  await store.createAccount({
+    username: 'console@example.org',
+    password: 'console-password-1234',
+    role: 'user',
+  });
+
+  const seenBuckets: string[] = [];
+  const env: RelayWorkerEnv = {
+    RELAY_DB: database,
+    RELAY_HUB: {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (input: string | Request, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input.url;
+          if (url.endsWith('/_internal/rate') && init?.body) {
+            const parsed = JSON.parse(String(init.body)) as { bucketKey: string };
+            seenBuckets.push(parsed.bucketKey);
+          }
+          return Response.json({ allowed: true });
+        },
+      }),
+    },
+    TOKENFLY_RELAY_ADMIN_TOKEN: 'b'.repeat(64),
+  };
+
+  const res = await worker.fetch(
+    new Request('https://relay.test/api/v1/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: 'console@example.org',
+        password: 'console-password-1234',
+        cookieOnly: true,
+      }),
+    }),
+    env,
+    { waitUntil() {} },
+  );
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('set-cookie') ?? '', /tokenfly_session=[0-9a-f]{64};.*HttpOnly/i);
+  const body = (await res.json()) as { account: { username: string }; token?: string };
+  assert.equal(body.account.username, 'console@example.org');
+  assert.equal(body.token, undefined);
+  assert.ok(seenBuckets.includes('login-user:console@example.org'));
+});
+
+test('RelayHubDO enforces room-level account isolation', async (t) => {
+  const room = '4'.repeat(32);
+  const accA = 'a'.repeat(32);
+  const accB = 'b'.repeat(32);
+  const hostWs = new Socket({ kind: 'room', endpointId: '1'.repeat(32), accountId: accA, roomId: room, role: 'a' });
+  const peerNext = new Socket();
+  const state = {
+    storage: {} as DurableObjectStorage,
+    getWebSockets: () => [hostWs],
+    acceptWebSocket() {},
+  };
+  const hub = new RelayHubDO(state, {} as RelayWorkerEnv);
+
+  const runtime = globalThis as typeof globalThis & { WebSocketPair?: unknown };
+  const previousPair = runtime.WebSocketPair;
+  runtime.WebSocketPair = class { 0 = new Socket(); 1 = peerNext; };
+  t.after(() => {
+    if (previousPair === undefined) delete runtime.WebSocketPair;
+    else runtime.WebSocketPair = previousPair;
+  });
+  const NativeResponse = Response;
+  t.mock.method(globalThis, 'Response', class extends NativeResponse {
+    constructor(body: BodyInit | null, init: ResponseInit) {
+      super(body, init.status === 101 ? { status: 200 } : init);
+    }
+  });
+
+  // Different account cannot join the occupied room.
+  const crossAcc = await hub.fetch(
+    new Request(`https://hub/_ws/room?roomId=${room}&role=b&endpointId=${'2'.repeat(32)}&accountId=${accB}`),
+  );
+  assert.equal(crossAcc.status, 403);
+
+  // Unbound endpoint cannot join an account-owned room.
+  const unbound = await hub.fetch(
+    new Request(`https://hub/_ws/room?roomId=${room}&role=b&endpointId=${'3'.repeat(32)}`),
+  );
+  assert.equal(unbound.status, 403);
+
+  // Same account joins cleanly.
+  const sameAcc = await hub.fetch(
+    new Request(`https://hub/_ws/room?roomId=${room}&role=b&endpointId=${'4'.repeat(32)}&accountId=${accA}`),
+  );
+  assert.equal(sameAcc.status, 200);
+});
+

@@ -33,5 +33,6 @@ TOKENFLY_RELAY_MAX_FRAMES_PER_10S = "240"
 TOKENFLY_RELAY_MAX_CLIENTS = "500"
 
 # 敏感配置请通过 `wrangler secret put` 写入，不要明文提交到仓库：
-# - TOKENFLY_RELAY_ADMIN_TOKEN   (必填，64位十六进制，例如 `openssl rand -hex 32`)
+# - TOKENFLY_RELAY_ADMIN_TOKEN    (必填，64位十六进制，例如 `openssl rand -hex 32`)
+# - TOKENFLY_RELAY_CONFIG_KEY     (配置 TURN 密钥时必填，64位十六进制，用于 AES-256-GCM 加密落库)
 # - TOKENFLY_RELAY_ADMIN_PASSWORD (可选，首次启动自动创建管理员账号，12位以上)

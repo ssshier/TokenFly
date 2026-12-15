@@ -32,8 +32,6 @@ function parsePositiveInt(raw: string | undefined, fallback: number): number {
 function resolveClientIp(request: Request): string {
   const cfIp = request.headers.get('cf-connecting-ip')?.trim();
   if (cfIp) return cfIp;
-  const xff = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  if (xff) return xff;
   return '0.0.0.0';
 }
 
@@ -86,7 +84,10 @@ export default {
       return jsonResponse(200, { status: 'ok' });
     }
 
-    const store = new D1RelayStore(env.RELAY_DB, { configKey: env.TOKENFLY_RELAY_CONFIG_KEY });
+    const store = new D1RelayStore(env.RELAY_DB, {
+      configKey: env.TOKENFLY_RELAY_CONFIG_KEY,
+      requireEncryptedTurnSecrets: true,
+    });
     const hubStub = env.RELAY_HUB.get(env.RELAY_HUB.idFromName(HUB_SINGLETON_NAME));
     const hub = new DoRelayHubClient(hubStub);
     const { allowedOrigin, allowedHosts, secureCookies } = parseOriginAndHosts(env);
@@ -137,7 +138,8 @@ export default {
           return new Response('Unauthorized', { status: 401 });
         }
         ctx.waitUntil(store.touchEndpoint(endpointId));
-        return hubStub.fetch(new Request(`https://relay-hub.internal/_ws/multiplex?endpointId=${endpointId}`, request));
+        const accountQuery = endpoint.accountId ? `&accountId=${encodeURIComponent(endpoint.accountId)}` : '';
+        return hubStub.fetch(new Request(`https://relay-hub.internal/_ws/multiplex?endpointId=${endpointId}${accountQuery}`, request));
       }
 
       // Per-room WebSocket (/v1/rooms/:roomId/(a|b))
@@ -188,8 +190,9 @@ export default {
       }
 
       ctx.waitUntil(store.touchEndpoint(endpointId));
+      const accountQuery = endpoint.accountId ? `&accountId=${encodeURIComponent(endpoint.accountId)}` : '';
       return hubStub.fetch(
-        new Request(`https://relay-hub.internal/_ws/room?endpointId=${endpointId}&roomId=${roomId}&role=${role}`, request),
+        new Request(`https://relay-hub.internal/_ws/room?endpointId=${endpointId}&roomId=${roomId}&role=${role}${accountQuery}`, request),
       );
     }
 

@@ -85,6 +85,7 @@ export const CONSOLE_JS_ACTIONS = `  function openResetModal(acc) {
         body: JSON.stringify({
           username: $('login-username').value.trim(),
           password: $('login-password').value,
+          cookieOnly: true,
         }),
       });
       $('login-password').value = '';

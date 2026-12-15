@@ -1,5 +1,10 @@
 {$TOKENFLY_DOMAIN} {
 	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+	}
 	log {
 		output discard
 	}

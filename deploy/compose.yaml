@@ -10,14 +10,18 @@ services:
       TOKENFLY_RELAY_DATA_DIR: /data/relay
       TOKENFLY_RELAY_PUBLIC_URL: https://${TOKENFLY_DOMAIN:?Set TOKENFLY_DOMAIN in .env}
       TOKENFLY_RELAY_ADMIN_TOKEN: ${TOKENFLY_RELAY_ADMIN_TOKEN:?Set 64-hex TOKENFLY_RELAY_ADMIN_TOKEN in .env}
+      TOKENFLY_RELAY_CONFIG_KEY: ${TOKENFLY_RELAY_CONFIG_KEY:?Set 64-hex TOKENFLY_RELAY_CONFIG_KEY in .env}
       TOKENFLY_RELAY_ADMIN_ACCOUNT: ${TOKENFLY_RELAY_ADMIN_ACCOUNT:-admin@tokenfly.local}
       TOKENFLY_RELAY_ADMIN_PASSWORD: ${TOKENFLY_RELAY_ADMIN_PASSWORD:?Set TOKENFLY_RELAY_ADMIN_PASSWORD (>=12 chars) in .env}
-      TOKENFLY_RELAY_TRUSTED_PROXY_IPS: ${TOKENFLY_RELAY_TRUSTED_PROXY_IPS:-}
+      TOKENFLY_RELAY_TRUSTED_PROXY_IPS: ${TOKENFLY_RELAY_TRUSTED_PROXY_IPS:-172.28.0.2}
       TOKENFLY_RELAY_MAX_CLIENTS: ${TOKENFLY_RELAY_MAX_CLIENTS:-100}
     volumes:
       - relay_data:/data/relay
     expose:
       - "8789"
+    networks:
+      relay_net:
+        ipv4_address: 172.28.0.3
 
   caddy:
     image: caddy:2-alpine
@@ -33,6 +37,16 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    networks:
+      relay_net:
+        ipv4_address: 172.28.0.2
+
+networks:
+  relay_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
 
 volumes:
   relay_data:

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { CONFIG_SECRET_ENC_PREFIX, HEX_8, PBKDF2_ITERATIONS, PBKDF2_PREFIX, parseConfigEncryptionKey } from './core/crypto.ts';
+import { HttpStatusError } from './core/ice.ts';
 import { ACTIVE_ADMIN_SQL, type MaintenanceCleanupResult } from './core/store.ts';
 
 export type AccountRole = 'admin' | 'user';
@@ -130,11 +131,13 @@ function decryptConfigSecretSync(key: Buffer | undefined, stored: string): strin
 export class RelayIdentityStore {
   private readonly database: DatabaseSync;
   private readonly configKey?: Buffer;
+  private readonly requireEncryptedTurnSecrets: boolean;
   readonly relayId: string;
 
-  constructor(directory?: string, options: { configKey?: string } = {}) {
+  constructor(directory?: string, options: { configKey?: string; requireEncryptedTurnSecrets?: boolean } = {}) {
     const parsedConfigKey = parseConfigEncryptionKey(options.configKey);
     this.configKey = parsedConfigKey ? Buffer.from(parsedConfigKey) : undefined;
+    this.requireEncryptedTurnSecrets = Boolean(options.requireEncryptedTurnSecrets);
     let path = ':memory:';
     if (directory) {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -557,6 +560,14 @@ export class RelayIdentityStore {
     publicKey: Buffer,
     meta: { accountId?: string; label?: string; deviceId?: string; deviceRole?: DeviceRole; allowReactivate?: boolean } = {},
   ): 'created' | 'existing' {
+    return this.registerEndpoint(id, publicKey, meta).status;
+  }
+
+  registerEndpoint(
+    id: string,
+    publicKey: Buffer,
+    meta: { accountId?: string; label?: string; deviceId?: string; deviceRole?: DeviceRole; allowReactivate?: boolean } = {},
+  ): { status: 'created' | 'existing'; replacedEndpointIds: string[] } {
     if (!HEX_16.test(id) || publicKey.length !== 65 || publicKey[0] !== 4) throw new Error('Invalid endpoint');
     const cleanLabel = (meta.label ?? '').trim().slice(0, 64);
     const cleanDeviceId = meta.deviceId && HEX_16.test(meta.deviceId) ? meta.deviceId : '';
@@ -569,32 +580,56 @@ export class RelayIdentityStore {
         throw new Error('Endpoint owned by another account');
       }
       if (existing.revoked && !meta.allowReactivate) throw new Error('Endpoint unavailable');
-      this.database.prepare(`
-        UPDATE endpoints
-        SET revoked = 0,
-            account_id = COALESCE(account_id, ?),
-            device_id = CASE WHEN ? != '' THEN ? ELSE device_id END,
-            device_role = CASE WHEN ? != '' THEN ? ELSE device_role END,
-            label = CASE WHEN ? != '' THEN ? ELSE label END,
-            last_seen_at = ?
-        WHERE id = ?
-      `).run(meta.accountId ?? null, cleanDeviceId, cleanDeviceId, cleanDeviceRole, cleanDeviceRole, cleanLabel, cleanLabel, now, id);
-      if (meta.accountId && cleanDeviceId) {
-        this.database.prepare(
-          'DELETE FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ? AND id != ?',
-        ).run(meta.accountId, cleanDeviceId, cleanDeviceRole, id);
+      let replacedEndpointIds: string[] = [];
+      this.database.exec('BEGIN IMMEDIATE;');
+      try {
+        this.database.prepare(`
+          UPDATE endpoints
+          SET revoked = 0,
+              account_id = COALESCE(account_id, ?),
+              device_id = CASE WHEN ? != '' THEN ? ELSE device_id END,
+              device_role = CASE WHEN ? != '' THEN ? ELSE device_role END,
+              label = CASE WHEN ? != '' THEN ? ELSE label END,
+              last_seen_at = ?
+          WHERE id = ?
+        `).run(meta.accountId ?? null, cleanDeviceId, cleanDeviceId, cleanDeviceRole, cleanDeviceRole, cleanLabel, cleanLabel, now, id);
+        if (meta.accountId && cleanDeviceId) {
+          const rows = this.database.prepare(
+            'SELECT id FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ? AND id != ?',
+          ).all(meta.accountId, cleanDeviceId, cleanDeviceRole, id) as Array<{ id: string }>;
+          replacedEndpointIds = rows.map((r) => r.id);
+          this.database.prepare(
+            'DELETE FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ? AND id != ?',
+          ).run(meta.accountId, cleanDeviceId, cleanDeviceRole, id);
+        }
+        this.database.exec('COMMIT;');
+      } catch (error) {
+        this.database.exec('ROLLBACK;');
+        throw error;
       }
-      return 'existing';
+      return { status: 'existing', replacedEndpointIds };
     }
-    if (meta.accountId && cleanDeviceId) {
+    let replacedEndpointIds: string[] = [];
+    this.database.exec('BEGIN IMMEDIATE;');
+    try {
+      if (meta.accountId && cleanDeviceId) {
+        const rows = this.database.prepare(
+          'SELECT id FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ?',
+        ).all(meta.accountId, cleanDeviceId, cleanDeviceRole) as Array<{ id: string }>;
+        replacedEndpointIds = rows.map((r) => r.id);
+        this.database.prepare(
+          'DELETE FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ?',
+        ).run(meta.accountId, cleanDeviceId, cleanDeviceRole);
+      }
       this.database.prepare(
-        'DELETE FROM endpoints WHERE account_id = ? AND device_id = ? AND device_role = ?',
-      ).run(meta.accountId, cleanDeviceId, cleanDeviceRole);
+        'INSERT INTO endpoints(id, public_key, account_id, device_id, device_role, label, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).run(id, publicKey, meta.accountId ?? null, cleanDeviceId, cleanDeviceRole, cleanLabel, now, now);
+      this.database.exec('COMMIT;');
+    } catch (error) {
+      this.database.exec('ROLLBACK;');
+      throw error;
     }
-    this.database.prepare(
-      'INSERT INTO endpoints(id, public_key, account_id, device_id, device_role, label, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).run(id, publicKey, meta.accountId ?? null, cleanDeviceId, cleanDeviceRole, cleanLabel, now, now);
-    return 'created';
+    return { status: 'created', replacedEndpointIds };
   }
 
   get(id: string): RelayEndpoint | undefined {
@@ -746,6 +781,9 @@ export class RelayIdentityStore {
       turnTtlSeconds: config.turnTtlSeconds,
       enableDefaultStun: config.enableDefaultStun,
     };
+    if ((normalized.turnSecret || normalized.turnPassword) && !this.configKey && this.requireEncryptedTurnSecrets) {
+      throw new HttpStatusError(400, 'TOKENFLY_RELAY_CONFIG_KEY must be configured before storing TURN credentials');
+    }
     const stored: RelayIceConfig = {
       ...normalized,
       ...(normalized.turnSecret && this.configKey

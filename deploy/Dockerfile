@@ -14,6 +14,10 @@ ENV TOKENFLY_RELAY_HOST=0.0.0.0
 ENV TOKENFLY_RELAY_PORT=8789
 ENV TOKENFLY_RELAY_DATA_DIR=/data/relay
 
+RUN mkdir -p /data/relay && chown -R node:node /data/relay /app
+
+USER node
+
 EXPOSE 8789
 
 HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
