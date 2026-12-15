@@ -48,6 +48,8 @@ openssl rand -hex 32 | wrangler secret put TOKENFLY_RELAY_ADMIN_TOKEN
 wrangler secret put TOKENFLY_RELAY_ADMIN_PASSWORD
 ```
 
+可选的[来源国家和地区限制](../../docs/relay-development.md#限制来源国家和地区)使用 Worker 的 `request.cf.country`。在 `wrangler.toml` 的 `[vars]` 下设置 `TOKENFLY_RELAY_ALLOWED_COUNTRIES = "CN,US"`，即可仅允许中国大陆和美国出口 IP。启用前确认管理员和客户端的出口都在名单中。
+
 ### 5. 部署上线
 
 ```bash

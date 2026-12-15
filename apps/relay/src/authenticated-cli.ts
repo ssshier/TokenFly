@@ -43,6 +43,8 @@ const relay = createAuthenticatedDevelopmentRelay({
   dataDir,
   publicUrl,
   trustedProxyIps,
+  allowedCountries: process.env.TOKENFLY_RELAY_ALLOWED_COUNTRIES,
+  cloudflaredIps: process.env.TOKENFLY_RELAY_CLOUDFLARED_IPS?.split(','),
   ...(maxClients ? { maxClients } : {}),
   ...(maxChallenges ? { maxChallenges } : {}),
   ...(configKey ? { configKey } : {}),

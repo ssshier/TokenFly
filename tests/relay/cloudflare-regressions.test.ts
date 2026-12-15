@@ -222,3 +222,25 @@ test('RelayHubDO enforces room-level account isolation', async (t) => {
   assert.equal(sameAcc.status, 200);
 });
 
+
+test('Worker filters all routes using edge country metadata before D1 and Durable Objects', async () => {
+  async function check(country: string | null, path: string, allowed = 'cn US') {
+    const env = {
+      TOKENFLY_RELAY_ADMIN_TOKEN: 'a'.repeat(64),
+      TOKENFLY_RELAY_ALLOWED_COUNTRIES: allowed,
+    } as RelayWorkerEnv;
+    const headers = new Headers({ 'cf-ipcountry': 'CN' });
+    if (path === '/v1/host/multiplex') headers.set('upgrade', 'websocket');
+    const request = Object.assign(new Request('https://relay.test' + path, {
+      headers, method: path === '/api/v1/auth/login' ? 'POST' : 'GET',
+    }), { cf: { country } });
+    return (await worker.fetch(request, env, { waitUntil() {} })).status;
+  }
+  assert.equal(await check('CN', '/healthz'), 200);
+  assert.equal(await check('US', '/healthz'), 200);
+  assert.equal(await check(null, '/healthz', ''), 200);
+  assert.equal(await check('US', '/healthz', 'USA'), 500);
+  for (const path of ['/', '/app.js', '/healthz', '/api/v1/auth/login', '/v1/host/multiplex']) {
+    for (const country of ['JP', 'XX', 'T1', null]) assert.equal(await check(country, path), 403);
+  }
+});

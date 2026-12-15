@@ -10,6 +10,7 @@
 	}
 	reverse_proxy relay:8789 {
 		header_up Host {host}
+		# Send exactly the TCP peer so the relay can verify the Cloudflare edge.
 		header_up X-Forwarded-For {remote_host}
 	}
 }

@@ -25,6 +25,8 @@ new_sqlite_classes = ["RelayHubDO"]
 # 可选：部署到自定义域名后取消注释并填写（例如 https://relay.example.com）
 # TOKENFLY_RELAY_PUBLIC_URL = "https://relay.example.com"
 # TOKENFLY_RELAY_ALLOWED_HOSTS = "relay.example.com"
+# 可选，仅允许指定国家或地区的出口 IP，未配置时不限制
+# TOKENFLY_RELAY_ALLOWED_COUNTRIES = "CN,US"
 TOKENFLY_RELAY_ADMIN_EMAIL = "admin@tokenfly.local"
 TOKENFLY_RELAY_ADMIN_DISPLAY_NAME = "管理员"
 TOKENFLY_RELAY_API_RATE_LIMIT = "240"

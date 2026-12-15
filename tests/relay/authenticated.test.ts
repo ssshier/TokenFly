@@ -394,3 +394,58 @@ test('publicUrl mode enforces Host/Origin/trustedProxyIps rate limits, /healthz,
   const [closeCode] = await closedEvent as [number, Buffer];
   assert.equal(closeCode, SERVER_SHUTDOWN_CLOSE_CODE);
 });
+
+test('VPS country allowlist checks the Cloudflare hop and visitor before HTTP and WebSocket auth', async (t) => {
+  const { root } = await start(t, { trustedProxyIps: ['127.0.0.1'], allowedCountries: 'cn, US' });
+  const headers = {
+    'x-forwarded-for': '104.16.0.1',
+    'cf-connecting-ip': '203.0.113.5',
+    'cf-ipcountry': 'CN',
+  };
+  const get = async (overrides: Record<string, string>, path = '/') =>
+    (await fetch(root + path, { headers: { ...headers, ...overrides } })).status;
+  assert.equal(await get({}), 200);
+  assert.equal(await get({ 'x-forwarded-for': '2606:4700::1', 'cf-ipcountry': 'US' }), 200);
+  assert.equal(await get({ 'cf-ipcountry': 'SG' }), 403);
+  assert.equal(await get({ 'cf-ipcountry': 'XX' }, '/healthz'), 403);
+  assert.equal(await get({ 'cf-ipcountry': '' }), 403);
+  assert.equal(await get({ 'cf-connecting-ip': '' }), 403);
+  assert.equal(await get({ 'x-forwarded-for': '203.0.113.1' }), 403);
+  assert.equal(await get({ 'x-forwarded-for': '104.16.0.1, 203.0.113.1' }), 403);
+  assert.equal(await get({ 'x-forwarded-for': '' }), 403);
+  const login = await fetch(root + '/api/v1/auth/login', {
+    method: 'POST', headers: { ...headers, 'cf-ipcountry': 'JP' },
+  });
+  assert.equal(login.status, 403);
+  for (const country of ['US', 'SG']) {
+    const socket = new WebSocket(root.replace('http:', 'ws:') + '/v1/host/multiplex', {
+      headers: { ...headers, 'cf-ipcountry': country },
+    });
+    socket.on('error', () => {});
+    assert.equal(await rejected(socket), country === 'US' ? 401 : 403);
+  }
+});
+
+test('direct origin requests cannot supply their own CDN identity, local health checks still work', async (t) => {
+  const { root } = await start(t, { allowedCountries: 'CN US' });
+  const headers = { 'x-forwarded-for': '104.16.0.1', 'cf-connecting-ip': '203.0.113.5', 'cf-ipcountry': 'US' };
+  assert.equal((await fetch(root, { headers })).status, 403);
+  assert.equal((await fetch(root + '/healthz')).status, 200);
+  assert.throws(() => createAuthenticatedDevelopmentRelay({ adminToken: token, allowedCountries: 'CN,*' }),
+    /Invalid TOKENFLY_RELAY_ALLOWED_COUNTRIES/);
+});
+
+test('Tunnel allowlist trusts only the direct connector and still requires country and visitor IP', async (t) => {
+  const { root } = await start(t, { allowedCountries: 'CN,US', cloudflaredIps: ['127.0.0.1'] });
+  const headers = { 'cf-connecting-ip': '203.0.113.6', 'cf-ipcountry': 'CN', 'x-forwarded-for': '203.0.113.6' };
+  assert.equal((await fetch(root, { headers })).status, 200);
+  for (const override of [{ 'cf-ipcountry': 'SG' }, { 'cf-ipcountry': '' }, { 'cf-connecting-ip': '' }]) {
+    assert.equal((await fetch(root + '/healthz', { headers: { ...headers, ...override } })).status, 403);
+  }
+  const other = await start(t, {
+    allowedCountries: 'CN,US', trustedProxyIps: ['127.0.0.1'], cloudflaredIps: ['172.18.0.3'],
+  });
+  assert.equal((await fetch(other.root, {
+    headers: { ...headers, 'x-forwarded-for': '172.18.0.3' },
+  })).status, 403);
+});

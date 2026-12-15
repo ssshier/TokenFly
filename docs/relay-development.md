@@ -87,6 +87,27 @@ Free 计划优化与注意事项：
 
 `TOKENFLY_RELAY_TRUSTED_PROXY_IPS` 接受逗号分隔的**精确 IP 地址**，只信任直接连接中继的代理。中继从可信代理读取 `CF-Connecting-IP` 或 `X-Forwarded-For` 来计算客户端限流；未信任时使用直接连接方 IP，多个用户可能共享同一限额。Caddy 与中继位于不同容器时，`127.0.0.1` 通常不是 Caddy 的容器 IP；应检查实际网络并在地址变化后更新配置。只有当代理可靠地清除或覆盖来自不可信客户端的转发头时才信任它，避免客户端伪造来源 IP。
 
+### 限制来源国家和地区
+
+默认不限制。仅允许中国大陆和美国出口 IP 时，在 VPS 的 `deploy/.env` 添加以下配置，重新部署中继。
+
+```dotenv
+TOKENFLY_RELAY_ALLOWED_COUNTRIES=CN,US
+```
+
+Cloudflare Workers 在 `deploy/cloudflare/wrangler.toml` 的 `[vars]` 下配置 `TOKENFLY_RELAY_ALLOWED_COUNTRIES = "CN,US"` 并重新部署。两端都支持以逗号或空格分隔的两字母代码，忽略大小写。删除此项或留空并重新部署即可取消限制。
+
+- **VPS** 需要通过 Cloudflare CDN 代理域名并开启 [IP Geolocation](https://developers.cloudflare.com/network/ip-geolocation/)，无需本地 GeoIP 库。默认 Caddy 用 TCP 对端地址覆盖 `X-Forwarded-For`。自定义反代也必须覆盖此头为单个真实对端 IP，并将反代地址列入可信代理。中继先验证上游属于 [Cloudflare 网络](https://www.cloudflare.com/ips/)，再读取 `CF-IPCountry` 和 `CF-Connecting-IP`。直连源站、转发链不明确或缺少必要标头时一律拒绝。Cloudflare 公网网段变更后需同步更新 `apps/relay/src/cloudflare/edge-ips.ts`。
+- **Cloudflare Tunnel** 直接连接中继时，用 `TOKENFLY_RELAY_CLOUDFLARED_IPS` 指定中继看到的 cloudflared 进程或容器的独占 IP，多地址用逗号分隔。中继仅按 TCP 对端匹配隧道，忽略转发头中的代理地址，仍要求有效的 `CF-IPCountry` 和 `CF-Connecting-IP`。请固定连接器地址，限制源站端口仅对内网开放，不要信任共享 NAT 网关。如果隧道先连接普通反代，需改为直接连接中继后再使用此设置。
+- **Workers** 直接使用 `request.cf.country`。在查询 D1 和访问 Durable Object 之前检查，不需要设置转发头。
+- **范围** 包含管理控制台、API、公开健康检查和 WebSocket 握手。来源未知或不在名单内返回 HTTP 403。Docker 的本机健康检查保留。启用前确认管理员、电脑、手机和外部监控所用出口均在名单中。已有连接和不经过中继的直连流量不受这项检查影响。
+
+也可在 [Cloudflare WAF 自定义规则](https://developers.cloudflare.com/waf/custom-rules/use-cases/allow-traffic-from-specific-countries/) 选择 Block，提前拦截其他地区的流量。把示例域名替换成实际中继域名，避免影响其他子域。
+
+```text
+(http.host eq "relay.example.com" and not ip.src.country in {"CN" "US"})
+```
+
 ### ICE 与 TURN
 
 管理员可在控制台配置 STUN 地址，以及自建 coturn 的共享密钥或静态 TURN 凭据。TURN 服务需另行部署；共享密钥仅用于中继签发短期凭据，不下发给设备。配置的共享密钥和静态密码以明文保存在中继数据库，备份时应一并保护。
@@ -97,6 +118,7 @@ Free 计划优化与注意事项：
 
 | 环境变量 | 作用 |
 | --- | --- |
+| `TOKENFLY_RELAY_ALLOWED_COUNTRIES` | 可选，允许的出口国家和地区代码，如 `CN,US`。VPS 需要 Cloudflare CDN |
 | `TOKENFLY_RELAY_HOST` / `TOKENFLY_RELAY_PORT` | 监听地址与端口；CLI 默认 `127.0.0.1:8789` |
 | `TOKENFLY_RELAY_PUBLIC_URL` | 公网 HTTPS 地址和 Host/Origin 校验基准 |
 | `TOKENFLY_RELAY_DATA_DIR` | 包含 `relay.sqlite` 的持久化目录；不设置则使用内存 |

@@ -1,3 +1,4 @@
+import { countryAllowed, parseAllowedCountries } from '../core/country-policy.ts';
 import {
   HEX_16,
   HEX_32,
@@ -73,9 +74,20 @@ async function ensureAdminBootstrapped(store: D1RelayStore, env: RelayWorkerEnv)
 }
 
 export default {
-  async fetch(request: Request, env: RelayWorkerEnv, ctx: CfExecutionContext): Promise<Response> {
+  async fetch(request: Request & { cf?: { country?: string | null } }, env: RelayWorkerEnv, ctx: CfExecutionContext): Promise<Response> {
     if (!env.TOKENFLY_RELAY_ADMIN_TOKEN || !HEX_32.test(env.TOKENFLY_RELAY_ADMIN_TOKEN)) {
       return jsonResponse(500, { error: 'Server misconfigured: TOKENFLY_RELAY_ADMIN_TOKEN must be 64 hex characters' });
+    }
+
+    // Only use edge metadata. Incoming headers are not a source of country information.
+    let allowedCountries;
+    try {
+      allowedCountries = parseAllowedCountries(env.TOKENFLY_RELAY_ALLOWED_COUNTRIES);
+    } catch {
+      return jsonResponse(500, { error: 'Invalid relay country configuration' });
+    }
+    if (allowedCountries && !countryAllowed(allowedCountries, request.cf?.country)) {
+      return jsonResponse(403, { error: 'Forbidden' });
     }
 
     const url = new URL(request.url);

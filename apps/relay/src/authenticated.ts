@@ -3,6 +3,8 @@ import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, 
 import { isIP } from 'node:net';
 import { performance } from 'node:perf_hooks';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
+import { countryAllowed, parseAllowedCountries } from './core/country-policy.ts';
+import { isCloudflareEdge } from './cloudflare/edge-ips.ts';
 import { RelayIdentityStore, type AccountRole, type RelayAccount, type RelayIceConfig } from './identity-store.ts';
 import { CONSOLE_CSS, CONSOLE_HTML, CONSOLE_ICON_SVG, CONSOLE_DARK_ICON_SVG, CONSOLE_JS } from './console-ui.ts';
 import {
@@ -59,6 +61,9 @@ export interface AuthenticatedRelayOptions {
   publicUrl?: string;
   allowedHosts?: readonly string[];
   trustedProxyIps?: readonly string[];
+  allowedCountries?: string;
+  /** Exact TCP peers running cloudflared, never a shared NAT gateway. */
+  cloudflaredIps?: readonly string[];
   apiRateLimitPerMin?: number;
   upgradeRateLimitPerMin?: number;
   maxFramesPer10s?: number;
@@ -98,7 +103,7 @@ function validRequest(
   request: IncomingMessage,
   allowedOrigin: string | undefined,
   allowedHosts: ReadonlySet<string> | undefined,
-  trustedProxyIps: ReadonlySet<string>,
+  resolvedIp: string | null,
 ): { ok: true; clientIp: string } | { ok: false } {
   const rawHost = request.headers.host ?? '';
   const host = (rawHost.startsWith('[') ? rawHost.slice(0, rawHost.indexOf(']') + 1) : rawHost.split(':')[0] ?? '').toLowerCase();
@@ -112,7 +117,6 @@ function validRequest(
     const sameLocalOrigin = !allowedOrigin && origin.toLowerCase() === `http://${rawHost.toLowerCase()}`;
     if (origin !== allowedOrigin && !sameLocalOrigin) return { ok: false };
   }
-  const resolvedIp = resolveClientIp(request, trustedProxyIps);
   if (resolvedIp === null) return { ok: false };
   if (!allowedHosts) {
     if (!LOOPBACK.has(request.socket.remoteAddress ?? '') || !host || !['127.0.0.1', 'localhost', '10.0.2.2'].includes(host)) {
@@ -174,11 +178,27 @@ function readForwardedIp(request: IncomingMessage): string | null {
   return normalizeIp(firstHop);
 }
 
-function resolveClientIp(request: IncomingMessage, trustedProxyIps: ReadonlySet<string>): string | null {
+function resolveClientIp(
+  request: IncomingMessage,
+  trustedProxyIps: ReadonlySet<string>,
+  cloudflaredIps: ReadonlySet<string>,
+  allowedCountries?: ReadonlySet<string>,
+): string | null {
   const peer = normalizeIp(request.socket.remoteAddress ?? '');
   if (peer === null) return null;
-  if (!trustedProxyIps.has(peer)) return peer;
-  return readForwardedIp(request) ?? peer;
+  const proxied = trustedProxyIps.has(peer);
+  if (!allowedCountries) return proxied ? readForwardedIp(request) ?? peer : peer;
+
+  // The trusted reverse proxy must replace X-Forwarded-For with its TCP peer.
+  // A forwarded chain, a missing address or a direct origin request is not a CDN hop.
+  const forwarded = request.headers['x-forwarded-for'];
+  const edge = proxied ? normalizeIp(typeof forwarded === 'string' ? forwarded.trim() : '') : peer;
+  // A Tunnel connector is itself the trusted peer. Its forwarded address is the visitor.
+  if (!cloudflaredIps.has(peer) && (!edge || !isCloudflareEdge(edge))) return null;
+  const country = request.headers['cf-ipcountry'];
+  if (typeof country !== 'string' || !countryAllowed(allowedCountries, country)) return null;
+  const visitor = request.headers['cf-connecting-ip'];
+  return typeof visitor === 'string' ? normalizeIp(visitor.trim()) : null;
 }
 
 function json(response: ServerResponse, status: number, body: unknown): void {
@@ -314,6 +334,12 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const allowedHosts = explicitHosts.length > 0 ? new Set(explicitHosts) : undefined;
   const trustedProxyIps = normalizeTrustedProxyIps(options.trustedProxyIps);
   const clock = options.clock ?? { wall: () => Date.now(), monotonic: () => performance.now() };
+  const allowedCountries = parseAllowedCountries(options.allowedCountries);
+  const cloudflaredIps = normalizeTrustedProxyIps(options.cloudflaredIps);
+  function allowedClientIp(request: IncomingMessage): string | null {
+    return resolveClientIp(request, trustedProxyIps, cloudflaredIps, allowedCountries);
+  }
+
   const identities = new RelayIdentityStore(options.dataDir, {
     configKey: options.configKey,
     requireEncryptedTurnSecrets: Boolean(allowedHosts),
@@ -479,10 +505,16 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   const server = createServer(async (request, response) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     if (request.method === 'GET' && (url.pathname === '/health' || url.pathname === '/healthz' || url.pathname === '/ready')) {
+      const peer = normalizeIp(request.socket.remoteAddress ?? '');
+      const localProbe = peer && LOOPBACK.has(peer) && !trustedProxyIps.has(peer) && !cloudflaredIps.has(peer);
+      if (allowedCountries && !localProbe && !allowedClientIp(request)) {
+        json(response, 403, { error: 'Forbidden' });
+        return;
+      }
       json(response, 200, { status: 'ok' });
       return;
     }
-    const validation = validRequest(request, allowedOrigin, allowedHosts, trustedProxyIps);
+    const validation = validRequest(request, allowedOrigin, allowedHosts, allowedClientIp(request));
     if (!validation.ok) { json(response, 403, { error: 'Forbidden' }); return; }
     if (!allowRate(`api:${validation.clientIp}`, apiRateLimitPerMin)) {
       response.setHeader('retry-after', '60');
@@ -876,7 +908,7 @@ export function createAuthenticatedDevelopmentRelay(options: AuthenticatedRelayO
   server.on('upgrade', (request, socket, head) => {
     socket.on('error', () => socket.destroy());
     const deny = (status: number, label: string) => socket.end(`HTTP/1.1 ${status} ${label}\r\nConnection: close\r\n\r\n`);
-    const validation = validRequest(request, allowedOrigin, allowedHosts, trustedProxyIps);
+    const validation = validRequest(request, allowedOrigin, allowedHosts, allowedClientIp(request));
     if (!validation.ok) { deny(403, 'Forbidden'); return; }
     if (!allowRate(`ws:${validation.clientIp}`, upgradeRateLimitPerMin)) { deny(429, 'Too Many Requests'); return; }
     const reqUrl = request.url ?? '';
