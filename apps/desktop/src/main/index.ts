@@ -39,7 +39,7 @@ function resolveAppIconPath(mode: Variant = 'light'): string | undefined {
 }
 
 function createTrayIcon() {
-  const iconPath = resolveAppIconPath(nativeTheme.shouldUseDarkColors ? 'dark' : 'light');
+  const iconPath = resolveAppIconPath('light');
   if (iconPath && process.platform !== 'darwin') {
     return nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
   }
@@ -167,7 +167,10 @@ function toggleKeepAwake(force?: boolean): boolean {
 function createMainWindow(): void {
   const isMac = process.platform === 'darwin';
   const mode = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
-  const appIconPath = resolveAppIconPath(mode);
+  const appIconPath = resolveAppIconPath('light');
+  if (isMac && appIconPath) {
+    app.dock?.setIcon(appIconPath);
+  }
   const { surface, ink } = palettes[mode];
   mainWindow = new BrowserWindow({
     width: 1280,
@@ -219,12 +222,8 @@ function registerIpcHandlers(): void {
     if (!mainWindow || event.sender !== mainWindow.webContents || (mode !== 'light' && mode !== 'dark')) return;
     const { surface, ink } = palettes[mode];
     mainWindow.setBackgroundColor(surface);
-    const path = resolveAppIconPath(mode);
-    if (process.platform === 'darwin') {
-      if (path) app.dock?.setIcon(path);
-    } else {
+    if (process.platform !== 'darwin') {
       mainWindow.setTitleBarOverlay({ color: surface, symbolColor: ink });
-      if (path) mainWindow.setIcon(path);
     }
   });
 

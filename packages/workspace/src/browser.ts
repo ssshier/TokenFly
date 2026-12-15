@@ -129,7 +129,7 @@ export class WorkspaceBrowser {
     const directory = await opendir(target);
     const entries: WorkspaceEntry[] = [];
     for await (const entry of directory) {
-      if (entry.name === '.git' || (path === '.tokenfly-uploads' && entry.name.endsWith('.part'))) continue;
+      if (entry.name === '.git' || entry.name.endsWith('.part')) continue;
       if (entries.length >= 5000) throw new Error('Directory is too large to display');
       entries.push({
         name: entry.name,

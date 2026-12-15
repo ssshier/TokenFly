@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { realpathSync, statSync } from 'node:fs';
-import { Uploads, cleanFileName, rasterMime, readMedia, type MediaAttachment } from '../media.ts';
+import { mkdirSync, realpathSync, rmSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { Uploads, cleanFileName, defaultUploadsRoot, rasterMime, readMedia, type MediaAttachment } from '../media.ts';
 import { SkillCatalog, type AgentSkill } from '../agent-skills.ts';
 import { getAgentAdapter } from '../adapters/index.ts';
 import { AcpClient, type PermissionRequest } from '../../../acp-client/src/client.ts';
@@ -73,6 +74,7 @@ type LiveSession = {
 /** Session projection with incremental encrypted persistence and paged history loading. */
 export class SessionManager {
   readonly workspace: string;
+  readonly uploadsDir: string;
   private readonly registeredWorkspaces = new Set<string>();
   private readonly sessions = new Map<string, LiveSession>();
   private readonly creations = new Map<string, { agent: AgentKind; workspace: string; result: Promise<SessionView> }>();
@@ -103,6 +105,9 @@ export class SessionManager {
     for (const extra of options.workspaces ?? []) {
       this.registerWorkspaceInternal(extra);
     }
+    const rawUploadsDir = expandWorkspaceInputPath(options.uploadsDir ?? defaultUploadsRoot());
+    mkdirSync(rawUploadsDir, { recursive: true, mode: 0o700 });
+    this.uploadsDir = realpathSync(rawUploadsDir);
     this.rawEnv = options.env ?? process.env;
     this.commandOverrides = options.commands ?? {};
     this.maxSessions = options.maxSessions ?? 2;
@@ -494,6 +499,7 @@ export class SessionManager {
     } catch {
       this.storageFailed = true;
     }
+    try { rmSync(join(this.uploadsDir, id), { recursive: true, force: true }); } catch { /* ignore */ }
     for (const listener of this.listeners) {
       try { listener({ sessionId: id, revision: live.view.revision + 1, status: 'failed' }); } catch { /* ignore */ }
     }
@@ -775,7 +781,7 @@ export class SessionManager {
       if (replay && replay.timeline.length > 0) {
         for (const old of session.view.timeline) {
           if (!old.attachments?.length || old.kind !== 'user') continue;
-          const match = replay.timeline.find((item) => item.kind === 'user' && !item.attachments?.length && old.attachments!.every((a) => item.text.includes(a.relativePath)));
+          const match = replay.timeline.find((item) => item.kind === 'user' && !item.attachments?.length && old.attachments!.every((a) => item.text.includes(a.relativePath) || item.text.includes(a.relativePath.replaceAll('/', sep))));
           if (match) {
             match.attachments = old.attachments;
             match.text = old.text;
@@ -823,7 +829,7 @@ export class SessionManager {
       const id = String(p.uploadId);
       switch (method) {
         case 'workspace.upload.open':
-          return this.uploads.open(workspace, sessionId, owner, p.name as string, p.mimeType as string, p.size as number, p.resumeKey);
+          return this.uploads.open(this.uploadsDir, sessionId, owner, p.name as string, p.mimeType as string, p.size as number, p.resumeKey);
         case 'workspace.upload.chunk': {
           if (typeof p.dataBase64 !== 'string' || p.dataBase64.length > 700_000) throw new Error('Invalid chunk');
           const chunk = Buffer.from(p.dataBase64, 'base64');
@@ -841,7 +847,7 @@ export class SessionManager {
     if (p.attachmentId !== undefined || method === 'session.attachment') {
       const attachment = session?.timeline.flatMap((item) => item.attachments ?? []).find((item) => item.id === p.attachmentId);
       if (!attachment) throw new Error('Unknown session attachment');
-      return readMedia(workspace, method, p, attachment);
+      return readMedia(this.uploadsDir, method, p, attachment);
     }
     return readMedia(workspace, method, p);
   }
@@ -855,7 +861,7 @@ export class SessionManager {
 
     const normalizedAttachments = attachments.map((att) => {
       if (att && typeof att === 'object' && 'uploadId' in att) {
-        const { bytes, ...saved } = this.uploads.staged(att.uploadId, id, owner, session.view.workspace);
+        const { bytes, ...saved } = this.uploads.staged(att.uploadId, id, owner, this.uploadsDir);
         return { name: saved.name, mimeType: saved.mimeType, bytes, saved };
       }
       if (!att || typeof att.name !== 'string' || typeof att.mimeType !== 'string' || typeof att.dataBase64 !== 'string') {
@@ -900,9 +906,10 @@ export class SessionManager {
     if (normalizedAttachments.length > 0) {
       this.resolveWorkspace(session.view.workspace);
       for (const att of normalizedAttachments) {
-        const file = att.saved ?? this.uploads.save(session.view.workspace, att.name, att.mimeType, att.bytes, 'upload');
+        const file = att.saved ?? this.uploads.save(this.uploadsDir, id, att.name, att.mimeType, att.bytes, 'upload');
         media.push(file);
-        stagedSummaries.push(`${att.name} -> ${file.relativePath} (${att.mimeType}, ${file.size} bytes)`);
+        const storedPath = join(this.uploadsDir, file.relativePath);
+        stagedSummaries.push(`${att.name} -> ${storedPath} (${att.mimeType}, ${file.size} bytes)`);
         const mimeType = rasterMime(att.bytes);
         if (session.acceptsImages !== false && att.mimeType.startsWith('image/') && mimeType) {
           promptBlocks.push({ type: 'image', mimeType, data: att.bytes.toString('base64') });
@@ -910,7 +917,7 @@ export class SessionManager {
       }
       promptBlocks.push({
         type: 'text',
-        text: `已附带上传文件（保存在工作区）：\n${stagedSummaries.map((line) => `- ${line}`).join('\n')}`,
+        text: `已附带上传文件：\n${stagedSummaries.map((line) => `- ${line}`).join('\n')}`,
       });
     }
 
@@ -1374,8 +1381,8 @@ export class SessionManager {
       ?? session.view.timeline.flatMap((item) => item.attachments ?? []).find((file) => file.sha256 === sha256)
       ?? session.replay?.timeline.flatMap((item) => item.attachments ?? []).find((file) => file.sha256 === sha256);
     if (existing) return existing;
-    const workspace = this.resolveWorkspace((session.replay ?? session.view).workspace);
-    return this.uploads.save(workspace, 'image.' + mimeType.slice(6), mimeType, bytes, kind === 'user' ? 'upload' : 'agent');
+    const targetSessionId = (session.replay ?? session.view).id;
+    return this.uploads.save(this.uploadsDir, targetSessionId, 'image.' + mimeType.slice(6), mimeType, bytes, kind === 'user' ? 'upload' : 'agent');
   }
 
   private flushReplayPending(session: LiveSession): void {
@@ -1388,7 +1395,7 @@ export class SessionManager {
 
     if (pending.kind === 'user') {
       const matchedOld = session.view.timeline.find(
-        (old) => old.kind === 'user' && old.attachments?.length && old.attachments.every((file) => strippedText.includes(file.relativePath)),
+        (old) => old.kind === 'user' && old.attachments?.length && old.attachments.every((file) => strippedText.includes(file.relativePath) || strippedText.includes(file.relativePath.replaceAll('/', sep))),
       );
       if (matchedOld) {
         this.appendView(replay, 'user', matchedOld.text, changed, false, undefined, { attachments: matchedOld.attachments });
@@ -1469,7 +1476,7 @@ export class SessionManager {
             typeof block.mimeType !== 'string' || !/^image\/(png|jpeg|webp|gif)$/.test(block.mimeType)) throw new Error();
         const bytes = Buffer.from(block.data, 'base64');
         if (bytes.length > 8 * 1024 * 1024 || rasterMime(bytes) !== block.mimeType) throw new Error();
-        const file = this.uploads.save(this.resolveWorkspace(view.workspace), 'image.' + block.mimeType.slice(6), block.mimeType, bytes, 'agent');
+        const file = this.uploads.save(this.uploadsDir, view.id, 'image.' + block.mimeType.slice(6), block.mimeType, bytes, 'agent');
         this.appendView(view, 'assistant', '[附件: ' + file.name + ']', changed, false, session, { attachments: [file] });
       } catch {
         this.appendView(view, 'notice', 'Image unavailable', changed);
@@ -1576,6 +1583,7 @@ export class SessionManager {
         this.sessions.delete(id);
         this.tombstones.set(id, current);
         try { this.store?.remove(id, { tombstone: true, deletedAt: current }); } catch { this.storageFailed = true; }
+        try { rmSync(join(this.uploadsDir, id), { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
     for (const [id, deletedAt] of this.tombstones) {

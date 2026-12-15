@@ -117,6 +117,8 @@ export async function runDoctor(options: {
       });
     } else if (existsSync(resolved.primaryWorkspace) && statSync(resolved.primaryWorkspace).isDirectory()) {
       checks.push({ name: 'workspace', status: 'ok', detail: resolved.primaryWorkspace });
+    } else if (resolved.usingDefaultWorkspace) {
+      checks.push({ name: 'workspace', status: 'ok', detail: `${resolved.primaryWorkspace} (will create on first start)` });
     } else {
       checks.push({ name: 'workspace', status: 'fail', detail: `not a valid directory: ${resolved.primaryWorkspace}` });
     }

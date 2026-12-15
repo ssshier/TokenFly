@@ -97,15 +97,10 @@ export class TokenFlyCoreManager {
 
     const entryPath = resolveCoreEntryPath();
     const defaultDataDir = join(homedir(), '.tokenfly');
+    const defaultWorkspace = join(defaultDataDir, 'workspace', 'projects', 'default');
     const dataDir = process.env.TOKENFLY_DATA_DIR?.trim() || defaultDataDir;
-    const configPath = process.env.TOKENFLY_CONFIG?.trim() || join(defaultDataDir, 'config.toml');
     const runtime = resolveNodeRuntime();
     const args = [entryPath, 'start', '--port', '0', '--json-ready', '--no-interactive'];
-
-    // Ensure first-time desktop launch works seamlessly even before `tokenfly init`.
-    if (!existsSync(configPath)) {
-      args.push('--workspace', homedir());
-    }
 
     const storageKey = resolveSafeStorageKey(dataDir);
     if (!this.loginShellPathPromise) {
@@ -177,7 +172,7 @@ export class TokenFlyCoreManager {
                   port: parsed.port,
                   token: parsed.token,
                   platform: parsed.platform ?? process.platform,
-                  workspace: parsed.workspace ?? homedir(),
+                  workspace: parsed.workspace ?? defaultWorkspace,
                   workspaces: Array.isArray(parsed.workspaces) ? parsed.workspaces : [],
                   dataDir: parsed.dataDir ?? null,
                   relayEnabled: parsed.relayEnabled === true,

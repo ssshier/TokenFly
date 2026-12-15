@@ -9,6 +9,7 @@ import { parseToml, type TomlTable, type TomlValue } from './toml.ts';
 export const DEFAULT_PORT = 8787;
 export const DEFAULT_MAX_SESSIONS = 8;
 export const CONFIG_FILE_NAME = 'config.toml';
+export const DEFAULT_WORKSPACE_DISPLAY = '~/.tokenfly/workspace/projects/default';
 export const STORAGE_KEY_FILE_NAME = 'storage.key';
 export const RELAY_CREDENTIALS_FILE_NAME = 'relay-credentials.json';
 export const RELAY_CREDENTIALS_ENC_FILE_NAME = 'relay-credentials.enc';
@@ -53,6 +54,7 @@ export interface ResolvedTokenFlyConfig {
   configPath: string;
   configLoaded: boolean;
   primaryWorkspace: string;
+  usingDefaultWorkspace: boolean;
   extraWorkspaces: string[];
   port: number;
   maxSessions: number;
@@ -148,8 +150,12 @@ export function getDefaultConfigPath(platform: PlatformAdapter = currentPlatform
   return join(platform.getDefaultDataDir(homeDir), CONFIG_FILE_NAME);
 }
 
+export function getDefaultWorkspacePath(platform: PlatformAdapter = currentPlatform, homeDir?: string): string {
+  return join(platform.getDefaultDataDir(homeDir), 'workspace', 'projects', 'default');
+}
+
 export function renderDefaultConfigToml(options: { workspace?: string } = {}): string {
-  const escapedWorkspace = (options.workspace ?? '~/projects').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  const escapedWorkspace = (options.workspace ?? DEFAULT_WORKSPACE_DISPLAY).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
   return [
     '# TokenFly Configuration (~/.tokenfly/config.toml)',
     '# Precedence: CLI flags > Environment variables > config.toml > Built-in defaults',
@@ -211,6 +217,9 @@ export function initTokenFlyConfigFile(options: {
     throw new Error(`Config file already exists: ${targetPath} (pass --force to overwrite)`);
   }
   mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 });
+  if (!options.workspace) {
+    mkdirSync(getDefaultWorkspacePath(platform, options.homeDir), { recursive: true, mode: 0o700 });
+  }
   const fd = openSync(targetPath, 'w', 0o600);
   try {
     writeFileSync(fd, renderDefaultConfigToml({ workspace: options.workspace }), 'utf8');
@@ -295,10 +304,11 @@ export function resolveTokenFlyConfig(options: {
   }
 
   const cliWorkspaces = cliArgList(argv, '--workspace');
-  const primaryWorkspaceRaw = cliWorkspaces[0] ?? fileConfig.workspace;
-  if (!primaryWorkspaceRaw && options.requireWorkspace !== false) {
-    throw new Error(`Workspace is required. Pass --workspace <dir> or configure it in ${configPath}`);
-  }
+  const explicitWorkspaceRaw = cliWorkspaces[0] ?? fileConfig.workspace;
+  const usingDefaultWorkspace = !explicitWorkspaceRaw;
+  const primaryWorkspace = explicitWorkspaceRaw
+    ? expandWorkspaceInputPath(explicitWorkspaceRaw)
+    : getDefaultWorkspacePath(platform, options.homeDir);
 
   const extraWorkspacesRaw = [
     ...(fileConfig.workspaces ?? []),
@@ -354,7 +364,8 @@ export function resolveTokenFlyConfig(options: {
   return {
     configPath,
     configLoaded,
-    primaryWorkspace: primaryWorkspaceRaw ? expandWorkspaceInputPath(primaryWorkspaceRaw) : '',
+    primaryWorkspace,
+    usingDefaultWorkspace,
     extraWorkspaces: extraWorkspacesRaw.map((dir) => expandWorkspaceInputPath(dir)),
     port,
     maxSessions,

@@ -21,9 +21,10 @@ const themes = Object.entries(palettes).map(([mode, p]) => {
   const directory = new URL('res/values' + (mode === 'dark' ? '-night/' : '/'), android);
   mkdirSync(directory, { recursive: true });
   writeFileSync(new URL('icon_colors.xml', directory), `<resources>
-    <color name="launcher_background">${p.surface}</color>
-    <color name="launcher_accent">${p.accent}</color>
-    <color name="launcher_skill">${p.skill}</color>
+    <color name="window_background">${p.surface}</color>
+    <color name="launcher_background">${palettes.light.surface}</color>
+    <color name="launcher_accent">${palettes.light.accent}</color>
+    <color name="launcher_skill">${palettes.light.skill}</color>
 </resources>
 `);
   return `internal val ${mode === 'dark' ? 'Dark' : 'Light'}TokenFlyColors = TokenFlyColors(

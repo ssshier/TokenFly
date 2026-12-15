@@ -179,6 +179,13 @@ internal class SessionPinStore(private val preferences: SharedPreferences) {
         preferences.edit().putString("transport_policy", policy.key).apply()
     }
 
+    fun themeMode(): ThemeMode =
+        ThemeMode.fromKey(preferences.getString("theme_mode", null))
+
+    fun saveThemeMode(mode: ThemeMode) {
+        preferences.edit().putString("theme_mode", mode.key).apply()
+    }
+
     fun clearScope(scope: String) {
         preferences.edit().remove("pins:$scope").apply()
     }

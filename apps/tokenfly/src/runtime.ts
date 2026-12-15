@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -18,6 +19,7 @@ import { cleanupWebRtc, mintIceServers, parseIceEnv, parseIceServers } from '../
 import QRCode from 'qrcode';
 import {
   clearSavedRelayCredentials,
+  getDefaultWorkspacePath,
   loadOrCreateStorageKey,
   loadSavedRelayCredentials,
   saveRelayCredentials,
@@ -90,10 +92,14 @@ export async function startTokenFlyCore(
   });
   daemonIdentity.keyPair.secretKey.fill(0);
 
+  if (config.usingDefaultWorkspace || config.primaryWorkspace === getDefaultWorkspacePath(platform)) {
+    mkdirSync(config.primaryWorkspace, { recursive: true, mode: 0o700 });
+  }
   const token = randomBytes(32).toString('hex');
   const manager = new SessionManager({
     workspace: config.primaryWorkspace,
     workspaces: config.extraWorkspaces,
+    uploadsDir: config.dataDir ? join(config.dataDir, 'uploads') : undefined,
     maxSessions: config.maxSessions,
     autoParkIdle: true,
     store,

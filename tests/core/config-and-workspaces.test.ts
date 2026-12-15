@@ -11,6 +11,7 @@ import { parseRemoteRequest } from '../../packages/protocol/src/remote-rpc.ts';
 test('supports registered multi-workspace selection and runtime model/thinking config options', async (t) => {
   const wsA = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-wsa-')));
   const wsB = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-wsb-')));
+  const uploadsRoot = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-uploads-')));
   const unregistered = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-unreg-')));
   writeFileSync(join(wsA, 'a.txt'), 'from A');
   writeFileSync(join(wsB, 'b.txt'), 'from B');
@@ -18,6 +19,7 @@ test('supports registered multi-workspace selection and runtime model/thinking c
   const manager = new SessionManager({
     workspace: wsA,
     workspaces: [wsB],
+    uploadsDir: uploadsRoot,
     maxSessions: 3,
     commands: {
       codex: { command: process.execPath, args: [fixture] },
@@ -29,6 +31,7 @@ test('supports registered multi-workspace selection and runtime model/thinking c
     manager.close();
     rmSync(wsA, { recursive: true, force: true });
     rmSync(wsB, { recursive: true, force: true });
+    rmSync(uploadsRoot, { recursive: true, force: true });
     rmSync(unregistered, { recursive: true, force: true });
   });
 
@@ -134,7 +137,7 @@ test('supports registered multi-workspace selection and runtime model/thinking c
     await new Promise((r) => setTimeout(r, 25));
   }
 
-  // Stage phone attachments (image + file) into workspace .tokenfly-uploads and record in timeline.
+  // Stage phone attachments (image + file) into uploadsDir/<sessionId> without polluting wsB.
   const pngBytes = Buffer.from('fake-png-binary');
   const docBytes = Buffer.from('hello from android upload');
   const attPrompt = await call('turns.prompt', {
@@ -147,16 +150,17 @@ test('supports registered multi-workspace selection and runtime model/thinking c
     ],
   });
   assert.equal(attPrompt.ok, true);
-  const uploadsDir = join(wsB, '.tokenfly-uploads');
-  assert.equal(existsSync(uploadsDir), true);
-  const uploadedFiles = readdirSync(uploadsDir);
+  assert.equal(existsSync(join(wsB, '.tokenfly-uploads')), false);
+  const sessionUploadsDir = join(uploadsRoot, session.id);
+  assert.equal(existsSync(sessionUploadsDir), true);
+  const uploadedFiles = readdirSync(sessionUploadsDir);
   assert.equal(uploadedFiles.length, 2);
   const pngUploaded = uploadedFiles.find((name) => name.endsWith('screen.png'));
   const txtUploaded = uploadedFiles.find((name) => name.endsWith('note.txt'));
   assert.ok(pngUploaded);
   assert.ok(txtUploaded);
-  assert.deepEqual(readFileSync(join(uploadsDir, pngUploaded)), pngBytes);
-  assert.deepEqual(readFileSync(join(uploadsDir, txtUploaded)), docBytes);
+  assert.deepEqual(readFileSync(join(sessionUploadsDir, pngUploaded)), pngBytes);
+  assert.deepEqual(readFileSync(join(sessionUploadsDir, txtUploaded)), docBytes);
 
   const afterAttSnap = await call('sessions.get', { sessionId: session.id });
   const timeline = (afterAttSnap.result as { session: { timeline: Array<{ kind: string; text: string }> } }).session.timeline;

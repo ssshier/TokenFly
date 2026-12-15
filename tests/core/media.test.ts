@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -53,7 +53,8 @@ test('media reads reject traversal, symlinks, spoofed types and stale versions',
 test('uploads bind device and session, validate offset, digest and cleanup', t => {
   const uploads = new Uploads();
   const root = scratch(t);
-  const dir = join(root, '.tokenfly-uploads');
+  const dir = join(root, 's');
+  assert.throws(() => uploads.open(root, '../escape', 'remote', 'a.txt', 'text/plain', 4), /Invalid session ID/);
   const resume = () => uploads.open(root, 's', 'remote', '文件.txt', 'text/plain', 4, 'op_file_01');
   const { uploadId: id } = resume();
   const part = Buffer.from('test');
@@ -71,14 +72,15 @@ test('uploads bind device and session, validate offset, digest and cleanup', t =
   assert.throws(() => uploads.commit(id, 's', 'remote', 'upload', 'bad'), /checksum/);
   uploads.abort(id, 's', 'remote');
   assert.deepEqual(readdirSync(dir), []);
-  const a = uploads.save(root, '文件.txt', 'text/plain', part, 'upload');
-  const b = uploads.save(root, '文件.txt', 'text/plain', part, 'upload');
+  const a = uploads.save(root, 's', '文件.txt', 'text/plain', part, 'upload');
+  const b = uploads.save(root, 's', '文件.txt', 'text/plain', part, 'upload');
+  assert.ok(a.relativePath.startsWith('s/'));
   assert.notEqual(a.relativePath, b.relativePath);
   assert.equal(a.sha256, b.sha256);
   const outside = scratch(t);
   const linked = scratch(t);
-  symlinkSync(outside, join(linked, '.tokenfly-uploads'), process.platform === 'win32' ? 'junction' : 'dir');
-  assert.throws(() => uploads.save(linked, 'bad.txt', 'text/plain', part, 'upload'));
+  symlinkSync(outside, join(linked, 's'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => uploads.save(linked, 's', 'bad.txt', 'text/plain', part, 'upload'));
   assert.deepEqual(readdirSync(outside), []);
   uploads.close();
 });
@@ -88,7 +90,8 @@ test('large images retain original bytes, echo a bounded ACP image and survive e
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'tf-data-')));
   const key = randomBytes(32);
   const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
-  const create = () => new SessionManager({ workspace: root, store: new EncryptedStore(data, key),
+  const uploadsDir = join(data, 'uploads');
+  const create = () => new SessionManager({ workspace: root, uploadsDir, store: new EncryptedStore(data, key),
     commands: { codex: { command: process.execPath, args: [fixture] } } });
   let manager = create();
   t.after(() => closeAndRemove(manager, data, root));
@@ -108,6 +111,8 @@ test('large images retain original bytes, echo a bounded ACP image and survive e
   await manager.media('workspace.upload.commit', { ...params, sha256 });
   manager.prompt(id, 'media_echo_test', 'media-echo', [{ uploadId: plan.uploadId }]);
   for (let n = 0; n < 100 && manager.get(id).status !== 'idle'; n++) await delay(30);
+  assert.equal(existsSync(join(root, '.tokenfly-uploads')), false);
+  assert.ok(readdirSync(join(uploadsDir, id)).length >= 2);
   const timeline = manager.get(id).timeline;
   assert.equal(timeline[0].attachments?.[0].sha256, sha256);
   const reply = timeline.find(i => i.kind === 'assistant')?.attachments?.[0];
@@ -127,9 +132,11 @@ test('resume parses large inline base64 data-URI images before 64KB chunking and
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'tf-data-')));
   const key = randomBytes(32);
   const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
+  const uploadsDir = join(data, 'uploads');
   const replayFile = join(data, 'replay.json');
   const create = () => new SessionManager({
     workspace: root,
+    uploadsDir,
     store: new EncryptedStore(data, key),
     commands: { codex: { command: process.execPath, args: [fixture, 'replay-file', replayFile] } },
   });
@@ -155,7 +162,8 @@ test('resume parses large inline base64 data-URI images before 64KB chunking and
   const before = manager.get(id);
   const originalAttachment = before.timeline[0]?.attachments?.[0];
   assert.ok(originalAttachment);
-  const uploadsBefore = readdirSync(join(root, '.tokenfly-uploads'));
+  assert.equal(existsSync(join(root, '.tokenfly-uploads')), false);
+  const uploadsBefore = readdirSync(join(uploadsDir, id));
 
   // Simulate Codex ACP session/load replaying the image as inline markdown data-URI text + upload summary.
   writeFileSync(replayFile, JSON.stringify([
@@ -163,7 +171,7 @@ test('resume parses large inline base64 data-URI images before 64KB chunking and
       sessionUpdate: 'user_message_chunk',
       content: {
         type: 'text',
-        text: `请看这张截图\n[@image](data:image/jpeg;base64,${base64})\n已附带上传文件（保存在工作区）：\n- 1000005498.jpg -> ${originalAttachment.relativePath} (image/jpeg, ${originalAttachment.size} bytes)`,
+        text: `请看这张截图\n[@image](data:image/jpeg;base64,${base64})\n已附带上传文件：\n- 1000005498.jpg -> ${join(uploadsDir, originalAttachment.relativePath)} (image/jpeg, ${originalAttachment.size} bytes)`,
       },
     },
     {
@@ -185,7 +193,7 @@ test('resume parses large inline base64 data-URI images before 64KB chunking and
   assert.equal(userItems[0].attachments?.[0].relativePath, originalAttachment.relativePath);
   assert.ok(resumed.timeline.every(item => !item.text.includes('data:image/') && item.text.length < 1024));
   // Existing attachment must be reused without writing duplicate files to disk.
-  assert.deepEqual(readdirSync(join(root, '.tokenfly-uploads')), uploadsBefore);
+  assert.deepEqual(readdirSync(join(uploadsDir, id)), uploadsBefore);
   // Timed turn notice is preserved because replay matches local timeline.
   assert.ok(resumed.timeline.some(item => item.code === 'turn.end' && item.params?.durationMs));
 });
@@ -195,9 +203,11 @@ test('resume and importNativeSession deduplicate multiple inline images by sha25
   const data = realpathSync(mkdtempSync(join(tmpdir(), 'tf-data-')));
   const key = randomBytes(32);
   const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
+  const uploadsDir = join(data, 'uploads');
   const replayFile = join(data, 'replay-multi.json');
   const create = () => new SessionManager({
     workspace: root,
+    uploadsDir,
     store: new EncryptedStore(data, key),
     commands: { codex: { command: process.execPath, args: [fixture, 'replay-file', replayFile] } },
   });
@@ -215,7 +225,8 @@ test('resume and importNativeSession deduplicate multiple inline images by sha25
     { name: 'second.png', mimeType: 'image/png', dataBase64: img2.toString('base64') },
   ]);
   for (let n = 0; n < 100 && manager.get(id).status !== 'idle'; n++) await delay(30);
-  const uploadsBefore = readdirSync(join(root, '.tokenfly-uploads'));
+  assert.equal(existsSync(join(root, '.tokenfly-uploads')), false);
+  const uploadsBefore = readdirSync(join(uploadsDir, id));
 
   // Replay without upload paths AND with a duplicate of img1 to verify sha256 matching & deduplication.
   writeFileSync(replayFile, JSON.stringify([
@@ -240,7 +251,7 @@ test('resume and importNativeSession deduplicate multiple inline images by sha25
   assert.deepEqual(userItems[0].attachments?.map(a => a.sha256), [sha1, sha2]);
   assert.deepEqual(userItems[0].attachments?.map(a => a.name), ['first.jpg', 'second.png']);
   assert.ok(!userItems[0].text.includes('data:image/'));
-  assert.deepEqual(readdirSync(join(root, '.tokenfly-uploads')), uploadsBefore);
+  assert.deepEqual(readdirSync(join(uploadsDir, id)), uploadsBefore);
 
   // Also verify importNativeSession parses inline images cleanly without base64 leakage.
   const imported = await manager.importNativeSession({

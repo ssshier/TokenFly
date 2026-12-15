@@ -102,6 +102,7 @@ internal class TokenFlyViewModel(
         application, E2eeKeyStore(application), SessionPinStore(application), SessionCacheStore(application), RelayIdentity(),
     )
     private val mutableState = MutableStateFlow(AppState(
+        themeMode = pinStore.themeMode(),
         localDeviceId = runCatching { keyStore.peekOrCreateClientId() }.getOrDefault(""),
         pinnedDevices = runCatching { keyStore.loadPinnedDevices() }.getOrDefault(emptyList()),
         deviceAliases = pinStore.loadDeviceAliases(),
@@ -362,10 +363,12 @@ internal class TokenFlyViewModel(
     }
 
     fun clearAllLocalData() {
+        val savedThemeMode = state.value.themeMode
         disconnect()
         mediaCache.clear(null)
         ignoreErrors { sessionCache.clearAll() }
         pinStore.clearAll()
+        pinStore.saveThemeMode(savedThemeMode)
         ignoreErrors { keyStore.clearAll() }
         val freshClientId = runCatching { keyStore.peekOrCreateClientId() }.getOrDefault("")
         mutableState.update { current ->
@@ -454,6 +457,7 @@ internal class TokenFlyViewModel(
     }
 
     fun setThemeMode(mode: ThemeMode) {
+        pinStore.saveThemeMode(mode)
         mutableState.update { it.copy(themeMode = mode) }
     }
 

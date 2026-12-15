@@ -10,6 +10,7 @@ import {
   clearSavedRelayCredentials,
   cliArgValue,
   getDefaultConfigPath,
+  getDefaultWorkspacePath,
   initTokenFlyConfigFile,
   loadOrCreateStorageKey,
   loadSavedRelayCredentials,
@@ -24,6 +25,7 @@ import { startTokenFlyCore } from './runtime.ts';
 function printUsage(): void {
   const defaultConfig = getDefaultConfigPath(currentPlatform);
   const defaultDataDir = currentPlatform.getDefaultDataDir();
+  const defaultWorkspace = getDefaultWorkspacePath(currentPlatform);
   console.log(`tokenfly v${TOKENFLY_VERSION} — TokenFly Execution Core CLI
 
 Usage:
@@ -38,7 +40,7 @@ Usage:
 
 Start Options:
   --config <path>             Path to config.toml (default: ${defaultConfig})
-  --workspace <dir>           Primary workspace (repeatable for extra workspaces)
+  --workspace <dir>           Primary workspace (default: ${defaultWorkspace}; repeatable)
   --workspaces <d1,d2>        Comma-separated extra workspaces
   --port <0-65535>            Local loopback API port (default: 8787; 0 = auto)
   --max-sessions <1-32>       Max concurrent live sessions (default: 8)
@@ -83,7 +85,7 @@ if (firstArg === 'init' || rawArgs.includes('--init-config')) {
   try {
     const writtenPath = initTokenFlyConfigFile({
       configPath: cliArgValue(rawArgs, '--config'),
-      workspace: cliArgValue(rawArgs, '--workspace') ?? process.cwd(),
+      workspace: cliArgValue(rawArgs, '--workspace'),
       force: rawArgs.includes('--force'),
       platform: currentPlatform,
     });

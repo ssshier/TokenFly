@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  DEFAULT_WORKSPACE_DISPLAY,
+  getDefaultWorkspacePath,
   initTokenFlyConfigFile,
   loadOrCreateStorageKey,
   parseTokenFlyConfigToml,
@@ -150,6 +152,43 @@ test('runDoctor reports platform, storage, and workspace checks', async () => {
     assert.equal(report.checks.find((c) => c.name === 'config')?.status, 'ok');
     assert.equal(report.checks.find((c) => c.name === 'workspace')?.status, 'ok');
     assert.equal(report.checks.find((c) => c.name === 'storage')?.status, 'ok');
+  } finally {
+    rmSync(fakeHome, { recursive: true, force: true });
+  }
+});
+
+test('default workspace falls back to ~/.tokenfly/workspace/projects/default and init creates it', async () => {
+  const fakeHome = mkdtempSync(join(tmpdir(), 'tokenfly-default-ws-'));
+  try {
+    const expectedDefault = getDefaultWorkspacePath(linuxPlatform, fakeHome);
+    assert.equal(expectedDefault, join(fakeHome, '.tokenfly', 'workspace', 'projects', 'default'));
+
+    const resolvedWithoutConfig = resolveTokenFlyConfig({
+      argv: ['node', 'cli.ts'],
+      env: {},
+      platform: linuxPlatform,
+      homeDir: fakeHome,
+    });
+    assert.equal(resolvedWithoutConfig.primaryWorkspace, expectedDefault);
+    assert.equal(resolvedWithoutConfig.usingDefaultWorkspace, true);
+
+    const doctorBeforeInit = await runDoctor({
+      argv: ['node', 'cli.ts', 'doctor'],
+      env: {},
+      platform: linuxPlatform,
+      homeDir: fakeHome,
+    });
+    const wsCheck = doctorBeforeInit.checks.find((c) => c.name === 'workspace');
+    assert.equal(wsCheck?.status, 'ok');
+    assert.ok(wsCheck?.detail.includes('will create on first start'));
+
+    const configPath = initTokenFlyConfigFile({
+      platform: linuxPlatform,
+      homeDir: fakeHome,
+    });
+    const parsed = parseTokenFlyConfigToml(readFileSync(configPath, 'utf8'));
+    assert.equal(parsed.workspace, DEFAULT_WORKSPACE_DISPLAY);
+    assert.equal(existsSync(expectedDefault), true);
   } finally {
     rmSync(fakeHome, { recursive: true, force: true });
   }

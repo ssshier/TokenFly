@@ -26,11 +26,19 @@ import androidx.core.view.WindowCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-internal enum class ThemeMode(private val labelProvider: () -> String) {
-    System({ tr(R.string.ui_follow_the_system_217cfe) }),
-    Dark({ tr(R.string.ui_dark_a6b75d) }),
-    Light({ tr(R.string.ui_light_color_aa0819) });
+internal enum class ThemeMode(val key: String, private val labelProvider: () -> String) {
+    System("system", { tr(R.string.ui_follow_the_system_217cfe) }),
+    Dark("dark", { tr(R.string.ui_dark_a6b75d) }),
+    Light("light", { tr(R.string.ui_light_color_aa0819) });
     val label get() = labelProvider()
+
+    companion object {
+        fun fromKey(raw: String?): ThemeMode = when (raw) {
+            Dark.key, Dark.name -> Dark
+            Light.key, Light.name -> Light
+            else -> System
+        }
+    }
 }
 
 internal data class TokenFlyColors(

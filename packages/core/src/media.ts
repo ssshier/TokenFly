@@ -1,5 +1,6 @@
 import { createHash, randomUUID, type Hash } from 'node:crypto';
 import { closeSync, constants, fstatSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { basename, join, relative, isAbsolute, sep } from 'node:path';
 import { WorkspaceBrowser } from '../../workspace/src/browser.ts';
 
@@ -17,13 +18,22 @@ const MiB = 1024 * 1024;
 const maxChunk = 512 * 1024;
 const formats: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
 const maximumFile = 100 * MiB;
+const SAFE_SESSION_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function defaultUploadsRoot(): string {
+  return join(homedir(), '.tokenfly', 'uploads');
+}
 
 export function cleanFileName(input: string): string {
   return basename(input.replaceAll('\\', '/')).replace(/[^\p{L}\p{N}._ -]/gu, '_').trim().slice(0, 64) || 'attachment.bin';
 }
 
-function uploadDirectory(workspace: string) {
-  const root = join(workspace, '.tokenfly-uploads');
+function uploadDirectory(uploadsRoot: string, sessionId: string) {
+  if (!SAFE_SESSION_ID_RE.test(sessionId)) throw new Error('Invalid session ID');
+  mkdirSync(uploadsRoot, { recursive: true, mode: 0o700 });
+  const baseStat = lstatSync(uploadsRoot);
+  if (!baseStat.isDirectory() || realpathSync(uploadsRoot) !== uploadsRoot) throw new Error('Invalid upload directory');
+  const root = join(uploadsRoot, sessionId);
   mkdirSync(root, { recursive: true, mode: 0o700 });
   const dir = lstatSync(root);
   if (!dir.isDirectory() || realpathSync(root) !== root) throw new Error('Invalid upload directory');
@@ -31,6 +41,7 @@ function uploadDirectory(workspace: string) {
 }
 
 type Stage = {
+  uploadsRoot: string;
   dir: ReturnType<typeof uploadDirectory>;
   owner: string;
   resumeKey?: string;
@@ -67,7 +78,7 @@ function identity(file: ReturnType<typeof statSync>) {
 export class Uploads {
   private stages = new Map<string, Stage>();
 
-  open(workspace: string, sessionId: string, owner: string, name: string, mimeType: string, total: number, resumeKey?: unknown) {
+  open(uploadsRoot: string, sessionId: string, owner: string, name: string, mimeType: string, total: number, resumeKey?: unknown) {
     if (!Number.isSafeInteger(total) || total < 1 || total > (owner === 'local' ? maximumFile : 20 * MiB)
       || !name || typeof name !== 'string' || typeof mimeType !== 'string' || !/^[\w.+-]+\/[\w.+-]+$/.test(mimeType) || mimeType.length > 128) {
       throw new Error('Invalid file type or size');
@@ -88,12 +99,12 @@ export class Uploads {
       if (completed) this.remove(completed.id);
       else throw new Error('Too many staged uploads');
     }
-    const dir = uploadDirectory(workspace);
+    const dir = uploadDirectory(uploadsRoot, sessionId);
     const id = randomUUID();
     const temp = join(dir.root, '.' + id + '.part');
     const fd = openSync(temp, 'wx', 0o600);
     const timer = setTimeout(() => this.remove(id), 10 * 60_000).unref();
-    this.stages.set(id, { dir, id, temp, fd, timer, sessionId, owner, resumeKey, total, name: cleanFileName(name), mimeType,
+    this.stages.set(id, { uploadsRoot, dir, id, temp, fd, timer, sessionId, owner, resumeKey, total, name: cleanFileName(name), mimeType,
       hash: createHash('sha256'), received: 0 });
     return { uploadId: id, chunkBytes, received: 0 };
   }
@@ -131,7 +142,7 @@ export class Uploads {
     const file = id + '-' + stage.name;
     linkSync(stage.temp, join(stage.dir.root, file));
     stage.result = { id, source, name: stage.name, size: stage.total, mimeType: stage.mimeType,
-      relativePath: '.tokenfly-uploads/' + file, sha256: stage.hash.digest('hex') };
+      relativePath: `${stage.sessionId}/${file}`, sha256: stage.hash.digest('hex') };
     closeSync(stage.fd);
     unlinkSync(stage.temp);
     stage.identity = identity(lstatSync(join(stage.dir.root, file)));
@@ -144,18 +155,18 @@ export class Uploads {
     // Keep originals intact. Large images get a bounded model input independent of the download.
     if (file.mimeType.startsWith('image/') && file.size > 2 * MiB && file.size <= 24 * MiB && !stage.inline) {
       try {
-        const scaled = await readMedia(join(stage.dir.root, '..'), 'workspace.thumbnail', { edge: 1600 }, file);
+        const scaled = await readMedia(stage.uploadsRoot, 'workspace.thumbnail', { edge: 1600 }, file);
         if ('dataBase64' in scaled) stage.inline = Buffer.from(scaled.dataBase64, 'base64');
       } catch { /* Non-raster formats remain accessible to the agent by path. */ }
     }
     return file;
   }
 
-  staged(id: string, sessionId: string, owner: string, workspace: string) {
+  staged(id: string, sessionId: string, owner: string, uploadsRoot: string) {
     const stage = this.get(id, sessionId, owner);
     const attachment = stage.result;
-    if (!attachment || uploadDirectory(workspace).root !== stage.dir.root) throw new Error('Upload not committed');
-    const fd = openSync(join(workspace, attachment.relativePath), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    if (!attachment || uploadDirectory(uploadsRoot, sessionId).root !== stage.dir.root) throw new Error('Upload not committed');
+    const fd = openSync(join(uploadsRoot, attachment.relativePath), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
       const file = fstatSync(fd);
       if (stage.identity !== identity(file)) throw new Error('Attachment changed');
@@ -166,11 +177,11 @@ export class Uploads {
     } finally { closeSync(fd); }
   }
 
-  save(workspace: string, name: string, mimeType: string, bytes: Buffer, source: MediaAttachment['source']) {
-    const { uploadId } = this.open(workspace, '', 'local', name, mimeType, bytes.length);
+  save(uploadsRoot: string, sessionId: string, name: string, mimeType: string, bytes: Buffer, source: MediaAttachment['source']) {
+    const { uploadId } = this.open(uploadsRoot, sessionId, 'local', name, mimeType, bytes.length);
     try {
-      for (let i = 0; i < bytes.length; i += maxChunk) this.chunk(uploadId, '', 'local', i, bytes.subarray(i, i + maxChunk));
-      return this.commit(uploadId, '', 'local', source);
+      for (let i = 0; i < bytes.length; i += maxChunk) this.chunk(uploadId, sessionId, 'local', i, bytes.subarray(i, i + maxChunk));
+      return this.commit(uploadId, sessionId, 'local', source);
     } finally { this.remove(uploadId); }
   }
 

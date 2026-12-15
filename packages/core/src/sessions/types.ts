@@ -185,6 +185,7 @@ export interface SessionPersistence {
 export interface SessionManagerOptions {
   workspace: string;
   workspaces?: string[];
+  uploadsDir?: string;
   commands?: Partial<Record<AgentKind, { command: string; args: string[] }>>;
   env?: NodeJS.ProcessEnv;
   maxSessions?: number;
