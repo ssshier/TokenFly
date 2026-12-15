@@ -34,7 +34,10 @@ for (const mode of ['light', 'dark'] as const) {
     assert.equal(read('apps/desktop/src/renderer/assets/' + name), iconSvg(mode));
     const res = 'android/app/src/main/res/values' + (mode === 'dark' ? '-night' : '');
     const icon = read(res + '/icon_colors.xml');
-    for (const color of [colors.surface, colors.accent, colors.skill]) assert.ok(icon.includes(color));
+    assert.ok(icon.includes(`<color name="window_background">${colors.surface}</color>`));
+    assert.ok(icon.includes(`<color name="launcher_background">${palettes.light.surface}</color>`));
+    assert.ok(icon.includes(`<color name="launcher_accent">${palettes.light.accent}</color>`));
+    assert.ok(icon.includes(`<color name="launcher_skill">${palettes.light.skill}</color>`));
     const kotlin = read('android/app/src/main/java/com/tokenfly/app/TokenFlyPalette.kt')
       .split('isDark = ' + (mode === 'dark') + ',')[1].split('\n)')[0];
     for (const color of [colors.ink, colors.surface, colors.accent, colors.diffAdded, colors.diffRemoved, colors.skill, colors.userBubble, colors.userBubbleText]) {
