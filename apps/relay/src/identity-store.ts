@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { CONFIG_SECRET_ENC_PREFIX, HEX_8, PBKDF2_ITERATIONS, PBKDF2_PREFIX, parseConfigEncryptionKey } from './core/crypto.ts';
-import type { MaintenanceCleanupResult } from './core/store.ts';
+import { ACTIVE_ADMIN_SQL, type MaintenanceCleanupResult } from './core/store.ts';
 
 export type AccountRole = 'admin' | 'user';
 export type DeviceRole = 'host' | 'client' | '';
@@ -238,19 +238,19 @@ export class RelayIdentityStore {
   ensureAdminAccount(usernameRaw: string, password: string, displayName = '管理员'): RelayAccount {
     const username = normalizeAccountEmail(usernameRaw);
     const existing = this.getAccountByUsername(username);
-    if (existing) {
-      if (existing.role !== 'admin') {
-        throw new Error(`Account "${username}" already exists with non-admin role`);
-      }
-      return existing;
-    }
-    const legacy = this.getAccountByUsername('admin');
+    if (existing?.role === 'admin') return existing;
+    const legacy = existing ? undefined : this.getAccountByUsername('admin');
     if (legacy?.role === 'admin') {
       // Preserve the original account ID, password, and device ownership during upgrade.
       this.database.prepare('UPDATE accounts SET username = ?, updated_at = ? WHERE id = ?')
         .run(username, Date.now(), legacy.id);
       return this.getAccountById(legacy.id)!;
     }
+
+    // Bootstrap credentials do not override a later demotion or deletion.
+    const active = this.database.prepare(ACTIVE_ADMIN_SQL).get();
+    if (active) return mapAccountRow(active);
+    if (existing) throw new Error(`Account "${username}" already exists with non-admin role`);
     return this.createAccount({ username, password, displayName, role: 'admin' });
   }
 

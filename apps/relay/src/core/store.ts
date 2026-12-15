@@ -7,6 +7,17 @@ export type AccountRole = 'admin' | 'user';
 export type DeviceRole = 'host' | 'client' | '';
 
 export const DEFAULT_RELAY_ADMIN_EMAIL = 'admin@tokenfly.local';
+
+// Both SQLite and D1 must respect an administrator handover on restart.
+// Look up the replacement and its role in a single snapshot.
+export const ACTIVE_ADMIN_SQL = `
+  SELECT a.id, a.username, a.display_name, a.role, a.disabled, a.created_at, a.updated_at,
+         (SELECT COUNT(*) FROM endpoints e WHERE e.account_id = a.id AND e.revoked = 0) AS endpoint_count
+  FROM accounts a
+  WHERE a.role = 'admin' AND a.disabled = 0
+  LIMIT 1
+`;
+
 export const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 export const MAX_SESSIONS = 512;
 export const MAX_ENROLLMENT_TOKENS = 512;

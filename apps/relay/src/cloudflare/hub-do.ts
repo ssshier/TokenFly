@@ -454,6 +454,12 @@ export class RelayHubDO {
     }
   }
 
+  private supersedeSocket(ws: CfWebSocket): void {
+    // The new owner is already installed. Detach only rooms still owned by the old socket.
+    this.detachSocket(ws);
+    safeClose(ws, 1000, 'Superseded');
+  }
+
   private detachSocket(ws: CfWebSocket): void {
     const att = this.clients.get(ws);
     if (!att) return;
@@ -536,8 +542,7 @@ export class RelayHubDO {
       this.rooms.set(roomId, currentRoom);
 
       if (superseded && superseded.socket !== serverWs) {
-        this.clients.delete(superseded.socket);
-        safeClose(superseded.socket, 1000, 'Superseded');
+        this.supersedeSocket(superseded.socket);
       }
 
       const peer = currentRoom[otherRole];
@@ -716,10 +721,7 @@ export class RelayHubDO {
         att.joinedRooms = [...joinedSet];
         ws.serializeAttachment(att);
 
-        if (superseded) {
-          safeClose(superseded.socket, 1000, 'Superseded');
-          this.detachSocket(superseded.socket);
-        }
+        if (superseded) this.supersedeSocket(superseded.socket);
         if (room.b) {
           if (superseded) this.notifyParticipant(room.b, roomId, 'peer-offline');
           this.notifyParticipant(selfParticipant, roomId, 'peer-online');

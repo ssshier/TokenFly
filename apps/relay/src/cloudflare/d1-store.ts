@@ -12,6 +12,7 @@ import {
   verifyPasswordPbkdf2,
 } from '../core/crypto.ts';
 import {
+  ACTIVE_ADMIN_SQL,
   ENROLLMENT_TTL_MS,
   LEGACY_USERNAME_REGEX,
   MAX_ENROLLMENT_TOKENS,
@@ -99,13 +100,8 @@ export class D1RelayStore implements RelayStore {
   async ensureAdminAccount(usernameRaw: string, password: string, displayName = '管理员'): Promise<RelayAccount> {
     const username = normalizeAccountEmail(usernameRaw);
     const existing = await this.getAccountByUsername(username);
-    if (existing) {
-      if (existing.role !== 'admin') {
-        throw new Error(`Account "${username}" already exists with non-admin role`);
-      }
-      return existing;
-    }
-    const legacy = await this.getAccountByUsername('admin');
+    if (existing?.role === 'admin') return existing;
+    const legacy = existing ? undefined : await this.getAccountByUsername('admin');
     if (legacy?.role === 'admin') {
       await this.db
         .prepare('UPDATE accounts SET username = ?, updated_at = ? WHERE id = ?')
@@ -113,6 +109,11 @@ export class D1RelayStore implements RelayStore {
         .run();
       return (await this.getAccountById(legacy.id))!;
     }
+
+    // Bootstrap credentials do not override a later demotion or deletion.
+    const active = await this.db.prepare(ACTIVE_ADMIN_SQL).first();
+    if (active) return mapAccountRow(active);
+    if (existing) throw new Error(`Account "${username}" already exists with non-admin role`);
     return this.createAccount({ username, password, displayName, role: 'admin' });
   }
 

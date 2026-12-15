@@ -204,6 +204,24 @@ test('admin bootstraps, manages accounts, enforces RBAC, enrollment tokens, and 
   assert.equal(listAfter.items.length, 1);
 });
 
+test('VPS restart preserves a replacement admin and does not recreate a deleted bootstrap account', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'tokenfly-relay-admin-restart-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const initial = new RelayIdentityStore(directory);
+  const original = initial.ensureAdminAccount(adminUser, adminPass);
+  const replacement = initial.createAccount({ username: aliceEmail, password: adminPass, role: 'admin' });
+  initial.updateAccount(original.id, { role: 'user' });
+  initial.close();
+
+  const restarted = new RelayIdentityStore(directory);
+  t.after(() => restarted.close());
+  assert.equal(restarted.ensureAdminAccount(adminUser, 'changed-password').id, replacement.id);
+  assert.equal(restarted.authenticateAccount(adminUser, adminPass)?.role, 'user');
+  restarted.deleteAccount(original.id, replacement.id);
+  assert.equal(restarted.ensureAdminAccount(adminUser, adminPass).id, replacement.id);
+  assert.equal(restarted.getAccountByUsername(adminUser), undefined);
+});
+
 test('upgrading the legacy default admin preserves its password, session and device ownership', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'tokenfly-relay-admin-email-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
