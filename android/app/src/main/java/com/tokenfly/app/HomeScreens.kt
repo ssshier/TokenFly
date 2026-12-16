@@ -27,7 +27,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,7 +84,6 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
     var previousTab by remember { mutableStateOf(HomeTab.Active) }
     var filter by remember { mutableStateOf(SessionFilter.All) }
     var selectedAgentFilter by remember { mutableStateOf<String?>(null) }
-    var showAgentMenu by remember { mutableStateOf(false) }
     var searchVisible by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var newSessionSeed by remember { mutableStateOf<NewSessionSeed?>(null) }
@@ -331,10 +329,17 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 selected = activeTab == HomeTab.Archived,
                                 onClick = { activeTab = if (activeTab == HomeTab.Archived) HomeTab.Active else HomeTab.Archived },
                             )
-                            DeviceEnvPill(
+                            AgentFilter(
                                 state = state,
-                                onClick = { openDevices() },
+                                selected = selectedAgentFilter,
+                                onSelect = { selectedAgentFilter = it },
                             )
+                        }
+                    }
+
+                    if (state.connection == ConnectionStatus.Online && state.error != null) {
+                        item(key = "operation_error") {
+                            ErrorBanner(state.error, onDismiss = { model.dismissError() })
                         }
                     }
 
@@ -557,116 +562,20 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                         FloatingIconButton(AppIcons.Menu, tr(R.string.ui_open_navigation_38e4f2), onClick = { scope.launch { drawer.open() } })
 
                         Box(modifier = Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-                            val currentAgentFilter = selectedAgentFilter
-                            val agentDisplay = if (currentAgentFilter == null) tr(R.string.ui_all_agents_faac9c) else agentLabel(currentAgentFilter)
-                            Row(
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .floatingSurface(CircleShape)
-                                    .clickable { showAgentMenu = true }
-                                    .testTag("agent_filter_button")
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                if (currentAgentFilter != null) AgentIcon(currentAgentFilter)
-                                Text(agentDisplay, color = colors.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                                Icon(AppIcons.ChevronDown, contentDescription = tr(R.string.ui_filter_agent_9e557e), tint = colors.muted, modifier = Modifier.size(18.dp))
-                            }
-                            TokenFlyPopupMenu(
-                                expanded = showAgentMenu,
-                                onDismissRequest = { showAgentMenu = false },
-                                modifier = Modifier.widthIn(min = 210.dp),
-                            ) {
-                                TokenFlyPopupRow(
-                                    title = tr(R.string.ui_all_agents_faac9c),
-                                    trailing = if (selectedAgentFilter == null) {
-                                        { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
-                                    } else null,
-                                    onClick = { selectedAgentFilter = null; showAgentMenu = false },
-                                )
-                                AGENT_IDS.filter { it in state.availableAgents || state.sessions.any { s -> s.agent == it } }.forEach { agentId ->
-                                    TokenFlyPopupRow(
-                                        title = agentLabel(agentId),
-                                        leading = { AgentIcon(agentId) },
-                                        trailing = if (selectedAgentFilter == agentId) {
-                                            { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
-                                        } else null,
-                                        onClick = { selectedAgentFilter = agentId; showAgentMenu = false },
-                                    )
-                                }
-                            }
+                            DeviceEnvPill(state = state, onClick = { openDevices() })
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .height(44.dp)
-                                .floatingSurface(CircleShape)
-                                .padding(horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        IconButton(
+                            onClick = { searchVisible = !searchVisible },
+                            modifier = Modifier.size(48.dp).floatingSurface(),
                         ) {
-                            if (state.connection == ConnectionStatus.Reconnecting) {
-                                IconButton(
-                                    onClick = { model.reconnectNow() },
-                                    modifier = Modifier.size(40.dp),
-                                ) {
-                                    RunningStatusGlyph(
-                                        color = colors.inkSoft,
-                                        contentDescription = tr(R.string.ui_reconnecting_e35d50),
-                                        size = 18.dp,
-                                    )
-                                }
-                            } else if (state.connection == ConnectionStatus.Connecting) {
-                                Box(
-                                    modifier = Modifier.size(40.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    RunningStatusGlyph(
-                                        color = colors.inkSoft,
-                                        contentDescription = tr(R.string.ui_connecting_ee9ebe),
-                                        size = 18.dp,
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = { searchVisible = !searchVisible },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    AppIcons.Search,
-                                    contentDescription = tr(R.string.ui_search_session_feb955),
-                                    tint = if (searchVisible) colors.statusAccentText else colors.ink,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
+                            Icon(
+                                AppIcons.Search,
+                                contentDescription = tr(R.string.ui_search_session_feb955),
+                                tint = if (searchVisible) colors.statusAccentText else colors.ink,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
-                    }
-                }
-            }
-
-            if (activeTab != HomeTab.Devices && (state.error != null || state.busy)) {
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 66.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    if (state.busy) {
-                        Row(
-                            modifier = Modifier
-                                .floatingSurface(CircleShape)
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = colors.ink)
-                            Text(tr(R.string.ui_processing_request_a19730), color = colors.inkSoft, fontSize = 12.sp)
-                        }
-                    }
-                    state.error?.let { err ->
-                        ErrorBanner(err, onDismiss = { model.dismissError() })
                     }
                 }
             }
@@ -765,5 +674,49 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
             },
             onDismiss = { renamingDeviceId = null },
         )
+    }
+}
+
+@Composable
+private fun AgentFilter(state: AppState, selected: String?, onSelect: (String?) -> Unit) {
+    val colors = LocalTokenFlyColors.current
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        StripSegmentText(
+            label = selected?.let { agentLabel(it) } ?: tr(R.string.ui_all_agents_faac9c),
+            selected = selected != null,
+            onClick = { expanded = true },
+            modifier = Modifier.testTag("agent_filter_button"),
+        ) {
+            Icon(
+                AppIcons.ChevronDown,
+                contentDescription = tr(R.string.ui_filter_agent_9e557e),
+                tint = colors.muted,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+        TokenFlyPopupMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 210.dp),
+        ) {
+            TokenFlyPopupRow(
+                title = tr(R.string.ui_all_agents_faac9c),
+                trailing = if (selected == null) {
+                    { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                } else null,
+                onClick = { onSelect(null); expanded = false },
+            )
+            AGENT_IDS.filter { it in state.availableAgents || state.sessions.any { s -> s.agent == it } }.forEach { agentId ->
+                TokenFlyPopupRow(
+                    title = agentLabel(agentId),
+                    leading = { AgentIcon(agentId) },
+                    trailing = if (selected == agentId) {
+                        { Icon(AppIcons.Check, contentDescription = null, tint = colors.ink, modifier = Modifier.size(18.dp)) }
+                    } else null,
+                    onClick = { onSelect(agentId); expanded = false },
+                )
+            }
+        }
     }
 }

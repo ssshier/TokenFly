@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,14 +38,17 @@ internal fun StripSegmentText(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = LocalTokenFlyColors.current
-    Box(
-        modifier = Modifier
+    Row(
+        modifier = modifier
             .clip(CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
             text = label,
@@ -52,6 +56,7 @@ internal fun StripSegmentText(
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
         )
+        trailing?.invoke()
     }
 }
 
@@ -66,14 +71,21 @@ internal fun DeviceEnvPill(
         ConnectionStatus.Reconnecting, ConnectionStatus.Connecting -> colors.statusWarning
         ConnectionStatus.Unpaired -> colors.faint
     }
-    val label = if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else tr(R.string.ui_local_machine_8a94c4)
+    val label = currentDeviceName(state)
+    val progressLabel = when {
+        state.connection == ConnectionStatus.Reconnecting -> tr(R.string.ui_reconnecting_e35d50)
+        state.connection == ConnectionStatus.Connecting -> tr(R.string.ui_connecting_ee9ebe)
+        state.checkingConnection -> tr(R.string.connection_checking)
+        state.busy -> tr(R.string.ui_processing_request_a19730)
+        else -> null
+    }
     Row(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(colors.subtle)
+            .heightIn(min = 44.dp)
+            .floatingSurface()
             .clickable(onClick = onClick)
             .semantics { contentDescription = "$label, ${tr(R.string.pairing_details)}" }
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+            .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -81,12 +93,16 @@ internal fun DeviceEnvPill(
         LaptopGlyph(colors.ink, modifier = Modifier.size(18.dp))
         Text(
             text = label,
+            modifier = Modifier.weight(1f, fill = false),
             color = colors.ink,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (progressLabel != null) {
+            RunningStatusGlyph(color = colors.inkSoft, contentDescription = progressLabel, size = 16.dp)
+        }
         Icon(AppIcons.ChevronDown, contentDescription = null, tint = colors.muted, modifier = Modifier.size(16.dp))
     }
 }

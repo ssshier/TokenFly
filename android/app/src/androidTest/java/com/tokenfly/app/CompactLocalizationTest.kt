@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -74,15 +77,24 @@ class CompactLocalizationTest {
 
     @Test fun headerAndSearchStayWithinTheirAvailableSpace() {
         val model = TokenFlyViewModel(app())
+        val state = AppState(connection = ConnectionStatus.Online, connectedDeviceName = "Mac.local", workspace = "/tmp/demo")
         composeRule.setContent {
-            TokenFlyTheme { SessionListScreen(AppState(connection = ConnectionStatus.Online, workspace = "/tmp/demo"), model) }
+            TokenFlyTheme { SessionListScreen(state, model) }
         }
         composeRule.onNodeWithTag("agent_filter_button").assertIsDisplayed()
         assertTextFits(tr(R.string.ui_all_agents_faac9c), "agent_filter_button")
         val agent = composeRule.onNodeWithTag("agent_filter_button").fetchSemanticsNode().boundsInRoot
+        val archived = composeRule.onNode(
+            hasText(tr(R.string.ui_archived_82395d)) and hasAnyAncestor(hasTestTag("session_list")),
+        ).fetchSemanticsNode().boundsInRoot
+        val device = composeRule.onNodeWithContentDescription("Mac.local, " + tr(R.string.pairing_details))
+            .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val menu = composeRule.onNodeWithContentDescription(tr(R.string.ui_open_navigation_38e4f2)).fetchSemanticsNode().boundsInRoot
         val search = composeRule.onNodeWithContentDescription(tr(R.string.ui_search_session_feb955)).fetchSemanticsNode().boundsInRoot
-        assertTrue("Header controls overlap", menu.right <= agent.left && agent.right <= search.left)
+        assertTrue("Header controls overlap", menu.right <= device.left && device.right <= search.left)
+        assertTrue("Device must stay centered", kotlin.math.abs(device.center.x - (menu.center.x + search.center.x) / 2) <= 1f)
+        assertTrue("Agent filter must follow Archived", device.bottom <= agent.top && archived.right <= agent.left)
+        assertTrue("Filters must share a row", kotlin.math.abs(archived.center.y - agent.center.y) <= 1f)
         composeRule.onNodeWithContentDescription(tr(R.string.ui_search_session_feb955)).performClick()
         composeRule.onNodeWithTag("session_search_input").assertIsDisplayed()
         val placeholder = composeRule.onNodeWithText(tr(R.string.ui_search_session_title_table_of_contents_8bdcd1), useUnmergedTree = true).fetchSemanticsNode()
