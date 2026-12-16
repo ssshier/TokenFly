@@ -41,6 +41,8 @@ mac:
     - dmg
     - zip
   hardenedRuntime: true
+  extendInfo:
+    NSLocalNetworkUsageDescription: TokenFly listens on your local network for fast, end-to-end encrypted direct connections from your paired mobile device.
 win:
   icon: build/icon.png
   extraResources:

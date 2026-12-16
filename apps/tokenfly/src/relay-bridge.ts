@@ -47,6 +47,8 @@ const DEFAULT_STUN_ICE_CACHE_TTL_MS = 300_000;
 const HELLO_ICE_TIMEOUT_MS = 1_500;
 const MUX_JOIN_BATCH_SIZE = 128;
 const RELAY_FEATURES = ['peer-reconnected'];
+const MAX_PENDING_LAN_PER_ROOM = 8;
+const PENDING_LAN_TIMEOUT_MS = 10_000;
 
 export interface HostPendingPairing {
   pendingId: string;
@@ -329,6 +331,7 @@ type RoomEntry = {
   expiryTimer?: NodeJS.Timeout;
   direct?: DirectEntry;
   lan?: LanEntry;
+  pendingLan?: Set<LanEntry>;
 };
 
 type DirectEntry = {
@@ -341,6 +344,7 @@ type LanEntry = {
   handle: LanConnectionHandle;
   session: DaemonE2eeSession;
   expectedClientId?: string;
+  pendingTimer?: NodeJS.Timeout;
 };
 
 /**
@@ -1031,6 +1035,7 @@ export class DaemonRelayBridge {
     if (entry.expiryTimer) clearTimeout(entry.expiryTimer);
     this.clearHeartbeat(entry);
     this.closeDirect(entry);
+    this.closeAllPendingLan(entry);
     this.closeLan(entry);
     this.dirtyRooms.delete(roomId);
     entry.session?.close();
@@ -1548,29 +1553,66 @@ export class DaemonRelayBridge {
     if (this.closed) return null;
     const entry = this.rooms.get(roomId);
     if (!entry || entry.closed || entry.mode !== 'reconnect') return null;
-    this.closeLan(entry);
     const lan: LanEntry = {
       handle,
       session: this.pairing.openSession('reconnect', undefined, entry.roomId),
     };
-    entry.lan = lan;
+    const pending = entry.pendingLan ?? (entry.pendingLan = new Set());
+    while (pending.size >= MAX_PENDING_LAN_PER_ROOM) {
+      const oldest = pending.values().next().value;
+      if (!oldest) break;
+      this.closePendingLan(entry, oldest);
+    }
+    lan.pendingTimer = setTimeout(() => {
+      if (entry.pendingLan?.has(lan)) {
+        this.closePendingLan(entry, lan);
+      }
+    }, PENDING_LAN_TIMEOUT_MS);
+    lan.pendingTimer.unref();
+    pending.add(lan);
     return {
       onFrame: (frame: Buffer) => { void this.handleLanFrame(entry, lan, frame); },
-      onClose: () => { if (entry.lan === lan) this.closeLan(entry); },
+      onClose: () => {
+        if (entry.pendingLan?.has(lan)) {
+          this.closePendingLan(entry, lan);
+        } else if (entry.lan === lan) {
+          this.closeLan(entry);
+        }
+      },
     };
   }
 
   private async handleLanFrame(entry: RoomEntry, lan: LanEntry, frame: Buffer): Promise<void> {
-    if (entry.lan !== lan || !lan.handle.isOpen()) return;
+    if (entry.closed || (entry.lan !== lan && !entry.pendingLan?.has(lan)) || !lan.handle.isOpen()) return;
     const prevPhase = lan.session.getPhase();
     try {
       const result = lan.session.receiveFrame(frame);
+      const becameAuthorized = prevPhase !== 'authorized' && lan.session.getPhase() === 'authorized';
+      if (becameAuthorized) {
+        const authorizedClient = lan.session.getAuthorizedClient();
+        if (!authorizedClient || authorizedClient.roomId !== entry.roomId) {
+          throw new Error('LAN channel identity does not match room');
+        }
+        lan.expectedClientId = authorizedClient.clientId;
+      }
       this.sendLanFrames(lan, result.outgoing);
-      if (prevPhase !== 'authorized' && lan.session.getPhase() === 'authorized') {
-        lan.expectedClientId = lan.session.getAuthorizedClient()?.clientId;
-        this.emitStatusChange();
+      if (becameAuthorized && lan.handle.isOpen()) {
+        // If an active LAN connection is already open, keep the newly authorized socket pending
+        // until it sends its first business message so a losing concurrent race probe cannot
+        // preempt the winning socket right before the client closes the loser.
+        if (entry.pendingLan?.has(lan) && (!entry.lan || !entry.lan.handle.isOpen())) {
+          this.promoteLan(entry, lan);
+        } else if (entry.lan === lan) {
+          this.emitStatusChange();
+        }
       }
       if (result.businessMessage) {
+        if (entry.pendingLan?.has(lan)) {
+          if (lan.session.getPhase() !== 'authorized' || !lan.handle.isOpen()) return;
+          this.promoteLan(entry, lan);
+        } else if (entry.lan !== lan) {
+          return;
+        }
         let response: RemoteRpcResponse;
         try {
           const message = parseRemoteMessage(result.businessMessage);
@@ -1613,8 +1655,42 @@ export class DaemonRelayBridge {
           this.sendLanFrames(lan, lan.session.sendBusinessMessage(Buffer.from(JSON.stringify(response), 'utf8')));
         }
       }
-    } catch {
-      if (entry.lan === lan) this.closeLan(entry);
+    } catch (error) {
+      this.onLog?.(`LAN E2EE session closed on room ${entry.roomId}: ${error instanceof Error ? error.message : 'Invalid frame'}`);
+      if (entry.pendingLan?.has(lan)) this.closePendingLan(entry, lan);
+      else if (entry.lan === lan) this.closeLan(entry);
+    }
+  }
+
+  private promoteLan(entry: RoomEntry, lan: LanEntry): void {
+    if (lan.pendingTimer) {
+      clearTimeout(lan.pendingTimer);
+      lan.pendingTimer = undefined;
+    }
+    entry.pendingLan?.delete(lan);
+    if (entry.pendingLan?.size === 0) entry.pendingLan = undefined;
+    if (entry.lan === lan) return;
+    this.closeLan(entry);
+    entry.lan = lan;
+    this.onLog?.(`LAN E2EE session authorized on room ${entry.roomId}`);
+    this.emitStatusChange();
+  }
+
+  private closePendingLan(entry: RoomEntry, lan: LanEntry): void {
+    if (lan.pendingTimer) {
+      clearTimeout(lan.pendingTimer);
+      lan.pendingTimer = undefined;
+    }
+    entry.pendingLan?.delete(lan);
+    if (entry.pendingLan?.size === 0) entry.pendingLan = undefined;
+    lan.session.close();
+    lan.handle.close();
+  }
+
+  private closeAllPendingLan(entry: RoomEntry): void {
+    if (!entry.pendingLan) return;
+    for (const lan of [...entry.pendingLan]) {
+      this.closePendingLan(entry, lan);
     }
   }
 

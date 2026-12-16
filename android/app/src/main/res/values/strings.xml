@@ -144,7 +144,7 @@
     <string name="ui_create_a_new_session_at_3a5880">Create a new session at %1$s</string>
     <string name="ui_return_to_session_acd04a" formatted="false">Return to session</string>
     <string name="ui_current_connection_e403ba" formatted="false">Current connection</string>
-    <string name="ui_native_daemon_ecaef0" formatted="false">Native Daemon</string>
+    <string name="ui_native_daemon_ecaef0" formatted="false">Local daemon</string>
     <string name="ui_not_obtained_c9c37a" formatted="false">Not obtained</string>
     <string name="ui_workspace_7f2fa3">Workspace: %1$s</string>
     <string name="ui_transport_channel_native_loopback_http_adf04a" formatted="false">Transport channel: Native loopback HTTP (debug only)</string>
@@ -296,9 +296,9 @@
     <string name="ui_default_working_directory_3d80c4" formatted="false">Default working directory</string>
     <string name="ui_pin_to_top_173f88" formatted="false">pin to top</string>
     <string name="ui_sessions_directories_c03f22">%1$s sessions · %2$s directories</string>
-    <string name="ui_native_debugging_956e76" formatted="false">Native debugging</string>
+    <string name="ui_native_debugging_956e76" formatted="false">Local debug</string>
     <string name="ui_webrtc_online_aa0fce" formatted="false">WebRTC</string>
-    <string name="ui_webrtc_negotiating_e66e03" formatted="false">Connecting</string>
+    <string name="ui_webrtc_negotiating_e66e03" formatted="false">Negotiating WebRTC</string>
     <string name="ui_e2ee_relay_f4718b" formatted="false">E2EE Relay</string>
     <string name="ui_current_working_equipment_58e519" formatted="false">Current device</string>
     <string name="ui_current_working_device_pc_device_name_83efd6">Current working device pc device name rename %1$s</string>
@@ -331,12 +331,12 @@
     <string name="ui_privacy_and_security_statement_224791" formatted="false">Privacy and Security Statement</string>
     <string name="ui_search_settings_287415" formatted="false">Search settings</string>
     <string name="ui_clear_search_ee32f2" formatted="false">Clear search</string>
-    <string name="ui_transmission_channel_details_bf6105" formatted="false">Transmission channel details</string>
-    <string name="ui_complete_c0b3fb" formatted="false">Complete</string>
+    <string name="ui_transmission_channel_details_bf6105" formatted="false">Connection details</string>
+    <string name="ui_complete_c0b3fb" formatted="false">Done</string>
     <string name="ui_current_mode_cd1e3c">Current mode: %1$s</string>
     <string name="ui_native_loopback_http_debug_build_only_745874" formatted="false">Native loopback HTTP (debug build only).</string>
-    <string name="ui_currently_transmitted_via_webrtc_datac_11a415" formatted="false">Currently transmitted via WebRTC DataChannel (LAN/P2P/TURN) and using Noise_XX end-to-end encryption.</string>
-    <string name="ui_the_end_to_end_ciphertext_is_currently_2f3b3f" formatted="false">The end-to-end ciphertext is currently forwarded through the authentication relay and WebRTC is negotiated in the background. Configurable STUN across network connections; TURN requires self-hosted coturn.</string>
+    <string name="ui_currently_transmitted_via_webrtc_datac_11a415" formatted="false">Connected via WebRTC DataChannel (LAN/P2P/TURN) with Noise_XX end-to-end encryption.</string>
+    <string name="ui_the_end_to_end_ciphertext_is_currently_2f3b3f" formatted="false">Traffic is currently routed through the end-to-end encrypted relay while WebRTC is negotiated in the background. Configure STUN for NAT traversal; TURN requires a self-hosted coturn server.</string>
     <string name="ui_current_device_address_d08d17">Current device address: %1$s</string>
     <string name="ui_relay_domain_name_or_address_8e6423" formatted="false">Relay address</string>
     <string name="ui_entering_a_domain_name_will_automatica_ba97d4" formatted="false">Entering a domain name will automatically connect via encrypted wss:// (without downgrading plaintext); leaving it blank clears the default override.</string>
@@ -368,7 +368,7 @@
     <string name="ui_this_machine_is_online_880786" formatted="false">This machine is online</string>
     <string name="ui_e2ee_direct_connection_4921e7" formatted="false">E2EE direct connection</string>
     <string name="ui_e2ee_online_b4832f" formatted="false">E2EE online</string>
-    <string name="ui_reconnecting_e35d50" formatted="false">Reconnecting...</string>
+    <string name="ui_reconnecting_e35d50" formatted="false">Reconnecting…</string>
     <string name="ui_connecting_ee9ebe" formatted="false">Connecting…</string>
     <string name="ui_not_connected_3d5257" formatted="false">Not connected</string>
     <string name="ui_close_error_message_ee618f" formatted="false">Close error message</string>
@@ -528,4 +528,13 @@
     <string name="transport_relay_turn_label">E2EE relay (TURN)</string>
     <string name="connection_reconnect_now">Reconnect</string>
     <string name="connection_banner_upgrading">E2EE relay (upgrading…)</string>
+    <string name="transport_policy_auto_title">Auto (prefer direct)</string>
+    <string name="transport_policy_auto_desc">Tries LAN, P2P, and TURN first, falling back to the encrypted relay when unavailable.</string>
+    <string name="transport_policy_relay_only_title">Relay only</string>
+    <string name="transport_policy_relay_only_desc">Always routes traffic through the end-to-end encrypted relay and skips WebRTC negotiation.</string>
+    <string name="transport_policy_direct_only_title">Direct only (no TURN)</string>
+    <string name="transport_policy_direct_only_desc">Tries LAN and P2P direct links only without TURN forwarding; falls back to relay on failure.</string>
+    <string name="transport_desc_lan_direct">Connected directly over the local network with Noise_XX end-to-end encryption.</string>
+    <string name="transport_desc_relay_only">Traffic is routed through the end-to-end encrypted relay. WebRTC negotiation is disabled by the current policy.</string>
+    <string name="transport_desc_not_connected">Not currently connected to the host device. The active transport channel will update once connected.</string>
 </resources>

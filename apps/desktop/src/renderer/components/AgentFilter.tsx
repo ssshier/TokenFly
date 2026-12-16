@@ -20,15 +20,18 @@ export function AgentFilter({ locale, value, onChange }: {
       </button>
       <div className="agent-filter-menu" popover="auto" id={id} role="group" aria-label={t(locale, 'agentLabel')}>
         <button aria-pressed={!value.length} onClick={() => onChange([])}>
-          <Layers size={15} />{t(locale, 'filterAll')}{!value.length && <Check size={14} />}
+          <Layers size={15} className="agent-glyph" />
+          <span className="agent-filter-label">{t(locale, 'filterAll')}</span>
+          {!value.length && <Check size={14} className="menu-check" />}
         </button>
         {AGENT_IDS.map((agent) => (
           <button key={agent} aria-pressed={value.includes(agent)} onClick={() => {
             const next = value.includes(agent) ? value.filter((item) => item !== agent) : [...value, agent];
             onChange(next.length === AGENT_IDS.length ? [] : next);
           }}>
-            <AgentIcon agent={agent} size={15} />{agentDisplayName(agent)}
-            {value.includes(agent) && <Check size={14} />}
+            <AgentIcon agent={agent} size={15} />
+            <span className="agent-filter-label">{agentDisplayName(agent)}</span>
+            {value.includes(agent) && <Check size={14} className="menu-check" />}
           </button>
         ))}
       </div>

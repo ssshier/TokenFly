@@ -28,6 +28,140 @@ const desktopUpdater = new DesktopUpdater(app.getVersion(), () => {
 let keepAwakeBlockerId: number | null = null;
 let trayStatus = { activeCount: 0, approvalCount: 0, mobileOnline: 0 };
 
+type MainLocale = 'zh' | 'en' | 'ja' | 'ko';
+
+interface MainStrings {
+  runningCount: (n: number) => string;
+  approvalCount: (n: number) => string;
+  mobileOnlineCount: (n: number) => string;
+  statusRunning: (port: number, summary: string) => string;
+  statusStarting: string;
+  openMainWindow: string;
+  keepAwakeOn: string;
+  keepAwakeOff: string;
+  openAtLoginOn: string;
+  openAtLoginOff: string;
+  restartToInstall: (version: string) => string;
+  downloadingUpdate: (progress: number) => string;
+  downloadNewVersion: (version: string) => string;
+  newVersionAvailable: (version: string) => string;
+  checkForUpdates: string;
+  updateNotifyTitle: string;
+  updateNotifyAutoBody: (version: string) => string;
+  updateNotifyManualBody: (version: string) => string;
+  quit: string;
+  pickWorkspaceTitle: string;
+  coreStartFallbackError: string;
+  coreStartFailedTitle: string;
+}
+
+const MAIN_STRINGS: Record<MainLocale, MainStrings> = {
+  zh: {
+    runningCount: (n) => `${n} 运行中`,
+    approvalCount: (n) => `${n} 待审批`,
+    mobileOnlineCount: (n) => `${n} 手机在线`,
+    statusRunning: (port, summary) => `TokenFly 运行中 (:${port})${summary}`,
+    statusStarting: 'TokenFly 启动中...',
+    openMainWindow: '打开主窗口',
+    keepAwakeOn: '✓ 防休眠已开启',
+    keepAwakeOff: '开启防休眠（后台任务）',
+    openAtLoginOn: '✓ 开机自动启动',
+    openAtLoginOff: '开机自动启动',
+    restartToInstall: (version) => `重启并安装 v${version}`,
+    downloadingUpdate: (progress) => `正在下载更新 (${progress}%)...`,
+    downloadNewVersion: (version) => `下载新版本 v${version}`,
+    newVersionAvailable: (version) => `发现新版本 v${version}`,
+    checkForUpdates: '检查更新...',
+    updateNotifyTitle: 'TokenFly 有新版本可用',
+    updateNotifyAutoBody: (version) => `v${version} 已发布，可在设置页或托盘菜单直接下载并重启安装。`,
+    updateNotifyManualBody: (version) => `v${version} 已发布，可在设置页或托盘菜单打开下载页。`,
+    quit: '退出 TokenFly',
+    pickWorkspaceTitle: '选择工作区目录',
+    coreStartFallbackError: '无法启动 TokenFly 执行核心',
+    coreStartFailedTitle: 'TokenFly 启动失败',
+  },
+  en: {
+    runningCount: (n) => `${n} running`,
+    approvalCount: (n) => `${n} pending approval`,
+    mobileOnlineCount: (n) => `${n} mobile online`,
+    statusRunning: (port, summary) => `TokenFly running (:${port})${summary}`,
+    statusStarting: 'TokenFly starting...',
+    openMainWindow: 'Open main window',
+    keepAwakeOn: '✓ Keep awake enabled',
+    keepAwakeOff: 'Keep awake (background tasks)',
+    openAtLoginOn: '✓ Launch at login',
+    openAtLoginOff: 'Launch at login',
+    restartToInstall: (version) => `Restart to install v${version}`,
+    downloadingUpdate: (progress) => `Downloading update (${progress}%)...`,
+    downloadNewVersion: (version) => `Download v${version}`,
+    newVersionAvailable: (version) => `Update available: v${version}`,
+    checkForUpdates: 'Check for updates...',
+    updateNotifyTitle: 'TokenFly update available',
+    updateNotifyAutoBody: (version) => `v${version} is ready. Download and restart from Settings or the tray menu.`,
+    updateNotifyManualBody: (version) => `v${version} is out. Open the download page from Settings or the tray menu.`,
+    quit: 'Quit TokenFly',
+    pickWorkspaceTitle: 'Select workspace directory',
+    coreStartFallbackError: 'Unable to start TokenFly core',
+    coreStartFailedTitle: 'Failed to start TokenFly',
+  },
+  ja: {
+    runningCount: (n) => `${n} 実行中`,
+    approvalCount: (n) => `${n} 承認待ち`,
+    mobileOnlineCount: (n) => `${n} モバイル接続中`,
+    statusRunning: (port, summary) => `TokenFly 実行中 (:${port})${summary}`,
+    statusStarting: 'TokenFly 起動中...',
+    openMainWindow: 'メインウィンドウを開く',
+    keepAwakeOn: '✓ スリープ防止オン',
+    keepAwakeOff: 'スリープ防止（バックグラウンド）',
+    openAtLoginOn: '✓ ログイン時に起動',
+    openAtLoginOff: 'ログイン時に起動',
+    restartToInstall: (version) => `再起動して v${version} をインストール`,
+    downloadingUpdate: (progress) => `アップデートをダウンロード中 (${progress}%)...`,
+    downloadNewVersion: (version) => `v${version} をダウンロード`,
+    newVersionAvailable: (version) => `新しいバージョン v${version}`,
+    checkForUpdates: 'アップデートを確認...',
+    updateNotifyTitle: 'TokenFly の新しいバージョンがあります',
+    updateNotifyAutoBody: (version) => `v${version} が公開されました。設定またはトレイメニューからダウンロードして再起動できます。`,
+    updateNotifyManualBody: (version) => `v${version} が公開されました。設定またはトレイメニューからダウンロードページを開けます。`,
+    quit: 'TokenFly を終了',
+    pickWorkspaceTitle: 'ワークスペースディレクトリを選択',
+    coreStartFallbackError: 'TokenFly コアを起動できませんでした',
+    coreStartFailedTitle: 'TokenFly の起動に失敗しました',
+  },
+  ko: {
+    runningCount: (n) => `${n}개 실행 중`,
+    approvalCount: (n) => `${n}개 승인 대기`,
+    mobileOnlineCount: (n) => `모바일 ${n}대 온라인`,
+    statusRunning: (port, summary) => `TokenFly 실행 중 (:${port})${summary}`,
+    statusStarting: 'TokenFly 시작 중...',
+    openMainWindow: '메인 창 열기',
+    keepAwakeOn: '✓ 절전 방지 켜짐',
+    keepAwakeOff: '절전 방지 켜기 (백그라운드 작업)',
+    openAtLoginOn: '✓ 로그인 시 자동 실행',
+    openAtLoginOff: '로그인 시 자동 실행',
+    restartToInstall: (version) => `재시작하여 v${version} 설치`,
+    downloadingUpdate: (progress) => `업데이트 다운로드 중 (${progress}%)...`,
+    downloadNewVersion: (version) => `새 버전 v${version} 다운로드`,
+    newVersionAvailable: (version) => `새 버전 v${version} 사용 가능`,
+    checkForUpdates: '업데이트 확인...',
+    updateNotifyTitle: 'TokenFly 새 버전 사용 가능',
+    updateNotifyAutoBody: (version) => `v${version}이 출시되었습니다. 설정이나 트레이 메뉴에서 바로 다운로드하고 재시작할 수 있습니다.`,
+    updateNotifyManualBody: (version) => `v${version}이 출시되었습니다. 설정이나 트레이 메뉴에서 다운로드 페이지를 여세요.`,
+    quit: 'TokenFly 종료',
+    pickWorkspaceTitle: '작업 공간 디렉터리 선택',
+    coreStartFallbackError: 'TokenFly 실행 코어를 시작할 수 없습니다',
+    coreStartFailedTitle: 'TokenFly 시작 실패',
+  },
+};
+
+function getMainStrings(): MainStrings {
+  const raw = (app.getLocale?.() ?? '').toLowerCase();
+  if (raw.startsWith('zh')) return MAIN_STRINGS.zh;
+  if (raw.startsWith('ja')) return MAIN_STRINGS.ja;
+  if (raw.startsWith('ko')) return MAIN_STRINGS.ko;
+  return MAIN_STRINGS.en;
+}
+
 function resolveAppIconPath(mode: Variant = 'light'): string | undefined {
   const filename = mode === 'dark' ? 'icon-dark.png' : 'icon.png';
   const candidates = [
@@ -70,22 +204,23 @@ function setOpenAtLogin(enabled: boolean): boolean {
 
 function updateTrayMenu(): void {
   if (!tray) return;
+  const strings = getMainStrings();
   const conn = coreManager.getConnection();
   const statusParts: string[] = [];
-  if (trayStatus.activeCount > 0) statusParts.push(`${trayStatus.activeCount} 运行中`);
-  if (trayStatus.approvalCount > 0) statusParts.push(`${trayStatus.approvalCount} 待审批`);
-  if (trayStatus.mobileOnline > 0) statusParts.push(`${trayStatus.mobileOnline} 手机在线`);
+  if (trayStatus.activeCount > 0) statusParts.push(strings.runningCount(trayStatus.activeCount));
+  if (trayStatus.approvalCount > 0) statusParts.push(strings.approvalCount(trayStatus.approvalCount));
+  if (trayStatus.mobileOnline > 0) statusParts.push(strings.mobileOnlineCount(trayStatus.mobileOnline));
   const summary = statusParts.length > 0 ? ` · ${statusParts.join(' · ')}` : '';
   tray.setToolTip(`TokenFly${summary}`);
   const openAtLogin = getOpenAtLogin();
   const menu = Menu.buildFromTemplate([
     {
-      label: conn ? `TokenFly 运行中 (:${conn.port})${summary}` : 'TokenFly 启动中...',
+      label: conn ? strings.statusRunning(conn.port, summary) : strings.statusStarting,
       enabled: false,
     },
     { type: 'separator' },
     {
-      label: '打开主窗口',
+      label: strings.openMainWindow,
       click: () => {
         if (!mainWindow) createMainWindow();
         mainWindow?.show();
@@ -93,14 +228,14 @@ function updateTrayMenu(): void {
       },
     },
     {
-      label: keepAwakeBlockerId !== null ? '✓ 防休眠已开启' : '开启防休眠（后台任务）',
+      label: keepAwakeBlockerId !== null ? strings.keepAwakeOn : strings.keepAwakeOff,
       click: () => {
         toggleKeepAwake();
         updateTrayMenu();
       },
     },
     {
-      label: openAtLogin ? '✓ 开机自动启动' : '开机自动启动',
+      label: openAtLogin ? strings.openAtLoginOn : strings.openAtLoginOff,
       click: () => {
         setOpenAtLogin(!openAtLogin);
       },
@@ -108,12 +243,12 @@ function updateTrayMenu(): void {
     {
       label: (() => {
         const st = desktopUpdater.getState();
-        if (st.status === 'downloaded' && st.latestVersion) return `重启并安装 v${st.latestVersion}`;
-        if (st.status === 'downloading') return `正在下载更新 (${st.downloadProgress ?? 0}%)...`;
+        if (st.status === 'downloaded' && st.latestVersion) return strings.restartToInstall(st.latestVersion);
+        if (st.status === 'downloading') return strings.downloadingUpdate(st.downloadProgress ?? 0);
         if (st.status === 'available' && st.latestVersion) {
-          return st.canAutoInstall ? `下载新版本 v${st.latestVersion}` : `发现新版本 v${st.latestVersion}`;
+          return st.canAutoInstall ? strings.downloadNewVersion(st.latestVersion) : strings.newVersionAvailable(st.latestVersion);
         }
-        return '检查更新...';
+        return strings.checkForUpdates;
       })(),
       enabled: desktopUpdater.getState().status !== 'downloading' && desktopUpdater.getState().status !== 'installing',
       click: () => {
@@ -129,11 +264,13 @@ function updateTrayMenu(): void {
         } else {
           void desktopUpdater.checkForUpdates().then((next) => {
             if (next.status === 'available' && Notification.isSupported()) {
+              const notifyStrings = getMainStrings();
+              const version = next.latestVersion ?? '';
               new Notification({
-                title: 'TokenFly 有新版本可用',
+                title: notifyStrings.updateNotifyTitle,
                 body: next.canAutoInstall
-                  ? `v${next.latestVersion} 已发布，可在设置页或托盘菜单直接下载并重启安装。`
-                  : `v${next.latestVersion} 已发布，可在设置页或托盘菜单打开下载页。`,
+                  ? notifyStrings.updateNotifyAutoBody(version)
+                  : notifyStrings.updateNotifyManualBody(version),
               }).show();
             }
           });
@@ -142,7 +279,7 @@ function updateTrayMenu(): void {
     },
     { type: 'separator' },
     {
-      label: '退出 TokenFly',
+      label: strings.quit,
       click: () => {
         isQuitting = true;
         app.quit();
@@ -232,7 +369,7 @@ function registerIpcHandlers(): void {
       properties: process.platform === 'darwin'
         ? ['openDirectory', 'createDirectory', 'showHiddenFiles', 'treatPackageAsDirectory']
         : ['openDirectory', 'showHiddenFiles'],
-      title: '选择工作区目录',
+      title: getMainStrings().pickWorkspaceTitle,
     });
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
@@ -288,10 +425,11 @@ app.whenReady().then(async () => {
     })
     .catch((error) => {
       updateTrayMenu();
-      const message = error instanceof Error ? error.message : '无法启动 TokenFly 执行核心';
+      const strings = getMainStrings();
+      const message = error instanceof Error ? error.message : strings.coreStartFallbackError;
       console.error(`[tokenfly-desktop] core start failed: ${message}`);
       if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) {
-        dialog.showErrorBox('TokenFly 启动失败', message);
+        dialog.showErrorBox(strings.coreStartFailedTitle, message);
       }
     });
 

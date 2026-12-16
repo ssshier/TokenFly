@@ -81,6 +81,7 @@ internal data class AppState(
     val pinnedSessionIds: Set<String> = emptySet(),
     val sessionGroupBy: SessionGroupBy = SessionGroupBy.AgentWorkspace,
     val selectedId: String? = null,
+    val syncingSessionId: String? = null,
     val drafts: Map<String, String> = emptyMap(),
     val attachments: Map<String, List<PendingAttachment>> = emptyMap(),
     val expandedItems: Map<String, Set<String>> = emptyMap(),
@@ -286,6 +287,7 @@ internal class TokenFlyViewModel(
                     addingNewDevice = false,
                     pendingVerificationCode = null,
                     selectedId = pendingNotificationSessionId,
+                    syncingSessionId = null,
                     sessions = cached.sessions,
                     pinnedSessionIds = pinStore.load(scopeKey),
                     error = null,
@@ -475,7 +477,7 @@ internal class TokenFlyViewModel(
             pendingNotificationSessionId = id
             generation++
             loadedSessionId = null
-            mutableState.update { it.copy(selectedId = id, error = null, sendUncertain = false) }
+            mutableState.update { it.copy(selectedId = id, syncingSessionId = null, error = null, sendUncertain = false) }
         }
     }
 
@@ -524,7 +526,8 @@ internal class TokenFlyViewModel(
         mutableState.update { current ->
             val next = if (sessionId in current.archivedIds) current.archivedIds - sessionId else current.archivedIds + sessionId
             val nextSelected = if (current.selectedId == sessionId && sessionId in next) null else current.selectedId
-            current.copy(archivedIds = next, selectedId = nextSelected)
+            val nextSyncing = if (current.syncingSessionId == nextSelected) current.syncingSessionId else null
+            current.copy(archivedIds = next, selectedId = nextSelected, syncingSessionId = nextSyncing)
         }
     }
 
@@ -565,7 +568,8 @@ internal class TokenFlyViewModel(
         generation++
         loadedSessionId = null
         if (id != null) SessionNotifier.cancelSession(getApplication(), id)
-        mutableState.update { it.copy(selectedId = id, error = null, sendUncertain = false) }
+        val syncingId = if (id != null && api != null) id else null
+        mutableState.update { it.copy(selectedId = id, syncingSessionId = syncingId, error = null, sendUncertain = false) }
         viewModelScope.launch { refresh() }
     }
 
@@ -653,7 +657,7 @@ internal class TokenFlyViewModel(
             val created = client.create(agent, operationId, workspace, config, permissionMode)
             retryCreate = null
             loadedSessionId = created.id
-            mutableState.update { it.copy(sessions = listOf(created) + it.sessions.filterNot { item -> item.id == created.id }, selectedId = created.id) }
+            mutableState.update { it.copy(sessions = listOf(created) + it.sessions.filterNot { item -> item.id == created.id }, selectedId = created.id, syncingSessionId = null) }
             val promptText = initialPrompt?.trim().orEmpty()
             if (promptText.isNotEmpty() && permissionMode != "read_only") {
                 val opId = UUID.randomUUID().toString()
@@ -880,6 +884,7 @@ internal class TokenFlyViewModel(
                             sessions = updatedSessions,
                             nativeSessions = updatedNative,
                             selectedId = imported.id,
+                            syncingSessionId = null,
                             importingNativeId = null,
                         )
                     }
@@ -904,9 +909,11 @@ internal class TokenFlyViewModel(
         val client = requireNotNull(api)
         client.deleteSession(sessionId)
         mutableState.update { current ->
+            val nextSelected = if (current.selectedId == sessionId) null else current.selectedId
             current.copy(
                 sessions = current.sessions.filterNot { it.id == sessionId },
-                selectedId = if (current.selectedId == sessionId) null else current.selectedId,
+                selectedId = nextSelected,
+                syncingSessionId = if (current.syncingSessionId == nextSelected) current.syncingSessionId else null,
                 archivedIds = current.archivedIds - sessionId,
             )
         }
@@ -1087,6 +1094,7 @@ internal class TokenFlyViewModel(
         pendingNotificationSessionId = null
         val initialMode = if (remote) (client as? RemoteClient)?.currentTransportMode() ?: TransportMode.Relay else TransportMode.Local
         mutableState.update {
+            val nextSelected = pendingTarget ?: it.selectedId
             it.copy(
                 connection = ConnectionStatus.Online,
                 connectionStage = null,
@@ -1102,7 +1110,8 @@ internal class TokenFlyViewModel(
                 deviceAliases = aliases,
                 pinnedSessionIds = pinStore.load(scopeKey),
                 sessions = cachedScope.sessions,
-                selectedId = pendingTarget ?: it.selectedId,
+                selectedId = nextSelected,
+                syncingSessionId = nextSelected,
                 workspace = deviceInfo.workspace,
                 workspaces = deviceInfo.workspaces,
                 availableAgents = deviceInfo.agents,
@@ -1394,6 +1403,7 @@ internal class TokenFlyViewModel(
         transportJob = null
         api?.close()
         api = null
+        mutableState.update { if (it.syncingSessionId == null) it else it.copy(syncingSessionId = null) }
     }
 
     private fun resetConnection(message: String?) {
@@ -1437,6 +1447,7 @@ internal class TokenFlyViewModel(
                 sessions = emptyList(),
                 pinnedSessionIds = emptySet(),
                 selectedId = null,
+                syncingSessionId = null,
                 workspaceView = WorkspaceState(),
                 error = message,
             )
@@ -1516,6 +1527,7 @@ internal class TokenFlyViewModel(
                 mutableState.update { current ->
                     current.copy(
                         sessions = updatedList,
+                        syncingSessionId = if (current.syncingSessionId == sessionId) null else current.syncingSessionId,
                         connection = ConnectionStatus.Online,
                         error = if (current.connection == ConnectionStatus.Reconnecting) null else current.error,
                     )
@@ -1549,7 +1561,10 @@ internal class TokenFlyViewModel(
     }
 
     private suspend fun refreshLocked() {
-        val client = api ?: return
+        val client = api ?: run {
+            mutableState.update { if (it.syncingSessionId == null) it else it.copy(syncingSessionId = null) }
+            return
+        }
         val before = generation
         try {
             val currentState = state.value
@@ -1567,10 +1582,13 @@ internal class TokenFlyViewModel(
                 loadedSessionId = result.loadedSessionId
                 consecutiveRefreshFailures = 0
                 mutableState.update { current ->
+                    val nextSelected = if (current.selectedId in result.tombstoneIds) null else current.selectedId
+                    val nextSyncing = if (current.syncingSessionId == currentState.selectedId || nextSelected == null) null else current.syncingSessionId
                     current.copy(
                         sessions = result.sessions,
                         retentionDays = result.retentionDays,
-                        selectedId = if (current.selectedId in result.tombstoneIds) null else current.selectedId,
+                        selectedId = nextSelected,
+                        syncingSessionId = nextSyncing,
                         connection = ConnectionStatus.Online,
                         error = if (current.connection == ConnectionStatus.Reconnecting) null else current.error,
                     )
@@ -1582,6 +1600,9 @@ internal class TokenFlyViewModel(
         } catch (error: Exception) {
             if (error is CancellationException && error !is TimeoutCancellationException) throw error
             if (client === api) {
+                if (before == generation) {
+                    mutableState.update { if (it.syncingSessionId == null) it else it.copy(syncingSessionId = null) }
+                }
                 if (connections.isFatalConnectionError(error)) {
                     activePinnedDevice = null
                     pinStore.saveLastConnectedDeviceId(null)

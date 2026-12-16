@@ -1,5 +1,5 @@
 import { createServer, type AddressInfo, type Server, type Socket } from 'node:net';
-import { networkInterfaces } from 'node:os';
+import { networkInterfaces, type NetworkInterfaceInfo } from 'node:os';
 
 const MAGIC = Buffer.from('TFL1', 'ascii');
 const ROOM_ID_BYTES = 16;
@@ -7,6 +7,72 @@ const HEADER_BYTES = MAGIC.length + ROOM_ID_BYTES;
 const MAX_FRAME_BYTES = 60 * 1024;
 const MAX_CONNECTIONS = 16;
 const HEADER_TIMEOUT_MS = 5_000;
+
+const IGNORED_IFACE_PATTERN = /^(?:lo\d*|utun\d*|tun\d*|tap\d*|ppp\d*|ipsec\d*|wg\d*|tailscale\d*|zt[a-z0-9]*|bridge\d*|awdl\d*|llw\d*|anpi\d*|ap\d*|vmnet\d*|vboxnet\d*|veth[a-z0-9]*|docker\d*|podman\d*|cni\d*|flannel[a-z0-9.-]*|virbr\d*|pdp_ip\d*|gif\d*|stf\d*)$/i;
+const VIRTUAL_IFACE_NAME_PATTERN = /(?:^|[\s(])(?:vethernet|wsl|hyper-v|virtualbox|vmware|docker|loopback|tailscale|wireguard)(?:$|[\s)])/i;
+const PHYSICAL_IFACE_PATTERN = /^(?:en\d+|eth\d+|wlan\d+|wlp\S+|wlo\S+|enp\S+|eno\S+|ens\S+|wi-fi\b|ethernet\b)/i;
+
+function parseIpv4Prefix(ip: string): [number, number] | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const a = Number(parts[0]);
+  const b = Number(parts[1]);
+  if (!Number.isInteger(a) || !Number.isInteger(b)) return null;
+  return [a, b];
+}
+
+function isExcludedLanIpv4(ip: string): boolean {
+  if (ip === '0.0.0.0' || ip.startsWith('169.254.')) return true;
+  const prefix = parseIpv4Prefix(ip);
+  if (!prefix) return true;
+  const [a, b] = prefix;
+  // Exclude RFC 2544 benchmark range (198.18.0.0/15), commonly used by TUN/fake-IP proxies.
+  return a === 198 && (b === 18 || b === 19);
+}
+
+function isRfc1918Ipv4(ip: string): boolean {
+  const prefix = parseIpv4Prefix(ip);
+  if (!prefix) return false;
+  const [a, b] = prefix;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function isIgnoredInterface(name: string): boolean {
+  return IGNORED_IFACE_PATTERN.test(name) || VIRTUAL_IFACE_NAME_PATTERN.test(name);
+}
+
+function endpointPriority(ifaceName: string, ip: string): number {
+  const physical = PHYSICAL_IFACE_PATTERN.test(ifaceName);
+  const rfc1918 = isRfc1918Ipv4(ip);
+  if (physical && rfc1918) return 0;
+  if (rfc1918) return 1;
+  if (physical) return 2;
+  return 3;
+}
+
+/** Filters out virtual/TUN/fake-IP interfaces and prioritizes physical RFC 1918 LAN endpoints. */
+export function selectLanEndpoints(
+  ifaces: NodeJS.Dict<NetworkInterfaceInfo[]>,
+  port: number,
+  limit = 8,
+): string[] {
+  if (port <= 0 || limit <= 0) return [];
+  const candidates: Array<{ endpoint: string; iface: string; ip: string; priority: number }> = [];
+  const seen = new Set<string>();
+  for (const [name, entries] of Object.entries(ifaces)) {
+    if (!entries || isIgnoredInterface(name)) continue;
+    for (const entry of entries) {
+      if (entry.family !== 'IPv4' || entry.internal) continue;
+      if (isExcludedLanIpv4(entry.address)) continue;
+      const endpoint = `${entry.address}:${port}`;
+      if (seen.has(endpoint)) continue;
+      seen.add(endpoint);
+      candidates.push({ endpoint, iface: name, ip: entry.address, priority: endpointPriority(name, entry.address) });
+    }
+  }
+  candidates.sort((a, b) => a.priority - b.priority || a.iface.localeCompare(b.iface) || a.ip.localeCompare(b.ip));
+  return candidates.slice(0, limit).map((item) => item.endpoint);
+}
 
 export interface LanConnectionHandle {
   isOpen(): boolean;
@@ -81,22 +147,7 @@ export class LanE2eeServer {
 
   getEndpoints(): string[] {
     if (this.closed || !this.server || this.port <= 0) return [];
-    const results: string[] = [];
-    const seen = new Set<string>();
-    const ifaces = networkInterfaces();
-    for (const entries of Object.values(ifaces)) {
-      if (!entries) continue;
-      for (const entry of entries) {
-        if (entry.family !== 'IPv4' || entry.internal) continue;
-        if (entry.address.startsWith('169.254.')) continue;
-        const ep = `${entry.address}:${this.port}`;
-        if (!seen.has(ep)) {
-          seen.add(ep);
-          results.push(ep);
-        }
-      }
-    }
-    return results.slice(0, 8);
+    return selectLanEndpoints(networkInterfaces(), this.port, 8);
   }
 
   close(): void {

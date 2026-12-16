@@ -1315,6 +1315,7 @@ button {
   font-weight: 500;
   line-height: 1.4;
   color: inherit;
+  text-decoration: none;
   cursor: pointer;
   min-width: 0;
   max-width: 165px;
@@ -2669,7 +2670,14 @@ button {
   border-radius: 10px;
 }
 
-.agent-filter-menu button > svg:last-child, .model-choice svg { margin-left: auto; flex-shrink: 0; }
+.agent-filter-menu .agent-filter-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-filter-menu .menu-check, .model-choice svg { margin-left: auto; flex-shrink: 0; }
 .agent-filter-menu button:hover, .agent-filter:hover, .agent-filter:has(+ :popover-open),
 .model-choice:hover, .model-name:hover { background: var(--bg-hover); }
 .model-choice[aria-pressed=true], .agent-filter-menu button[aria-pressed=true] { background: var(--bg-subtle); }
@@ -2873,14 +2881,13 @@ button {
 .workspace-choices small { display: block; color: var(--text-muted); font-size: 11px; font-weight: 400; }
 .workspace-choices button[aria-pressed=true] { background: var(--bg-subtle); }
 
-/* Indicate keyboard focus without drawing a second frame around a picker. */
+/* Indicate keyboard focus without drawing a second frame or underline around a picker. */
 :is(.tf-pill-control, .empty-agent-pill, .agent-filter, .group-mode-btn, .tab-btn,
     .agent-filter-menu button, .model-menu button, .workspace-menu button,
     .settings-page nav button):focus-visible,
 .tf-pill-control:has(.inline-select:focus-visible) {
   outline: none;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
   background-color: var(--bg-active);
   color: var(--text-primary);
 }

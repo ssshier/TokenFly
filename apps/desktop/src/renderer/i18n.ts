@@ -250,6 +250,7 @@ const MESSAGES = {
     openWorkspace: '打开工作区',
     copyWorkspacePath: '复制工作区路径',
     unavailableAgentsWarning: '部分 Agent 扫描不可用：{agents}',
+    timelineNavigation: '对话进度导航',
   },
   en: {
     turnUnderSecond: 'Worked for less than 1s',
@@ -460,6 +461,7 @@ const MESSAGES = {
     openWorkspace: 'Open workspace',
     copyWorkspacePath: 'Copy workspace path',
     unavailableAgentsWarning: 'Unavailable agents during scan: {agents}',
+    timelineNavigation: 'Conversation timeline',
   },
   ja: {
     turnUnderSecond: '作業時間 1秒未満',
@@ -670,6 +672,7 @@ const MESSAGES = {
     openWorkspace: 'ワークスペースを開く',
     copyWorkspacePath: 'ワークスペースのパスをコピー',
     unavailableAgentsWarning: 'スキャン不可の Agent: {agents}',
+    timelineNavigation: '会話タイムライン',
   },
   ko: {
     turnUnderSecond: '작업 시간 1초 미만',
@@ -880,6 +883,7 @@ const MESSAGES = {
     openWorkspace: '워크스페이스 열기',
     copyWorkspacePath: '워크스페이스 경로 복사',
     unavailableAgentsWarning: '스캔할 수 없는 Agent: {agents}',
+    timelineNavigation: '대화 타임라인',
   },
 } as const;
 

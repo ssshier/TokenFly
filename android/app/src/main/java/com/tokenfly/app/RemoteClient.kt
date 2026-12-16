@@ -63,6 +63,8 @@ internal class RemoteClient(
     @Volatile private var directTransport: WebRtcDirectTransport? = null
     @Volatile private var negotiatingTransport: WebRtcDirectTransport? = null
     @Volatile private var lanTransport: LanNoiseTransport? = null
+    private val probingLan = AtomicReference<LanNoiseTransport?>(null)
+    @Volatile private var lanActivatedAtMs: Long = 0L
     @Volatile private var transportPolicy: TransportPolicy = transportPolicy
     @Volatile private var hostSupportsWebRtc: Boolean = false
     @Volatile private var hostSupportsTrickleIce: Boolean = false
@@ -206,8 +208,12 @@ internal class RemoteClient(
         val identity = keyStore.loadOrCreateIdentity()
         clientIdentity = identity
 
-        val canRaceLan = device.lanEndpoints.isNotEmpty() && transportPolicy != TransportPolicy.RelayOnly
-        val wonByLan = if (canRaceLan) {
+        val lanCooldownActive = device.lanEndpoints.isNotEmpty() && isLanInCooldown(device)
+        if (lanCooldownActive) {
+            logRelayWarn("Skipping LAN race for ${device.deviceId} due to recent LAN failure cooldown")
+        }
+        val canRaceLan = device.lanEndpoints.isNotEmpty() && transportPolicy != TransportPolicy.RelayOnly && !lanCooldownActive
+        val (wonByLan, info) = if (canRaceLan) {
             raceLanAndRelay(device, relay, identity, timeoutMs)
         } else {
             val session = AndroidE2eeSession.forReconnect(device, identity)
@@ -221,10 +227,9 @@ internal class RemoteClient(
                 closeClientOnFailure = true,
                 onVerificationCode = {},
             )
-            false
+            onStage(ConnectionStage.Syncing)
+            false to deviceInfo()
         }
-        onStage(ConnectionStage.Syncing)
-        val info = deviceInfo()
         val updated = persistLanEndpoints(device, info)
         cachedWorkspace = info.workspace
         hostSupportsWebRtc = info.supportsWebRtc
@@ -244,13 +249,18 @@ internal class RemoteClient(
         relay: RelayClient,
         identity: ClientE2eeIdentity,
         timeoutMs: Long,
-    ): Boolean {
-        val winner = CompletableDeferred<Boolean>() // true = LAN, false = Relay
+    ): Pair<Boolean, DeviceInfo> {
+        val deadlineMs = System.currentTimeMillis() + timeoutMs
+        fun remainingMs(): Long = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L)
+
+        val winner = CompletableDeferred<Boolean>() // true = LAN verified, false = Relay verified
+        val relayOutcome = CompletableDeferred<DeviceInfo>()
         val relayError = AtomicReference<Throwable?>(null)
         val lanDone = AtomicBoolean(false)
         val relayDone = AtomicBoolean(false)
+        val lanAccepted = AtomicBoolean(false)
         val lanAttempts = Collections.synchronizedList(ArrayList<LanNoiseTransport>())
-        val winningLan = AtomicReference<LanNoiseTransport?>(null)
+        val winningLan = AtomicReference<Pair<LanNoiseTransport, DeviceInfo>?>(null)
         val relaySession = AndroidE2eeSession.forReconnect(device, identity)
         synchronized(sessionLock) { e2eeSession = relaySession }
 
@@ -260,18 +270,33 @@ internal class RemoteClient(
                     relay = relay,
                     roomId = device.roomId,
                     session = relaySession,
-                    timeoutMs = timeoutMs,
+                    timeoutMs = remainingMs(),
                     reconnectDevice = device,
                     closeClientOnFailure = false,
                     onVerificationCode = {},
                 )
-                if (!winner.complete(false)) {
-                    closeRelaySocketSilently()
+                if (lanAccepted.get() || closed.get()) {
+                    relayOutcome.completeExceptionally(CancellationException("Relay superseded"))
+                    return@launch
                 }
+                onStage(ConnectionStage.Syncing)
+                val info = SessionJsonParser.parseDeviceInfo(
+                    callOverRelay("system.hello", helloParams(), remainingMs().coerceAtMost(15_000L)),
+                )
+                if (lanAccepted.get() || closed.get()) {
+                    relayOutcome.completeExceptionally(CancellationException("Relay superseded"))
+                    return@launch
+                }
+                relayOutcome.complete(info)
+                winner.complete(false)
             } catch (error: Throwable) {
-                if (error is CancellationException && error !is TimeoutCancellationException) return@launch
+                if (error is CancellationException && error !is TimeoutCancellationException) {
+                    relayOutcome.completeExceptionally(error)
+                    return@launch
+                }
                 relayError.set(error)
                 relayDone.set(true)
+                relayOutcome.completeExceptionally(error)
                 if (lanDone.get() && !winner.isCompleted) {
                     winner.completeExceptionally(error)
                 }
@@ -279,16 +304,37 @@ internal class RemoteClient(
         }
 
         val lanJob = scope.launch {
+            var candidate: LanNoiseTransport? = null
             try {
-                val candidate = raceLanEndpoints(device, identity, lanAttempts)
+                candidate = raceLanEndpoints(device, identity, lanAttempts)
                 if (candidate != null) {
-                    winningLan.set(candidate)
+                    onStage(ConnectionStage.Syncing)
+                    probingLan.set(candidate)
+                    val lanInfo = try {
+                        if (!candidate.isReady()) throw IllegalStateException(tr(R.string.ui_connection_closed_30f12a))
+                        val helloTimeout = remainingMs().coerceAtMost(LAN_HELLO_TIMEOUT_MS)
+                        SessionJsonParser.parseDeviceInfo(
+                            callOverLan(candidate, "system.hello", helloParams(), helloTimeout),
+                        )
+                    } finally {
+                        probingLan.compareAndSet(candidate, null)
+                    }
+                    winningLan.set(candidate to lanInfo)
                     if (winner.complete(true)) {
                         return@launch
                     }
                     candidate.close()
                 }
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                if (error is CancellationException && error !is TimeoutCancellationException) {
+                    ignoreErrors { candidate?.close() }
+                    return@launch
+                }
+                logRelayWarn("LAN probe/hello failed for ${device.deviceId}, falling back to relay", error)
+                if (candidate != null && !closed.get()) {
+                    recordLanFailure(device)
+                }
+                ignoreErrors { candidate?.close() }
             }
             lanDone.set(true)
             if (relayDone.get() && !winner.isCompleted) {
@@ -297,25 +343,42 @@ internal class RemoteClient(
         }
 
         return try {
-            val isLan = withTimeout(timeoutMs) { winner.await() }
+            val isLan = withTimeout(remainingMs()) { winner.await() }
             if (isLan) {
-                relayJob.cancel()
-                closeRelaySocketSilently()
-                val activeLan = winningLan.get()!!
-                synchronized(directLock) {
+                val (activeLan, lanInfo) = winningLan.get()!!
+                val installed = synchronized(directLock) {
                     if (closed.get() || transportPolicy == TransportPolicy.RelayOnly) {
                         activeLan.close()
                         throw IllegalStateException(tr(R.string.ui_connection_closed_30f12a))
                     }
-                    lanTransport = activeLan
-                    mutableTransportMode.value = TransportMode.LanDirect
+                    if (!activeLan.isReady()) {
+                        false
+                    } else {
+                        lanTransport = activeLan
+                        lanActivatedAtMs = System.currentTimeMillis()
+                        lanAccepted.set(true)
+                        mutableTransportMode.value = TransportMode.LanDirect
+                        true
+                    }
                 }
-                startLanHeartbeat(activeLan)
-                true
+                if (installed) {
+                    clearLanFailure(device)
+                    relayJob.cancel()
+                    closeRelaySocketSilently()
+                    startLanHeartbeat(activeLan)
+                    true to lanInfo
+                } else {
+                    logRelayWarn("LAN transport closed before activation for ${device.deviceId}, waiting for relay")
+                    recordLanFailure(device)
+                    ignoreErrors { activeLan.close() }
+                    val relayInfo = withTimeout(remainingMs()) { relayOutcome.await() }
+                    false to relayInfo
+                }
             } else {
                 lanJob.cancel()
                 synchronized(lanAttempts) { lanAttempts.toList() }.forEach { ignoreErrors { it.close() } }
-                false
+                val relayInfo = withTimeout(remainingMs()) { relayOutcome.await() }
+                false to relayInfo
             }
         } catch (error: Throwable) {
             relayJob.cancel()
@@ -349,7 +412,10 @@ internal class RemoteClient(
                     if (!winner.complete(transport)) {
                         transport.close()
                     }
-                } catch (_: Throwable) {
+                } catch (error: Throwable) {
+                    if (!(error is CancellationException && error !is TimeoutCancellationException) && !winner.isCompleted) {
+                        logRelayWarn("LAN endpoint $host:$port failed", error)
+                    }
                     transport.close()
                 } finally {
                     if (remaining.decrementAndGet() == 0 && !winner.isCompleted) {
@@ -363,7 +429,7 @@ internal class RemoteClient(
             jobs.forEach { it.cancel() }
             synchronized(attempts) { attempts.toList() }.forEach { if (it !== chosen) ignoreErrors { it.close() } }
             chosen
-        } catch (error: Throwable) {
+        } catch (_: Throwable) {
             jobs.forEach { it.cancel() }
             synchronized(attempts) { attempts.toList() }.forEach { ignoreErrors { it.close() } }
             null
@@ -371,17 +437,28 @@ internal class RemoteClient(
     }
 
     private fun handleLanClosed(ended: LanNoiseTransport) {
+        val wasProbing = probingLan.compareAndSet(ended, null)
         val wasActive = synchronized(directLock) {
             if (lanTransport === ended) {
                 lanTransport = null
                 true
             } else false
         }
-        if (!wasActive) return
+        if (!wasActive) {
+            if (wasProbing) {
+                failPendingRpcs(RpcChannel.Lan, IllegalStateException(tr(R.string.ui_remote_connection_closed_87ff4c)))
+            }
+            return
+        }
         lanHeartbeatJob?.cancel()
         lanHeartbeatJob = null
         failPendingRpcs(RpcChannel.Lan, IllegalStateException(tr(R.string.ui_remote_connection_closed_87ff4c)))
         if (closed.get()) return
+        val activatedAt = lanActivatedAtMs
+        if (!relayAvailable.get() && activatedAt > 0L && System.currentTimeMillis() - activatedAt <= LAN_EARLY_DROP_WINDOW_MS) {
+            logRelayWarn("LAN transport dropped shortly after activation, cooling down LAN")
+            recordLanFailure(activeDevice)
+        }
         if (directTransport?.isReady() != true) {
             mutableTransportMode.value = TransportMode.Relay
         }
@@ -424,6 +501,11 @@ internal class RemoteClient(
         negotiatingTransport?.close()
         negotiatingTransport = null
         clearCandidateBatch()
+        synchronized(directLock) {
+            if (!closed.get() && mutableTransportMode.value == TransportMode.WebRtcConnecting) {
+                mutableTransportMode.value = if (lanTransport?.isReady() == true) TransportMode.LanDirect else TransportMode.Relay
+            }
+        }
         when (policy) {
             TransportPolicy.RelayOnly -> {
                 directHeartbeatJob?.cancel()
@@ -617,6 +699,9 @@ internal class RemoteClient(
                 synchronized(directLock) {
                     if (closed.get() || !activeCandidate.isReady() || transportPolicy == TransportPolicy.RelayOnly || lanTransport?.isReady() == true) {
                         activeCandidate.close()
+                        if (!closed.get() && mutableTransportMode.value == TransportMode.WebRtcConnecting) {
+                            mutableTransportMode.value = if (lanTransport?.isReady() == true) TransportMode.LanDirect else TransportMode.Relay
+                        }
                         return@launch
                     }
                     directTransport = activeCandidate
@@ -636,11 +721,15 @@ internal class RemoteClient(
                 }
             } catch (error: Throwable) {
                 clearCandidateBatch()
-                if (error is CancellationException) throw error
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 candidate?.close()
-                if (directTransport === candidate) directTransport = null
+                synchronized(directLock) {
+                    if (directTransport === candidate) directTransport = null
+                    if (!closed.get() && directTransport == null) {
+                        mutableTransportMode.value = if (lanTransport?.isReady() == true) TransportMode.LanDirect else TransportMode.Relay
+                    }
+                }
                 if (!closed.get()) {
-                    mutableTransportMode.value = if (lanTransport?.isReady() == true) TransportMode.LanDirect else TransportMode.Relay
                     scheduleDirectUpgradeRetry()
                 }
             } finally {
@@ -1329,6 +1418,7 @@ internal class RemoteClient(
         negotiatingTransport = null
         directTransport?.close()
         directTransport = null
+        probingLan.getAndSet(null)?.close()
         lanTransport?.close()
         lanTransport = null
         scope.cancel()
@@ -1371,6 +1461,31 @@ internal class RemoteClient(
         const val CANDIDATE_BATCH_MS = 80L
         const val DIRECT_HEARTBEAT_INTERVAL_MS = 12_000L
         const val LAN_HEARTBEAT_INTERVAL_MS = 15_000L
+        const val LAN_HELLO_TIMEOUT_MS = 4_000L
+        const val LAN_EARLY_DROP_WINDOW_MS = 5_000L
+        const val LAN_COOLDOWN_MS = 60_000L
+        private val lanCooldownUntilMs = ConcurrentHashMap<String, Long>()
+
+        private fun lanCooldownKey(device: PinnedDevice): String =
+            "${device.deviceId}|${device.lanEndpoints.joinToString(",")}"
+
+        private fun isLanInCooldown(device: PinnedDevice): Boolean {
+            val key = lanCooldownKey(device)
+            val until = lanCooldownUntilMs[key] ?: return false
+            if (System.currentTimeMillis() < until) return true
+            lanCooldownUntilMs.remove(key, until)
+            return false
+        }
+
+        private fun recordLanFailure(device: PinnedDevice?) {
+            if (device == null || device.lanEndpoints.isEmpty()) return
+            lanCooldownUntilMs[lanCooldownKey(device)] = System.currentTimeMillis() + LAN_COOLDOWN_MS
+        }
+
+        private fun clearLanFailure(device: PinnedDevice?) {
+            if (device == null) return
+            lanCooldownUntilMs.remove(lanCooldownKey(device))
+        }
         const val DIRECT_HEARTBEAT_TIMEOUT_MS = 5_000L
         const val PROBE_TIMEOUT_MS = 6_000L
         val DIRECT_RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 45_000L, 120_000L)

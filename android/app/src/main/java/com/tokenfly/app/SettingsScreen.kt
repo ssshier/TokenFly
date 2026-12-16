@@ -122,21 +122,25 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
 
     BackHandler { model.closeSettings() }
 
-    val activeDeviceLabel = remember(state.isRemote, state.activeDeviceId, state.deviceAliases) {
+    val localeTag = AppLanguage.selectedTag
+    val activeDeviceLabel = remember(state.isRemote, state.activeDeviceId, state.deviceAliases, localeTag) {
         if (state.isRemote) deviceDisplayName(state.activeDeviceId, state.deviceAliases) else tr(R.string.ui_native_daemon_ecaef0)
     }
     val initials = remember(activeDeviceLabel) {
         val letters = activeDeviceLabel.filter { it.isLetterOrDigit() }.take(2).uppercase()
         letters.ifEmpty { "PC" }
     }
-    val transportValue = remember(state.isRemote, state.transportMode) {
+    val transportValue = remember(state.isRemote, state.connection, state.transportMode, localeTag) {
         when {
             !state.isRemote -> tr(R.string.ui_native_debugging_956e76)
+            state.connection == ConnectionStatus.Connecting -> tr(R.string.ui_connecting_ee9ebe)
+            state.connection == ConnectionStatus.Reconnecting -> tr(R.string.ui_reconnecting_e35d50)
+            state.connection != ConnectionStatus.Online -> tr(R.string.device_offline)
             state.transportMode == TransportMode.LanDirect -> tr(R.string.transport_lan_direct)
             state.transportMode == TransportMode.WebRtcLan -> "WebRTC · LAN"
             state.transportMode == TransportMode.WebRtcP2p -> "WebRTC · P2P"
             state.transportMode == TransportMode.WebRtcTurn -> "WebRTC · TURN"
-            state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_webrtc_negotiating_e66e03)
+            state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.connection_banner_upgrading)
             else -> tr(R.string.ui_e2ee_relay_f4718b)
         }
     }
@@ -146,7 +150,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     val activePinnedRelay = remember(state.activeDeviceId, state.pinnedDevices) {
         state.pinnedDevices.firstOrNull { it.deviceId == state.activeDeviceId }?.relayUrl
     }
-    val relaySummary = remember(state.configuredRelayUrl, activePinnedRelay) {
+    val relaySummary = remember(state.configuredRelayUrl, activePinnedRelay, localeTag) {
         (state.configuredRelayUrl.takeIf { it.isNotBlank() } ?: activePinnedRelay)
             ?.removePrefix("wss://")
             ?.removePrefix("ws://")
@@ -532,9 +536,9 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
         }
         SettingsModal.Transport -> {
             val policyChoices = listOf(
-                Triple(TransportPolicy.Auto, "自动（优先直连）", "优先尝试 LAN / P2P / TURN，不可用时自动走加密中继"),
-                Triple(TransportPolicy.RelayOnly, "仅中继", "始终通过端到端加密中继通信，跳过 WebRTC 协商"),
-                Triple(TransportPolicy.DirectOnly, "仅直连（禁用 TURN）", "仅尝试局域网与 P2P 直连，不使用 TURN 转发，失败时回退中继"),
+                Triple(TransportPolicy.Auto, tr(R.string.transport_policy_auto_title), tr(R.string.transport_policy_auto_desc)),
+                Triple(TransportPolicy.RelayOnly, tr(R.string.transport_policy_relay_only_title), tr(R.string.transport_policy_relay_only_desc)),
+                Triple(TransportPolicy.DirectOnly, tr(R.string.transport_policy_direct_only_title), tr(R.string.transport_policy_direct_only_desc)),
             )
             TokenFlySheetDialog(
                 onDismissRequest = { activeModal = null },
@@ -547,8 +551,11 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
                     Text(
                         when {
                             !state.isRemote -> tr(R.string.ui_native_loopback_http_debug_build_only_745874)
+                            state.connection != ConnectionStatus.Online -> tr(R.string.transport_desc_not_connected)
+                            state.transportMode == TransportMode.LanDirect -> tr(R.string.transport_desc_lan_direct)
                             state.transportMode.isWebRtcDirect ->
                                 tr(R.string.ui_currently_transmitted_via_webrtc_datac_11a415)
+                            state.transportPolicy == TransportPolicy.RelayOnly -> tr(R.string.transport_desc_relay_only)
                             else ->
                                 tr(R.string.ui_the_end_to_end_ciphertext_is_currently_2f3b3f)
                         },

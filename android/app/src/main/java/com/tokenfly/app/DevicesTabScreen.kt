@@ -142,20 +142,23 @@ internal fun DevicesPanel(
                 Spacer(Modifier.height(10.dp))
                 val workspaceName = state.workspace.ifEmpty { tr(R.string.ui_not_obtained_c9c37a) }
                 Text(tr(R.string.ui_workspace_7f2fa3, workspaceName), color = colors.muted, fontSize = 12.sp)
-                Text(
-                    text = when {
-                        !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
-                        state.transportMode == TransportMode.LanDirect -> tr(R.string.transport_lan_direct)
-                        state.transportMode == TransportMode.WebRtcLan -> tr(R.string.transport_webrtc_lan)
-                        state.transportMode == TransportMode.WebRtcP2p -> tr(R.string.transport_webrtc_p2p)
-                        state.transportMode == TransportMode.WebRtcTurn -> tr(R.string.transport_webrtc_turn)
-                        state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
-                        else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
-                    },
-                    color = colors.muted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
+                if (state.connection == ConnectionStatus.Online) {
+                    val channelPrefix = tr(R.string.ui_transmission_channel_260d31)
+                    Text(
+                        text = when {
+                            !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
+                            state.transportMode == TransportMode.LanDirect -> "$channelPrefix: ${tr(R.string.transport_lan_direct)}"
+                            state.transportMode == TransportMode.WebRtcLan -> "$channelPrefix: ${tr(R.string.transport_webrtc_lan)}"
+                            state.transportMode == TransportMode.WebRtcP2p -> "$channelPrefix: ${tr(R.string.transport_webrtc_p2p)}"
+                            state.transportMode == TransportMode.WebRtcTurn -> "$channelPrefix: ${tr(R.string.transport_webrtc_turn)}"
+                            state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
+                            else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
+                        },
+                        color = colors.muted,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
                 if (state.isRemote) {
                     Text(
                         text = tr(R.string.ui_configurable_stun_across_network_conne_3f615b),

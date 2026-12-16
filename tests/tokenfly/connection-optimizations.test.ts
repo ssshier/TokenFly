@@ -4,18 +4,18 @@ import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { connect as connectTcp, type AddressInfo, type Socket } from 'node:net';
-import { tmpdir } from 'node:os';
+import { tmpdir, type NetworkInterfaceInfo } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { createAuthenticatedDevelopmentRelay } from '../../apps/relay/src/authenticated.ts';
 import { loadOrCreateStorageKey, resolveTokenFlyConfig, saveRelayCredentials } from '../../apps/tokenfly/src/config.ts';
-import { LanE2eeServer, type LanConnectionHandle } from '../../apps/tokenfly/src/lan-server.ts';
+import { LanE2eeServer, selectLanEndpoints, type LanConnectionHandle } from '../../apps/tokenfly/src/lan-server.ts';
 import { DaemonRelayBridge, loadOrCreateRoutingIdentity } from '../../apps/tokenfly/src/relay-bridge.ts';
 import { startTokenFlyCore } from '../../apps/tokenfly/src/runtime.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
-import { PairingManager, PairingStore, loadOrCreateDaemonIdentity } from '../../packages/crypto/src/index.ts';
+import { ClientE2eeSession, PairingManager, PairingStore, generateX25519KeyPair, loadOrCreateDaemonIdentity } from '../../packages/crypto/src/index.ts';
 import type { AuthenticatedRelayClient } from '../../packages/relay-client/src/client.ts';
 
 const LOOPBACK = '127.0.0.1';
@@ -418,4 +418,200 @@ test('startTokenFlyCore retries transient 503 auto-connect and fast-paths persis
   await waitFor(() => muxUpgrades >= 1 && loginCalls === 1, 4_000);
   await waitFor(async () => core3!.relayBridge !== initialBridge && (await getStatus(core3!)).state === 'connected', 4_000);
   await waitFor(() => muxUpgrades >= 2, 4_000);
+});
+
+class FakeLanHandle implements LanConnectionHandle {
+  open = true;
+  sent: Buffer[] = [];
+  closedCount = 0;
+  onSend?: (frame: Buffer) => void;
+
+  isOpen(): boolean {
+    return this.open;
+  }
+
+  send(frame: Uint8Array): void {
+    if (!this.open) return;
+    const buf = Buffer.from(frame);
+    this.sent.push(buf);
+    this.onSend?.(buf);
+  }
+
+  close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.closedCount += 1;
+  }
+}
+
+test('selectLanEndpoints filters virtual/TUN/fake-IP interfaces and prioritizes physical RFC 1918', () => {
+  const ipv4 = (address: string, internal = false): NetworkInterfaceInfo => ({
+    address,
+    netmask: '255.255.255.0',
+    family: 'IPv4',
+    mac: '00:00:00:00:00:00',
+    internal,
+    cidr: `${address}/24`,
+  });
+  const ipv6 = (address: string): NetworkInterfaceInfo => ({
+    address,
+    netmask: 'ffff:ffff:ffff:ffff::',
+    family: 'IPv6',
+    mac: '00:00:00:00:00:00',
+    internal: false,
+    scopeid: 0,
+    cidr: `${address}/64`,
+  });
+
+  const ifaces: NodeJS.Dict<NetworkInterfaceInfo[]> = {
+    lo0: [ipv4('127.0.0.1', true)],
+    utun4: [ipv4('192.168.0.23')],
+    utun7: [ipv4('198.18.0.1')],
+    bridge100: [ipv4('192.168.128.1')],
+    awdl0: [ipv4('169.254.1.2')],
+    llw0: [ipv4('192.168.50.2')],
+    anpi0: [ipv4('169.254.10.20')],
+    vmnet8: [ipv4('172.16.99.1')],
+    docker0: [ipv4('172.17.0.1')],
+    'vEthernet (WSL)': [ipv4('172.25.0.1')],
+    en0: [ipv6('fe80::1'), ipv4('169.254.2.3'), ipv4('0.0.0.0'), ipv4('198.19.0.5'), ipv4('172.16.102.215'), ipv4('100.64.0.10')],
+    custom0: [ipv4('10.0.0.12'), ipv4('100.64.1.1')],
+    wlan0: [ipv4('192.168.1.50')],
+  };
+
+  assert.deepEqual(selectLanEndpoints(ifaces, 45678, 8), [
+    '172.16.102.215:45678',
+    '192.168.1.50:45678',
+    '10.0.0.12:45678',
+    '100.64.0.10:45678',
+    '100.64.1.1:45678',
+  ]);
+  assert.deepEqual(selectLanEndpoints(ifaces, 45678, 2), [
+    '172.16.102.215:45678',
+    '192.168.1.50:45678',
+  ]);
+  assert.deepEqual(selectLanEndpoints(ifaces, 0, 8), []);
+});
+
+test('DaemonRelayBridge prevents unauthenticated and idle LAN probes from preempting active LAN until business traffic', async (t) => {
+  const workspace = await mkdtemp(join(tmpdir(), 'tokenfly-lan-preempt-'));
+  const manager = new SessionManager({ workspace });
+  const daemon = loadOrCreateDaemonIdentity({ allowEphemeral: true });
+  const store = new PairingStore();
+  const pairing = new PairingManager({ deviceId: daemon.deviceId, keyPair: daemon.keyPair, store });
+  t.after(async () => {
+    pairing.close();
+    store.close();
+    manager.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+
+  const { qr } = pairing.createInvite({ relayUrl: 'wss://relay.test', relayId: 'b'.repeat(32), ttlMs: 300_000 });
+  const clientKeys = generateX25519KeyPair();
+  const clientId = randomBytes(16).toString('hex');
+  const pairClient = new ClientE2eeSession({ mode: 'pairing', qr, clientKeyPair: clientKeys, clientId, clientName: 'Pixel' });
+  const pairDaemon = pairing.openSession('pairing');
+  const step2 = pairClient.receiveFrame(pairDaemon.receiveFrame(pairClient.start()).outgoing[0]!);
+  let pending = pairDaemon.getPendingPairing();
+  for (const out of step2.outgoing) {
+    const res = pairDaemon.receiveFrame(out);
+    if (res.pendingPairing) pending = res.pendingPairing;
+  }
+  assert.ok(pending);
+  const { record, outgoing: acceptFrames } = pending.confirm();
+  for (const out of acceptFrames) pairClient.receiveFrame(out);
+  const pinnedDaemonPublicKey = pairClient.getDaemonPublicKey()!;
+  pairClient.close();
+  pairDaemon.close();
+
+  const relayClient = {
+    relayUrl: 'https://relay.test',
+    relayId: 'b'.repeat(32),
+    connectMultiplex() {
+      return new FakeRelaySocket() as unknown as WebSocket;
+    },
+    async connect() {
+      return new FakeRelaySocket() as unknown as WebSocket;
+    },
+    async fetchIceServersWithMeta() {
+      return { iceServers: [], ttlSeconds: 300 };
+    },
+  } as unknown as AuthenticatedRelayClient;
+
+  const bridge = new DaemonRelayBridge({
+    manager,
+    pairing,
+    relayClient,
+    publicRelayUrl: 'wss://relay.test',
+    enableLan: false,
+    multiplex: true,
+    heartbeatIntervalMs: 0,
+  });
+  t.after(() => bridge.close());
+  bridge.start();
+
+  const acceptLan = (bridge as unknown as {
+    acceptLanConnection: (roomId: string, handle: LanConnectionHandle) => { onFrame: (frame: Buffer) => void; onClose: () => void } | null;
+  }).acceptLanConnection.bind(bridge);
+
+  const openAuthenticatedLan = async () => {
+    const handle = new FakeLanHandle();
+    const callbacks = acceptLan(record.roomId, handle);
+    assert.ok(callbacks, 'expected reconnect room to accept LAN connection');
+    const session = new ClientE2eeSession({
+      mode: 'reconnect',
+      deviceId: daemon.deviceId,
+      pinnedDaemonPublicKey,
+      clientKeyPair: clientKeys,
+    });
+    t.after(() => session.close());
+    const receivedMessages: Array<Record<string, unknown>> = [];
+    handle.onSend = (buf) => {
+      const res = session.receiveFrame(buf);
+      for (const reply of res.outgoing) callbacks.onFrame(Buffer.from(reply));
+      if (res.businessMessage) {
+        receivedMessages.push(JSON.parse(res.businessMessage.toString('utf8')) as Record<string, unknown>);
+      }
+    };
+    callbacks.onFrame(Buffer.from(session.start()));
+    await waitFor(() => session.getPhase() === 'authorized', 2_000);
+    const sendPing = async (requestId: string) => {
+      const payload = Buffer.from(JSON.stringify({ kind: 'request', requestId, method: 'transport.ping', params: {} }), 'utf8');
+      for (const chunk of session.sendBusinessMessage(payload)) {
+        callbacks.onFrame(Buffer.from(chunk));
+      }
+      await waitFor(() => receivedMessages.some((m) => m.requestId === requestId), 2_000);
+      return receivedMessages.find((m) => m.requestId === requestId)!;
+    };
+    return { handle, callbacks, session, sendPing };
+  };
+
+  const lan1 = await openAuthenticatedLan();
+  assert.equal(lan1.handle.open, true);
+
+  // Unauthenticated probes (idle and malformed) must not disturb lan1.
+  const unauthIdle = new FakeLanHandle();
+  const unauthIdleCb = acceptLan(record.roomId, unauthIdle);
+  assert.ok(unauthIdleCb);
+  const unauthBad = new FakeLanHandle();
+  const unauthBadCb = acceptLan(record.roomId, unauthBad);
+  assert.ok(unauthBadCb);
+  unauthBadCb.onFrame(Buffer.from([0xff, 0x00, 0x01, 0x02]));
+  await waitFor(() => !unauthBad.open, 2_000);
+  assert.equal(lan1.handle.open, true);
+
+  // Authenticated idle sibling probe must remain pending without closing active lan1.
+  const sibling = await openAuthenticatedLan();
+  await delay(50);
+  assert.equal(lan1.handle.open, true, 'idle authenticated sibling must not preempt active LAN');
+  assert.equal(sibling.handle.open, true);
+
+  const ping1 = await lan1.sendPing('ping-lan1');
+  assert.equal(ping1.ok, true);
+
+  // First business message on sibling promotes it and closes lan1.
+  const pingSibling = await sibling.sendPing('ping-sibling');
+  assert.equal(pingSibling.ok, true);
+  assert.equal(sibling.handle.open, true);
+  assert.equal(lan1.handle.open, false, 'promoted replacement LAN should close previous active LAN');
 });

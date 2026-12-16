@@ -528,4 +528,13 @@
     <string name="transport_relay_turn_label">E2EE 中継 (TURN)</string>
     <string name="connection_reconnect_now">今すぐ再接続</string>
     <string name="connection_banner_upgrading">E2EE リレー（直結へ切替中…）</string>
+    <string name="transport_policy_auto_title">自動（直接接続を優先）</string>
+    <string name="transport_policy_auto_desc">LAN・P2P・TURN を優先し、利用できない場合は暗号化リレーにフォールバックします。</string>
+    <string name="transport_policy_relay_only_title">リレーのみ</string>
+    <string name="transport_policy_relay_only_desc">常にエンドツーエンド暗号化リレー経由で通信し、WebRTC 交渉をスキップします。</string>
+    <string name="transport_policy_direct_only_title">直接接続のみ（TURN 無効）</string>
+    <string name="transport_policy_direct_only_desc">TURN 転送を使わず LAN と P2P の直接接続のみを試行し、失敗時はリレーに戻ります。</string>
+    <string name="transport_desc_lan_direct">現在ローカルネットワーク経由で直接接続し、Noise_XX でエンドツーエンド暗号化されています。</string>
+    <string name="transport_desc_relay_only">現在のポリシーによりエンドツーエンド暗号化リレー経由で通信しています。WebRTC 交渉は無効です。</string>
+    <string name="transport_desc_not_connected">現在ホストデバイスに接続されていません。接続後に実際の転送チャネルが表示されます。</string>
 </resources>

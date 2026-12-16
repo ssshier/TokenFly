@@ -1527,6 +1527,7 @@ export function App() {
           <section className="chat-column">
             {activeSession && (
               <TimelineMinimap
+                locale={locale}
                 entries={minimapEntries}
                 activeId={activeBlockId}
                 onJump={(id) => {

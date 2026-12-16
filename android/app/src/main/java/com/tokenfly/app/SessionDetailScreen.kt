@@ -7,6 +7,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,11 +67,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -70,6 +85,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -79,7 +95,7 @@ private var lastMeasuredBottomDockHeightPx = 0
 @Composable
 internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyViewModel) {
     val colors = LocalTokenFlyColors.current
-    BackHandler { model.select(null) }
+    BackHandler(enabled = state.selectedId == session.id) { model.select(null) }
 
     var confirmForceStop by remember(session.id) { mutableStateOf(false) }
     var confirmClose by remember(session.id) { mutableStateOf(false) }
@@ -105,6 +121,61 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     var seenCount by remember(session.id) { mutableIntStateOf(session.timeline.size) }
     var followTail by remember(session.id) { mutableStateOf(savedAnchor == null) }
     var scrollingToTail by remember(session.id) { mutableStateOf(false) }
+    val isSyncingSession = state.syncingSessionId == session.id
+    val isSyncingEmpty = isSyncingSession && session.timeline.isEmpty()
+    val isSyncingRefresh = isSyncingSession && session.timeline.isNotEmpty()
+    var showSyncPlaceholder by remember(session.id) { mutableStateOf(false) }
+    var showRefreshPill by remember(session.id) { mutableStateOf(false) }
+    var contentRevealReady by remember(session.id) { mutableStateOf(session.timeline.isNotEmpty()) }
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (contentRevealReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "session_content_alpha",
+    )
+    val contentOffsetY by animateDpAsState(
+        targetValue = if (contentRevealReady) 0.dp else 14.dp,
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+        label = "session_content_offset",
+    )
+
+    LaunchedEffect(session.id, isSyncingEmpty) {
+        if (isSyncingEmpty) {
+            delay(60L)
+            showSyncPlaceholder = true
+        } else {
+            showSyncPlaceholder = false
+        }
+    }
+
+    LaunchedEffect(session.id, isSyncingRefresh) {
+        if (isSyncingRefresh) {
+            delay(260L)
+            showRefreshPill = true
+        } else {
+            showRefreshPill = false
+        }
+    }
+
+    LaunchedEffect(session.id, timelineEntries.isEmpty(), isSyncingEmpty) {
+        if (!contentRevealReady && timelineEntries.isNotEmpty()) {
+            if (followTail && !userDragging) {
+                seenCount = session.timeline.size
+                scrollingToTail = true
+                try {
+                    repeat(3) {
+                        withFrameNanos { }
+                        val count = listState.layoutInfo.totalItemsCount
+                        if (count > 0 && listState.canScrollForward) {
+                            listState.scrollToItem(count - 1)
+                        }
+                    }
+                } finally {
+                    scrollingToTail = false
+                }
+            }
+            contentRevealReady = true
+        }
+    }
 
     DisposableEffect(session.id) {
         onDispose {
@@ -131,11 +202,12 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         session.timeline.size,
         timelineEntries.size,
         session.timeline.lastOrNull()?.text?.length,
+        contentRevealReady,
         followTail,
         userDragging,
         bottomDockHeightPx,
     ) {
-        if (followTail && !userDragging && timelineEntries.isNotEmpty()) {
+        if (contentRevealReady && followTail && !userDragging && timelineEntries.isNotEmpty()) {
             seenCount = session.timeline.size
             snapshotFlow {
                 Triple(
@@ -209,6 +281,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
     val keyboard = LocalSoftwareKeyboardController.current
     val approvalScroll = rememberScrollState()
+    val topPadDp = if (session.configOptions.isEmpty()) 76.dp else 114.dp
     val bottomPadDp = with(density) { bottomDockHeightPx.toDp() }.coerceAtLeast(84.dp) + 8.dp
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         // Older Android versions can resize the window without exposing IME insets.
@@ -217,8 +290,14 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().testTag("timeline_list"),
-                contentPadding = PaddingValues(top = if (session.configOptions.isEmpty()) 76.dp else 114.dp, bottom = bottomPadDp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = contentAlpha
+                        translationY = contentOffsetY.toPx()
+                    }
+                    .testTag("timeline_list"),
+                contentPadding = PaddingValues(top = topPadDp, bottom = bottomPadDp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(key = "header-spacer") {
@@ -290,11 +369,25 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                 item(key = "footer-spacer") { Spacer(Modifier.height(10.dp)) }
             }
 
-            if (session.timeline.isEmpty()) {
+            AnimatedVisibility(
+                visible = showSyncPlaceholder,
+                enter = fadeIn(animationSpec = tween(durationMillis = 200)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 180)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                SessionSyncPlaceholder(topPadding = topPadDp, bottomPadding = bottomPadDp)
+            }
+
+            AnimatedVisibility(
+                visible = !isSyncingEmpty && session.timeline.isEmpty(),
+                enter = fadeIn(animationSpec = tween(durationMillis = 220)),
+                exit = fadeOut(animationSpec = tween(durationMillis = 150)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
                 Box(
                     Modifier
                         .fillMaxSize()
-                        .padding(top = if (session.configOptions.isEmpty()) 76.dp else 114.dp, bottom = bottomPadDp),
+                        .padding(top = topPadDp, bottom = bottomPadDp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -318,6 +411,36 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                 onEditConfig = { editingConfig = it },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
+
+            AnimatedVisibility(
+                visible = showRefreshPill,
+                enter = fadeIn(animationSpec = tween(durationMillis = 180)) +
+                    slideInVertically(animationSpec = tween(durationMillis = 200)) { -it / 2 },
+                exit = fadeOut(animationSpec = tween(durationMillis = 160)) +
+                    slideOutVertically(animationSpec = tween(durationMillis = 160)) { -it / 2 },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topPadDp + 4.dp),
+            ) {
+                val syncingLabel = tr(R.string.ui_one_click_synchronization_in_progress_17698b)
+                Row(
+                    modifier = Modifier
+                        .floatingSurface(CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("session_sync_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    RunningStatusGlyph(color = colors.muted, contentDescription = syncingLabel, size = 12.dp)
+                    Text(
+                        text = syncingLabel,
+                        color = colors.muted,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -520,6 +643,103 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                 color = colors.inkSoft,
                 fontSize = 14.sp,
                 lineHeight = 20.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SessionSyncPlaceholder(topPadding: Dp, bottomPadding: Dp) {
+    val colors = LocalTokenFlyColors.current
+    val syncingLabel = tr(R.string.ui_one_click_synchronization_in_progress_17698b)
+    val transition = rememberInfiniteTransition(label = "session_sync_placeholder")
+    val pulse by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "session_sync_pulse",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 16.dp, end = 16.dp, top = topPadding, bottom = bottomPadding + 16.dp)
+            .testTag("session_sync_placeholder"),
+        verticalArrangement = Arrangement.Bottom,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(0.78f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(0.92f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.subtle.copy(alpha = pulse)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.68f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.activitySurface.copy(alpha = pulse)),
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(0.56f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(colors.subtle.copy(alpha = pulse)),
+            )
+        }
+        Spacer(Modifier.height(18.dp))
+        Column(
+            modifier = Modifier.fillMaxWidth(0.84f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.subtle.copy(alpha = pulse)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.82f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.activitySurface.copy(alpha = pulse)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.46f)
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(colors.activitySurface.copy(alpha = pulse)),
+            )
+        }
+        Spacer(Modifier.height(22.dp))
+        Row(
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            RunningStatusGlyph(color = colors.muted, contentDescription = syncingLabel, size = 13.dp)
+            Text(
+                text = syncingLabel,
+                color = colors.muted,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
     }

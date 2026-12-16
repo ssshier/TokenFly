@@ -528,4 +528,13 @@
     <string name="transport_relay_turn_label">E2EE 转发 (TURN)</string>
     <string name="connection_reconnect_now">立即重连</string>
     <string name="connection_banner_upgrading">E2EE 中继（升级直连中…）</string>
+    <string name="transport_policy_auto_title">自动（优先直连）</string>
+    <string name="transport_policy_auto_desc">优先尝试 LAN / P2P / TURN，不可用时自动走加密中继</string>
+    <string name="transport_policy_relay_only_title">仅中继</string>
+    <string name="transport_policy_relay_only_desc">始终通过端到端加密中继通信，跳过 WebRTC 协商</string>
+    <string name="transport_policy_direct_only_title">仅直连（禁用 TURN）</string>
+    <string name="transport_policy_direct_only_desc">仅尝试局域网与 P2P 直连，不使用 TURN 转发，失败时回退中继</string>
+    <string name="transport_desc_lan_direct">当前通过局域网直连传输，并使用 Noise_XX 端到端加密。</string>
+    <string name="transport_desc_relay_only">当前按策略通过端到端加密中继传输，已跳过 WebRTC 协商。</string>
+    <string name="transport_desc_not_connected">当前未连接到工作设备，连接恢复后将显示实际传输通道。</string>
 </resources>

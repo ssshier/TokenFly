@@ -1,5 +1,6 @@
 package com.tokenfly.app
 
+import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -83,6 +84,12 @@ internal class LanNoiseTransport(
             while (!closed.get()) {
                 val len = input.readInt()
                 if (len !in 1..MAX_CIPHERTEXT_RECORD_BYTES) {
+                    if (!closed.get()) {
+                        try {
+                            Log.w("TokenFlyLan", "LAN frame length out of range ($len) for ${device.deviceId}")
+                        } catch (_: Throwable) {
+                        }
+                    }
                     close()
                     return
                 }
@@ -110,6 +117,12 @@ internal class LanNoiseTransport(
                 result.businessMessage?.let(onMessage)
             }
         } catch (error: Throwable) {
+            if (!closed.get()) {
+                try {
+                    Log.w("TokenFlyLan", "LAN readLoop closed unexpectedly for ${device.deviceId}", error)
+                } catch (_: Throwable) {
+                }
+            }
             if (!authorized.isCompleted) {
                 authorized.completeExceptionally(error)
             }

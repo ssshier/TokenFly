@@ -1,6 +1,12 @@
 package com.tokenfly.app
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -41,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,11 +78,38 @@ internal fun TokenFlyApp(state: AppState, model: TokenFlyViewModel) {
                     (state.connection == ConnectionStatus.Connecting && state.activeDeviceId == null) -> ConnectScreen(state, model)
                 state.settingsOpen -> SettingsScreen(state, model)
                 state.workspaceView.open -> WorkspaceScreen(state, state.workspaceView, model)
-                state.selectedId != null -> {
-                    val session = state.sessions.firstOrNull { it.id == state.selectedId }
-                    if (session == null) SessionListScreen(state, model) else SessionScreen(state, session, model)
+                else -> {
+                    val activeSession = state.selectedId?.let { id -> state.sessions.firstOrNull { it.id == id } }
+                    val lastActiveSession = remember(state.activeDeviceId) { mutableStateOf(activeSession) }
+                    if (activeSession != null) {
+                        SideEffect { lastActiveSession.value = activeSession }
+                    }
+                    AnimatedContent(
+                        targetState = activeSession?.id,
+                        transitionSpec = {
+                            if (targetState != null) {
+                                (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 18 }) togetherWith
+                                    (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it / 18 })
+                            } else {
+                                (fadeIn(tween(200)) + slideInHorizontally(tween(220)) { -it / 18 }) togetherWith
+                                    (fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 18 })
+                            }
+                        },
+                        label = "session_navigation",
+                    ) { targetSessionId ->
+                        val renderedSession = if (targetSessionId != null) {
+                            state.sessions.firstOrNull { it.id == targetSessionId }
+                                ?: lastActiveSession.value?.takeIf { it.id == targetSessionId }
+                        } else {
+                            null
+                        }
+                        if (renderedSession != null) {
+                            SessionScreen(state, renderedSession, model)
+                        } else {
+                            SessionListScreen(state, model)
+                        }
+                    }
                 }
-                else -> SessionListScreen(state, model)
             }
         }
     }

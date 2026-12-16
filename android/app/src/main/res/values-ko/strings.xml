@@ -528,4 +528,13 @@
     <string name="transport_relay_turn_label">E2EE 릴레이 (TURN)</string>
     <string name="connection_reconnect_now">지금 재연결</string>
     <string name="connection_banner_upgrading">E2EE 릴레이(직접 연결 전환 중…)</string>
+    <string name="transport_policy_auto_title">자동 (직접 연결 우선)</string>
+    <string name="transport_policy_auto_desc">LAN, P2P, TURN을 먼저 시도하며 연결할 수 없으면 암호화 릴레이로 자동 전환합니다.</string>
+    <string name="transport_policy_relay_only_title">릴레이만 사용</string>
+    <string name="transport_policy_relay_only_desc">항상 종단간 암호화 릴레이를 통해 통신하며 WebRTC 협상을 건너뜁니다.</string>
+    <string name="transport_policy_direct_only_title">직접 연결만 (TURN 비활성화)</string>
+    <string name="transport_policy_direct_only_desc">TURN 중계 없이 LAN 및 P2P 직접 연결만 시도하며 실패 시 릴레이로 전환합니다.</string>
+    <string name="transport_desc_lan_direct">현재 로컬 네트워크로 직접 연결되어 있으며 Noise_XX 종단간 암호화를 사용합니다.</string>
+    <string name="transport_desc_relay_only">현재 정책에 따라 종단간 암호화 릴레이로 통신 중이며 WebRTC 협상이 비활성화되어 있습니다.</string>
+    <string name="transport_desc_not_connected">현재 호스트 기기에 연결되어 있지 않습니다. 연결되면 실제 전송 채널이 표시됩니다.</string>
 </resources>
