@@ -1,7 +1,8 @@
-import { QrCode, Smartphone, Trash2, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { QrCode, RefreshCw, Smartphone, Trash2, X } from 'lucide-react';
 import { t, type ResolvedLocale } from '../i18n';
 import type { TokenFlyApiClient } from '../api';
-import type { PairedClient, PendingPairing, RelayStatus } from '../types';
+import type { PairedClient, PendingPairing, RelayConnectionState, RelayStatus } from '../types';
 
 export interface PairingModalProps {
   locale: ResolvedLocale;
@@ -22,6 +23,7 @@ export interface PairingModalProps {
   onRelayPassChange: (value: string) => void;
   onRelayRememberChange: (checked: boolean) => void;
   onConnectRelayAndPair: () => void;
+  onReconnectRelay?: () => void;
   onGenerateQr: () => void;
   onDisconnectRelay: (clearCredentials: boolean) => void;
   onRelayError: (message: string | null) => void;
@@ -48,12 +50,59 @@ export function PairingModal({
   onRelayPassChange,
   onRelayRememberChange,
   onConnectRelayAndPair,
+  onReconnectRelay,
   onGenerateQr,
   onDisconnectRelay,
   onRelayError,
   onPendingPairingsChange,
   onPairedClientsChange,
 }: PairingModalProps) {
+  const [now, setNow] = useState(() => Date.now());
+  const autoRefreshedExpiryRef = useRef<number | null>(null);
+  const effectiveState: RelayConnectionState = relayStatus.state ?? (relayStatus.enabled ? 'connected' : 'disabled');
+  const displayedError = relayError || relayStatus.lastError || null;
+  const remainingSec = pairingQr ? Math.max(0, Math.ceil((pairingQr.expiresAt - now) / 1000)) : null;
+
+  useEffect(() => {
+    if (!pairingQr) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [pairingQr?.expiresAt]);
+
+  useEffect(() => {
+    if (!pairingQr || remainingSec === null || remainingSec > 0) return;
+    if (relayBusy || !relayStatus.enabled || effectiveState === 'error' || effectiveState === 'disabled') return;
+    if (autoRefreshedExpiryRef.current === pairingQr.expiresAt) return;
+    autoRefreshedExpiryRef.current = pairingQr.expiresAt;
+    onGenerateQr();
+  }, [effectiveState, onGenerateQr, pairingQr, relayBusy, relayStatus.enabled, remainingSec]);
+
+  const dotClass = effectiveState === 'connected'
+    ? 'online'
+    : effectiveState === 'connecting' || effectiveState === 'reconnecting'
+      ? 'warning'
+      : effectiveState === 'error'
+        ? 'error'
+        : '';
+
+  const statusText = effectiveState === 'connected'
+    ? t(locale, 'relayOnline', {
+        connected: relayStatus.connectedClients,
+        direct: relayStatus.directClients,
+      })
+    : effectiveState === 'connecting'
+      ? t(locale, 'relayConnecting')
+      : effectiveState === 'reconnecting'
+        ? t(locale, 'relayReconnecting')
+        : effectiveState === 'error'
+          ? t(locale, 'relayErrorState')
+          : t(locale, 'relayDisabled');
+
+  const formattedCountdown = remainingSec !== null
+    ? `${String(Math.floor(remainingSec / 60)).padStart(2, '0')}:${String(remainingSec % 60).padStart(2, '0')}`
+    : null;
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-card" onClick={(e) => e.stopPropagation()}>
@@ -64,33 +113,27 @@ export function PairingModal({
 
         <div className="pairing-status-card">
           <div className="pairing-status-row">
-            <span className={`pairing-status-dot ${relayStatus.enabled ? 'online' : ''}`} />
-            <span>
-              {relayStatus.enabled
-                ? t(locale, 'relayOnline', {
-                    connected: relayStatus.connectedClients,
-                    direct: relayStatus.directClients,
-                  })
-                : t(locale, 'relayDisabled')}
-            </span>
+            <span className={`pairing-status-dot ${dotClass}`} />
+            <span>{statusText}</span>
           </div>
-          {relayStatus.enabled && (relayStatus.username || relayStatus.relayUrl) && (
+          {(relayStatus.enabled || effectiveState === 'connecting' || effectiveState === 'reconnecting' || effectiveState === 'error')
+            && (relayStatus.username || relayStatus.savedUsername || relayStatus.relayUrl || relayStatus.savedRelayUrl) && (
             <div className="pairing-account-meta">
-              <span className="pairing-account-user" title={relayStatus.username || '-'}>
-                {t(locale, 'relayAccountLabel')}: {relayStatus.username || '-'}
+              <span className="pairing-account-user" title={relayStatus.username || relayStatus.savedUsername || '-'}>
+                {t(locale, 'relayAccountLabel')}: {relayStatus.username || relayStatus.savedUsername || '-'}
               </span>
-              {relayStatus.relayUrl && (
-                <span className="pairing-account-url" title={relayStatus.relayUrl}>
-                  {relayStatus.relayUrl}
+              {(relayStatus.relayUrl || relayStatus.savedRelayUrl) && (
+                <span className="pairing-account-url" title={relayStatus.relayUrl || relayStatus.savedRelayUrl}>
+                  {relayStatus.relayUrl || relayStatus.savedRelayUrl}
                 </span>
               )}
             </div>
           )}
         </div>
 
-        {relayError && (
+        {displayedError && (
           <div className="pairing-error-box">
-            {relayError}
+            {displayedError}
           </div>
         )}
 
@@ -149,13 +192,26 @@ export function PairingModal({
             <button type="submit" className="btn-primary pairing-primary-btn" disabled={relayBusy}>
               {relayBusy ? t(locale, 'relayConnecting') : t(locale, 'relayConnectBtn')}
             </button>
+            {relayStatus.hasSavedCredentials && onReconnectRelay && (
+              <button type="button" className="btn-subtle" disabled={relayBusy} onClick={onReconnectRelay}>
+                <RefreshCw size={13} />
+                <span>{t(locale, 'relayReconnectBtn')}</span>
+              </button>
+            )}
           </form>
         ) : (
           <div className="pairing-qr-section">
             {pairingQr && (
-              <div className="pairing-qr-frame">
-                <img src={pairingQr.qrDataUrl} alt="Pairing QR" className="pairing-qr-img" />
-              </div>
+              <>
+                <div className="pairing-qr-frame">
+                  <img src={pairingQr.qrDataUrl} alt="Pairing QR" className="pairing-qr-img" />
+                </div>
+                <div className="pairing-qr-countdown">
+                  {remainingSec === 0
+                    ? t(locale, 'qrExpiredRefreshing')
+                    : t(locale, 'qrExpiresIn', { time: formattedCountdown ?? '00:00' })}
+                </div>
+              </>
             )}
             <div className="pairing-actions-stack">
               <button className="btn-primary pairing-primary-btn" onClick={onGenerateQr}>
@@ -163,6 +219,12 @@ export function PairingModal({
                 <span>{t(locale, 'generateQr')}</span>
               </button>
               <div className="pairing-secondary-actions">
+                {onReconnectRelay && (
+                  <button className="btn-subtle" disabled={relayBusy} onClick={onReconnectRelay}>
+                    <RefreshCw size={13} />
+                    <span>{t(locale, 'relayReconnectBtn')}</span>
+                  </button>
+                )}
                 <button className="btn-subtle" disabled={relayBusy} onClick={() => onDisconnectRelay(false)}>
                   {t(locale, 'relayDisconnectBtn')}
                 </button>

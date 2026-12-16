@@ -519,4 +519,13 @@
     <string name="update_grant_install_permission">インストール許可を設定</string>
     <string name="update_install_permission_hint">システム設定で TokenFly の不明なアプリのインストールを許可してから、戻って「今すぐインストール」をタップしてください。</string>
     <string name="update_failed">アップデートの確認に失敗しました</string>
+    <string name="connection_error_security">セキュリティ検証に失敗しました（デバイス鍵の不一致）。このデバイスを再ペアリングしてください。</string>
+    <string name="connection_error_unauthorized">リレー認証が失効または拒否されました。ホスト側で再接続するか再ペアリングしてください。</string>
+    <string name="transport_lan_direct">LAN 直結 (E2EE)</string>
+    <string name="transport_webrtc_lan">WebRTC 直結 (LAN)</string>
+    <string name="transport_webrtc_p2p">WebRTC 直結 (P2P)</string>
+    <string name="transport_webrtc_turn">WebRTC 中継 (TURN)</string>
+    <string name="transport_relay_turn_label">E2EE 中継 (TURN)</string>
+    <string name="connection_reconnect_now">今すぐ再接続</string>
+    <string name="connection_banner_upgrading">E2EE リレー（直結へ切替中…）</string>
 </resources>

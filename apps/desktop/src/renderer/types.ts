@@ -103,8 +103,12 @@ export interface HistoryPageResponse {
   oldestSequence: number;
 }
 
+export type RelayConnectionState = 'disabled' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+
 export interface RelayStatus {
   enabled: boolean;
+  state?: RelayConnectionState;
+  lastError?: string;
   relayUrl?: string;
   username?: string;
   hasSavedCredentials?: boolean;

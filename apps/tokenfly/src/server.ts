@@ -15,8 +15,12 @@ export type LocalControlEvent =
   | { type: 'pairing.pending'; pendingId: string; clientId: string; clientName: string; verificationCode: string; expiresAt: number }
   | { type: 'relay.updated' };
 
+export type RelayConnectionState = 'disabled' | 'connecting' | 'connected' | 'reconnecting' | 'error';
+
 export interface LocalRelayStatus {
   enabled: boolean;
+  state?: RelayConnectionState;
+  lastError?: string;
   relayUrl?: string;
   username?: string;
   hasSavedCredentials?: boolean;
@@ -134,6 +138,21 @@ export function createDevServer(
   const allowDesktopOrigins = control?.allowDesktopOrigins === true;
   const wss = new WebSocketServer({ noServer: true });
   const wsClients = new Set<WebSocket>();
+  const wsAlive = new WeakSet<WebSocket>();
+  const wsHeartbeatTimer = setInterval(() => {
+    for (const ws of wsClients) {
+      if (!wsAlive.has(ws)) {
+        try { ws.terminate(); } catch { /* ignore */ }
+        wsClients.delete(ws);
+        continue;
+      }
+      wsAlive.delete(ws);
+      if (ws.readyState === ws.OPEN) {
+        try { ws.ping(); } catch { /* ignore */ }
+      }
+    }
+  }, 20_000);
+  wsHeartbeatTimer.unref();
 
   const broadcastEvent = (event: LocalControlEvent) => {
     if (wsClients.size === 0) return;
@@ -203,10 +222,10 @@ export function createDevServer(
           workspace: manager.workspace,
           workspaces: manager.listWorkspaces(),
           agents: AGENT_IDS,
-          relay: control?.getRelayStatus?.() ?? { enabled: false, connectedClients: 0, directClients: 0, pendingCount: 0 },
+          relay: control?.getRelayStatus?.() ?? { enabled: false, state: 'disabled', connectedClients: 0, directClients: 0, pendingCount: 0 },
         });
       } else if (request.method === 'GET' && url.pathname === '/api/relay/status') {
-        reply(200, control?.getRelayStatus?.() ?? { enabled: false, connectedClients: 0, directClients: 0, pendingCount: 0 });
+        reply(200, control?.getRelayStatus?.() ?? { enabled: false, state: 'disabled', connectedClients: 0, directClients: 0, pendingCount: 0 });
       } else if (request.method === 'POST' && url.pathname === '/api/relay/connect') {
         if (!control?.connectRelay) throw new Error('Relay connection is not supported');
         const body = await readBody(request);
@@ -227,7 +246,7 @@ export function createDevServer(
         const status = await control.disconnectRelay({ clearCredentials: body.clearCredentials === true });
         reply(200, status);
       } else if (request.method === 'POST' && url.pathname === '/api/relay/reconnect') {
-        const status = control?.reconnectRelay ? control.reconnectRelay() : (control?.getRelayStatus?.() ?? { enabled: false, connectedClients: 0, directClients: 0, pendingCount: 0 });
+        const status = control?.reconnectRelay ? control.reconnectRelay() : (control?.getRelayStatus?.() ?? { enabled: false, state: 'disabled', connectedClients: 0, directClients: 0, pendingCount: 0 });
         reply(200, status);
       } else if (request.method === 'POST' && url.pathname === '/api/pairing/invite') {
         if (!control?.createPairingInvite) throw new Error('Relay pairing is not configured');
@@ -429,12 +448,16 @@ export function createDevServer(
 
     wss.handleUpgrade(request, socket, head, (ws) => {
       wsClients.add(ws);
+      wsAlive.add(ws);
+      ws.on('pong', () => { wsAlive.add(ws); });
+      ws.on('message', () => { wsAlive.add(ws); });
       ws.on('close', () => { wsClients.delete(ws); });
       ws.on('error', () => { wsClients.delete(ws); });
     });
   });
 
   server.on('close', () => {
+    clearInterval(wsHeartbeatTimer);
     unsubSessions();
     unsubControl?.();
     for (const ws of wsClients) {

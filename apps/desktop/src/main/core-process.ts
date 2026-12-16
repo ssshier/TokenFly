@@ -18,6 +18,37 @@ export interface CoreReadyInfo {
 }
 
 const SAFE_KEY_FILE = 'desktop-storage.key.enc';
+const SHELL_PATH_CACHE_FILE = 'shell-path.cache';
+const SHELL_PATH_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SHELL_PATH_COLD_TIMEOUT_MS = 1_500;
+
+function readCachedShellPath(cachePath: string): { path: string; fresh: boolean } | null {
+  if (!existsSync(cachePath)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(cachePath, 'utf8')) as { path?: unknown; updatedAt?: unknown; shell?: unknown };
+    if (typeof parsed.path !== 'string' || !parsed.path.trim()) return null;
+    const currentShell = process.env.SHELL ?? '';
+    if (typeof parsed.shell === 'string' && parsed.shell !== currentShell) return null;
+    const updatedAt = typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0;
+    return { path: parsed.path, fresh: Date.now() - updatedAt < SHELL_PATH_CACHE_TTL_MS };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedShellPath(cachePath: string, dataDir: string, shellPath: string): void {
+  if (!shellPath.trim()) return;
+  try {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      cachePath,
+      JSON.stringify({ path: shellPath, updatedAt: Date.now(), shell: process.env.SHELL ?? '' }),
+      { mode: 0o600 },
+    );
+  } catch {
+    // Ignore cache write failures.
+  }
+}
 
 function resolveSafeStorageKey(dataDir: string): string | undefined {
   if (process.env.TOKENFLY_STORAGE_KEY?.trim()) return process.env.TOKENFLY_STORAGE_KEY.trim();
@@ -103,10 +134,7 @@ export class TokenFlyCoreManager {
     const args = [entryPath, 'start', '--port', '0', '--json-ready', '--no-interactive'];
 
     const storageKey = resolveSafeStorageKey(dataDir);
-    if (!this.loginShellPathPromise) {
-      this.loginShellPathPromise = readLoginShellPath(process.env).catch(() => undefined);
-    }
-    const loginShellPath = await this.loginShellPathPromise;
+    const loginShellPath = await this.resolveLoginShellPath(dataDir);
     const basePath = mergePathStrings([loginShellPath, process.env.PATH]);
     const mergedPath = enrichAgentPath({ ...process.env, ...(basePath ? { PATH: basePath } : {}) }, { includeUnmade: true });
     const env: NodeJS.ProcessEnv = {
@@ -194,6 +222,30 @@ export class TokenFlyCoreManager {
     }
     this.readyInfo = ready;
     return ready;
+  }
+
+  private async resolveLoginShellPath(dataDir: string): Promise<string | undefined> {
+    const cachePath = join(dataDir, SHELL_PATH_CACHE_FILE);
+    const cached = readCachedShellPath(cachePath);
+    if (!this.loginShellPathPromise) {
+      this.loginShellPathPromise = readLoginShellPath(process.env)
+        .then((resolved) => {
+          if (resolved) writeCachedShellPath(cachePath, dataDir, resolved);
+          return resolved;
+        })
+        .catch(() => undefined);
+    }
+    if (cached?.fresh) {
+      return cached.path;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<undefined>((resolveTimeout) => {
+      timer = setTimeout(() => resolveTimeout(undefined), SHELL_PATH_COLD_TIMEOUT_MS);
+      timer.unref?.();
+    });
+    const live = await Promise.race([this.loginShellPathPromise, timeout]);
+    if (timer) clearTimeout(timer);
+    return live ?? cached?.path;
   }
 
   stop(): void {

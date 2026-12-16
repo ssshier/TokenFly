@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { unlink } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { hostname, tmpdir } from 'node:os';
@@ -32,6 +32,7 @@ import {
   type LocalControlEvent,
   type LocalRelayConnectInput,
   type LocalRelayStatus,
+  type RelayConnectionState,
 } from './server.ts';
 
 export interface TokenFlyCoreHandle {
@@ -75,6 +76,7 @@ export async function startTokenFlyCore(
     masterKey,
     allowEphemeral: !config.dataDir,
   });
+  const hadPersistentRoutingIdentity = Boolean(config.dataDir && existsSync(join(config.dataDir, 'routing-identity.json')));
   const routingIdentity = loadOrCreateRoutingIdentity({
     directory: config.dataDir,
     masterKey,
@@ -120,6 +122,20 @@ export async function startTokenFlyCore(
   let closed = false;
   let relayGeneration = 0;
   let pendingRelayConnect: AbortController | undefined;
+  let autoConnectTimer: NodeJS.Timeout | undefined;
+  let autoConnectAttempt = 0;
+  let autoConnectState: RelayConnectionState = 'disabled';
+  let autoConnectError: string | undefined;
+  let lastConnectInput: LocalRelayConnectInput | undefined;
+  let reauthAttempted = false;
+  let routingIdentityVerified = false;
+
+  const clearAutoConnectTimer = () => {
+    if (autoConnectTimer) {
+      clearTimeout(autoConnectTimer);
+      autoConnectTimer = undefined;
+    }
+  };
 
   const controlListeners = new Set<(event: LocalControlEvent) => void>();
   const emitControlEvent = (event: LocalControlEvent) => {
@@ -138,9 +154,19 @@ export async function startTokenFlyCore(
       savedRelayUrl: saved?.url ?? config.relayUrl,
       savedUsername: saved?.username ?? config.relayUsername,
       deviceId: daemonDeviceId,
-      ...(relayBridge ? relayBridge.getStatus() : { connectedClients: 0, directClients: 0, pendingCount: 0 }),
+      ...(relayBridge
+        ? relayBridge.getStatus()
+        : {
+            state: autoConnectState,
+            ...(autoConnectError ? { lastError: autoConnectError } : {}),
+            connectedClients: 0,
+            directClients: 0,
+            pendingCount: 0,
+          }),
     };
   };
+
+  const enableLan = process.env.TOKENFLY_DISABLE_LAN !== '1' && process.env.TOKENFLY_DISABLE_LAN !== 'true';
 
   const startRelayBridge = (relayClient: AuthenticatedRelayClient, publicUrl?: string) => {
     relayBridge?.close();
@@ -151,6 +177,25 @@ export async function startTokenFlyCore(
       publicRelayUrl: publicUrl,
       iceServers: staticIceServers,
       iceProvider,
+      enableLan,
+      onStatusChange: () => emitControlEvent({ type: 'relay.updated' }),
+      onConnected: () => {
+        routingIdentityVerified = true;
+        reauthAttempted = false;
+      },
+      onAuthFailure: (status) => {
+        routingIdentityVerified = false;
+        if (closed || reauthAttempted || !lastConnectInput) return;
+        reauthAttempted = true;
+        log(`[relay] Routing endpoint rejected (${status}); attempting one-time re-login and re-registration`);
+        void connectRelay({ ...lastConnectInput, save: false }).catch((err: unknown) => {
+          const msg = err instanceof Error ? err.message : 'Re-authentication failed';
+          console.error(`[relay] Re-authentication failed: ${msg}`);
+          autoConnectState = 'error';
+          autoConnectError = msg;
+          emitControlEvent({ type: 'relay.updated' });
+        });
+      },
       onPendingPairing: (pending) => {
         emitControlEvent({
           type: 'pairing.pending',
@@ -160,6 +205,7 @@ export async function startTokenFlyCore(
           verificationCode: pending.verificationCode,
           expiresAt: pending.expiresAt,
         });
+        emitControlEvent({ type: 'relay.updated' });
         log(`\n[PAIRING REQUEST] client=${pending.clientName} (${pending.clientId})`);
         log(`Verification code (SAS): ${pending.verificationCode}`);
         log(`Run: confirm ${pending.pendingId.slice(0, 8)}   or   reject ${pending.pendingId.slice(0, 8)}\n`);
@@ -170,10 +216,17 @@ export async function startTokenFlyCore(
   };
 
   const connectRelay = async (input: LocalRelayConnectInput): Promise<LocalRelayStatus> => {
+    clearAutoConnectTimer();
     pendingRelayConnect?.abort();
     const controller = new AbortController();
     pendingRelayConnect = controller;
     const generation = ++relayGeneration;
+    lastConnectInput = { ...input };
+    if (!relayBridge) {
+      autoConnectState = 'connecting';
+      autoConnectError = undefined;
+      emitControlEvent({ type: 'relay.updated' });
+    }
     const ensureCurrent = () => {
       if (closed || generation !== relayGeneration) throw new Error('Relay connection was cancelled');
     };
@@ -199,6 +252,11 @@ export async function startTokenFlyCore(
         }, config.storageKey);
       }
 
+      reauthAttempted = false;
+      routingIdentityVerified = true;
+      autoConnectAttempt = 0;
+      autoConnectState = 'connected';
+      autoConnectError = undefined;
       startRelayBridge(relayClient, publicUrl);
       activeRelayUrl = input.url;
       activePublicRelayUrl = publicUrl;
@@ -212,14 +270,82 @@ export async function startTokenFlyCore(
       return getRelayStatus();
     } catch (error) {
       ensureCurrent();
+      if (!relayBridge) {
+        autoConnectState = 'error';
+        autoConnectError = error instanceof Error ? error.message : 'Relay connection failed';
+        emitControlEvent({ type: 'relay.updated' });
+      }
       throw error;
     } finally {
       if (pendingRelayConnect === controller) pendingRelayConnect = undefined;
     }
   };
 
+  const isFatalAuthMessage = (message: string): boolean =>
+    /\b(401|403)\b/.test(message) || /invalid (username|password|credentials)|unauthorized|disabled/i.test(message);
+
+  const startAutoConnect = (input: LocalRelayConnectInput, forceFullLogin = false, onFirstSuccess?: () => void) => {
+    if (closed) return;
+    clearAutoConnectTimer();
+    lastConnectInput = { ...input };
+    // Fast-path: reuse persisted routing identity and relayId when at least one paired client exists.
+    // With zero paired clients, run full login+register up front so stale auth is caught before pairing.
+    const hasPairedClients = pairingManager.listClients().some((c) => c.revokedAt === null);
+    if (!forceFullLogin && hadPersistentRoutingIdentity && hasPairedClients && savedCreds?.relayId && input.url === savedCreds.url && input.username === savedCreds.username) {
+      try {
+        const relayClient = new AuthenticatedRelayClient(input.url, savedCreds.relayId, routingIdentity);
+        const publicUrl = input.publicUrl ?? config.publicRelayUrl;
+        reauthAttempted = false;
+        routingIdentityVerified = false;
+        autoConnectAttempt = 0;
+        autoConnectState = 'connecting';
+        autoConnectError = undefined;
+        activeRelayUrl = input.url;
+        activePublicRelayUrl = publicUrl;
+        activeUsername = input.username;
+        activePassword = input.password;
+        startRelayBridge(relayClient, publicUrl);
+        log(`E2EE relay bridge resuming (fast-path): url=${input.url}, user=${input.username}, device=${daemonDeviceId}`);
+        emitControlEvent({ type: 'relay.updated' });
+        onFirstSuccess?.();
+        return;
+      } catch {
+        // Fall back to full login+register if saved relayId/url is malformed.
+      }
+    }
+    const attemptPromise = connectRelay(input);
+    const attemptGen = relayGeneration;
+    void attemptPromise.then(() => {
+      onFirstSuccess?.();
+    }).catch((error: unknown) => {
+      if (closed || attemptGen !== relayGeneration) return;
+      if (error instanceof Error && error.message === 'Relay connection was cancelled') return;
+      const message = error instanceof Error ? error.message : 'Unknown error';
+      console.error(`[relay] Auto-connect failed (continuing in local mode): ${message}`);
+      if (isFatalAuthMessage(message)) {
+        autoConnectState = 'error';
+        autoConnectError = message;
+        emitControlEvent({ type: 'relay.updated' });
+        return;
+      }
+      const delayMs = Math.min(30_000, 1_000 * (2 ** autoConnectAttempt));
+      autoConnectAttempt = Math.min(autoConnectAttempt + 1, 5);
+      autoConnectState = 'reconnecting';
+      autoConnectError = message;
+      emitControlEvent({ type: 'relay.updated' });
+      autoConnectTimer = setTimeout(() => {
+        autoConnectTimer = undefined;
+        if (!closed && !relayBridge && attemptGen === relayGeneration) {
+          startAutoConnect(input, true, onFirstSuccess);
+        }
+      }, delayMs);
+      autoConnectTimer.unref();
+    });
+  };
+
   const disconnectRelay = async (options?: { clearCredentials?: boolean }): Promise<LocalRelayStatus> => {
     relayGeneration++;
+    clearAutoConnectTimer();
     pendingRelayConnect?.abort();
     pendingRelayConnect = undefined;
     relayBridge?.close();
@@ -230,8 +356,14 @@ export async function startTokenFlyCore(
     activePassword = undefined;
     activeSessionToken = undefined;
     activeSessionExpiresAt = 0;
+    autoConnectAttempt = 0;
+    autoConnectState = 'disabled';
+    autoConnectError = undefined;
+    reauthAttempted = false;
+    routingIdentityVerified = false;
     if (options?.clearCredentials) {
       clearSavedRelayCredentials(config.dataDir);
+      lastConnectInput = undefined;
     }
     log('E2EE relay bridge disconnected.');
     emitControlEvent({ type: 'relay.updated' });
@@ -251,6 +383,15 @@ export async function startTokenFlyCore(
     throw new Error('Relay is not authenticated. Connect with your relay account username and password first.');
   };
 
+  const ensurePairingReady = async (): Promise<DaemonRelayBridge> => {
+    if (!relayBridge) throw new Error('Relay is not connected');
+    if ((!routingIdentityVerified || relayBridge.getStatus().state === 'error') && lastConnectInput) {
+      await connectRelay({ ...lastConnectInput, save: false });
+    }
+    if (!relayBridge) throw new Error('Relay is not connected');
+    return relayBridge;
+  };
+
   let issuingInvite = false;
   const printPairingInvite = async (): Promise<void> => {
     if (issuingInvite) return;
@@ -260,8 +401,9 @@ export async function startTokenFlyCore(
     }
     issuingInvite = true;
     try {
+      const bridge = await ensurePairingReady();
       const authToken = await ensureAuthToken();
-      const { qr } = await relayBridge.createOneScanPairingInvite(authToken);
+      const { qr } = await bridge.createOneScanPairingInvite(authToken);
       const compactUri = encodeCompactPairingQrUri(qr);
       const qrPngPath = join(config.dataDir || tmpdir(), `tokenfly-pairing-${qr.inviteId}.png`);
       await savePairingQrPng(compactUri, qrPngPath);
@@ -286,13 +428,19 @@ export async function startTokenFlyCore(
     connectRelay,
     disconnectRelay,
     reconnectRelay: () => {
-      relayBridge?.reconnectNow();
+      if (relayBridge) {
+        reauthAttempted = false;
+        relayBridge.reconnectNow();
+      } else if (lastConnectInput ?? autoConnect) {
+        autoConnectAttempt = 0;
+        startAutoConnect((lastConnectInput ?? autoConnect)!, true);
+      }
       return getRelayStatus();
     },
     createPairingInvite: async () => {
-      if (!relayBridge) throw new Error('Relay is not connected');
+      const bridge = await ensurePairingReady();
       const authToken = await ensureAuthToken();
-      const { qr } = await relayBridge.createOneScanPairingInvite(authToken);
+      const { qr } = await bridge.createOneScanPairingInvite(authToken);
       const uri = encodeCompactPairingQrUri(qr);
       const qrDataUrl = await QRCode.toDataURL(uri, { errorCorrectionLevel: 'M', margin: 2, width: 280 });
       return { inviteId: qr.inviteId, uri, qrDataUrl, expiresAt: qr.expiresAt };
@@ -358,6 +506,7 @@ export async function startTokenFlyCore(
     if (closed) return;
     closed = true;
     relayGeneration++;
+    clearAutoConnectTimer();
     pendingRelayConnect?.abort();
     pendingRelayConnect = undefined;
     rl?.close();
@@ -426,12 +575,8 @@ export async function startTokenFlyCore(
   }
 
   if (autoConnect) {
-    void connectRelay(autoConnect).then(() => {
+    startAutoConnect(autoConnect, false, () => {
       if (config.pairOnStart) void printPairingInvite();
-    }).catch((error: unknown) => {
-      if (!closed && !(error instanceof Error && error.message === 'Relay connection was cancelled')) {
-        console.error(`[relay] Auto-connect failed (continuing in local mode): ${error instanceof Error ? error.message : 'Unknown error'}`);
-      }
     });
   } else if (config.pairOnStart) {
     void printPairingInvite();

@@ -106,14 +106,23 @@ export function SessionStatusIcon({
  */
 export function ConnectionBadge({
   connected,
+  status,
   locale,
 }: {
   connected: boolean;
+  status?: 'online' | 'connecting' | 'reconnecting' | 'error';
   locale: ResolvedLocale;
 }) {
-  const label = connected ? t(locale, 'online') : t(locale, 'connecting');
+  const resolved = status ?? (connected ? 'online' : 'connecting');
+  const label = resolved === 'online'
+    ? t(locale, 'online')
+    : resolved === 'reconnecting'
+      ? t(locale, 'reconnecting')
+      : resolved === 'error'
+        ? t(locale, 'connectionError')
+        : t(locale, 'connecting');
   return (
-    <span className={`tf-connection-pill ${connected ? 'online' : 'connecting'}`} title={label}>
+    <span className={`tf-connection-pill ${resolved}`} title={label}>
       <span className="tf-halo-wrap">
         <span className="tf-halo-ring" />
         <span className="tf-halo-dot" />

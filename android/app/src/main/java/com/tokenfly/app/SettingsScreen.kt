@@ -132,6 +132,7 @@ internal fun SettingsScreen(state: AppState, model: TokenFlyViewModel) {
     val transportValue = remember(state.isRemote, state.transportMode) {
         when {
             !state.isRemote -> tr(R.string.ui_native_debugging_956e76)
+            state.transportMode == TransportMode.LanDirect -> tr(R.string.transport_lan_direct)
             state.transportMode == TransportMode.WebRtcLan -> "WebRTC · LAN"
             state.transportMode == TransportMode.WebRtcP2p -> "WebRTC · P2P"
             state.transportMode == TransportMode.WebRtcTurn -> "WebRTC · TURN"

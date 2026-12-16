@@ -217,52 +217,61 @@ export class AuthenticatedRelayClient {
   }
 
   /** Returns the socket before it opens, so callers can attach message and error handlers. */
-  async connect(roomId: string, role: RelayRole, options?: { useLegacyChallenge?: boolean }): Promise<WebSocket> {
+  async connect(roomId: string, role: RelayRole, options?: { useLegacyChallenge?: boolean; features?: string[] }): Promise<WebSocket> {
     if (!ID.test(roomId) || (role !== 'a' && role !== 'b')) throw new Error('Invalid relay route');
     const target = new URL(`/v1/rooms/${roomId}/${role}`, this.root);
     target.protocol = this.root.protocol === 'https:' ? 'wss:' : 'ws:';
+    const featureHeader = options?.features?.length ? { 'x-tokenfly-features': options.features.join(',') } : {};
     if (options?.useLegacyChallenge) {
       const challenge = await this.challenge('/v1/connections/challenge', { endpointId: this.identity.endpointId, roomId, role });
       const proof = connectionProof(this.relayId, this.identity.endpointId, roomId, role, challenge.challengeId, challenge.nonce);
       return new WebSocket(target, {
-        handshakeTimeout: 5_000, maxPayload: 60 * 1024, perMessageDeflate: false,
-        headers: { 'x-tokenfly-endpoint': this.identity.endpointId, 'x-tokenfly-challenge': challenge.challengeId, 'x-tokenfly-signature': this.identity.sign(proof) },
+        handshakeTimeout: 10_000, maxPayload: 60 * 1024, perMessageDeflate: false,
+        headers: { 'x-tokenfly-endpoint': this.identity.endpointId, 'x-tokenfly-challenge': challenge.challengeId, 'x-tokenfly-signature': this.identity.sign(proof), ...featureHeader },
       });
     }
     const timestampSec = Math.floor(Date.now() / 1000);
     const nonce = randomBytes(16).toString('hex');
     const proof = directConnectionProof(this.relayId, this.identity.endpointId, roomId, role, timestampSec, nonce);
     return new WebSocket(target, {
-      handshakeTimeout: 5_000, maxPayload: 60 * 1024, perMessageDeflate: false,
+      handshakeTimeout: 10_000, maxPayload: 60 * 1024, perMessageDeflate: false,
       headers: {
         'x-tokenfly-endpoint': this.identity.endpointId,
         'x-tokenfly-timestamp': String(timestampSec),
         'x-tokenfly-nonce': nonce,
         'x-tokenfly-signature': this.identity.sign(proof),
+        ...featureHeader,
       },
     });
   }
 
   /** Opens a single multiplexed Host WebSocket (/v1/host/multiplex) carrying all paired rooms. */
-  connectMultiplex(): WebSocket {
+  connectMultiplex(options?: { features?: string[] }): WebSocket {
     const target = new URL('/v1/host/multiplex', this.root);
     target.protocol = this.root.protocol === 'https:' ? 'wss:' : 'ws:';
     const timestampSec = Math.floor(Date.now() / 1000);
     const nonce = randomBytes(16).toString('hex');
     const proof = multiplexConnectionProof(this.relayId, this.identity.endpointId, timestampSec, nonce);
+    const featureHeader = options?.features?.length ? { 'x-tokenfly-features': options.features.join(',') } : {};
     return new WebSocket(target, {
-      handshakeTimeout: 5_000, maxPayload: 60 * 1024 + 16, perMessageDeflate: false,
+      handshakeTimeout: 10_000, maxPayload: 60 * 1024 + 16, perMessageDeflate: false,
       headers: {
         'x-tokenfly-endpoint': this.identity.endpointId,
         'x-tokenfly-timestamp': String(timestampSec),
         'x-tokenfly-nonce': nonce,
         'x-tokenfly-signature': this.identity.sign(proof),
+        ...featureHeader,
       },
     });
   }
 
   /** Fetches centralized STUN/TURN servers (with dynamically minted TURN credentials) from the Relay. */
   async fetchIceServers(signal?: AbortSignal): Promise<Array<{ urls: string[]; username?: string; credential?: string }>> {
+    return (await this.fetchIceServersWithMeta(signal)).iceServers;
+  }
+
+  /** Fetches STUN/TURN servers along with optional TTL metadata from the Relay. */
+  async fetchIceServersWithMeta(signal?: AbortSignal): Promise<{ iceServers: Array<{ urls: string[]; username?: string; credential?: string }>; ttlSeconds?: number }> {
     const timestampSec = Math.floor(Date.now() / 1000);
     const nonce = randomBytes(16).toString('hex');
     const proof = iceConfigProof(this.relayId, this.identity.endpointId, timestampSec, nonce);
@@ -285,14 +294,18 @@ export class AuthenticatedRelayClient {
     if (!value || typeof value !== 'object' || !Array.isArray((value as Record<string, unknown>).iceServers)) {
       throw new Error('Invalid relay ICE servers response');
     }
-    const rawList = (value as { iceServers: Array<{ urls?: string | string[]; username?: string; credential?: string }> }).iceServers;
-    return rawList
+    const record = value as { iceServers: Array<{ urls?: string | string[]; username?: string; credential?: string }>; ttlSeconds?: unknown };
+    const iceServers = record.iceServers
       .map((item) => ({
         urls: Array.isArray(item.urls) ? item.urls : (typeof item.urls === 'string' ? [item.urls] : []),
         ...(typeof item.username === 'string' ? { username: item.username } : {}),
         ...(typeof item.credential === 'string' ? { credential: item.credential } : {}),
       }))
       .filter((item) => item.urls.length > 0);
+    const ttlSeconds = typeof record.ttlSeconds === 'number' && Number.isFinite(record.ttlSeconds) && record.ttlSeconds > 0
+      ? Math.round(record.ttlSeconds)
+      : undefined;
+    return { iceServers, ...(ttlSeconds !== undefined ? { ttlSeconds } : {}) };
   }
 
   private async challenge(path: string, body: Record<string, unknown>, authToken?: string, signal?: AbortSignal): Promise<Challenge> {

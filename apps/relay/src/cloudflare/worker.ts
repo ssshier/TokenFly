@@ -100,20 +100,26 @@ export default {
       configKey: env.TOKENFLY_RELAY_CONFIG_KEY,
       requireEncryptedTurnSecrets: true,
     });
-    const hubStub = env.RELAY_HUB.get(env.RELAY_HUB.idFromName(HUB_SINGLETON_NAME));
-    const hub = new DoRelayHubClient(hubStub);
+    const shardByAccount = env.TOKENFLY_RELAY_SHARD_BY_ACCOUNT === '1' || env.TOKENFLY_RELAY_SHARD_BY_ACCOUNT === 'true';
+    const locationHint = env.TOKENFLY_RELAY_LOCATION_HINT?.trim() || undefined;
+    const getHubStub = (name: string) => {
+      const id = env.RELAY_HUB.idFromName(name);
+      return locationHint ? env.RELAY_HUB.get(id, { locationHint }) : env.RELAY_HUB.get(id);
+    };
+    const controlHubStub = getHubStub(HUB_SINGLETON_NAME);
+    const dataHubStubFor = (accountId?: string) =>
+      shardByAccount && accountId && HEX_16.test(accountId) ? getHubStub(`acct-hub-v1:${accountId}`) : controlHubStub;
+    const hub = new DoRelayHubClient(controlHubStub, shardByAccount ? (accountId) => (accountId && HEX_16.test(accountId) ? dataHubStubFor(accountId) : undefined) : undefined);
     const { allowedOrigin, allowedHosts, secureCookies } = parseOriginAndHosts(env);
     const clientIp = resolveClientIp(request);
     const apiRateLimitPerMin = parsePositiveInt(env.TOKENFLY_RELAY_API_RATE_LIMIT, 240);
     const upgradeRateLimitPerMin = parsePositiveInt(env.TOKENFLY_RELAY_UPGRADE_RATE_LIMIT, 60);
 
-    // WebSocket Upgrade path: authenticate in Worker + D1, then hand off to RelayHubDO.
+    // WebSocket Upgrade path: authenticate in Worker + D1 (single JOIN + cached relayId),
+    // then hand off to RelayHubDO with inline rate-limit + nonce check (1 DO RTT).
     if (request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
       if (!validateWebRequestOriginAndHost(request, allowedOrigin, allowedHosts)) {
         return new Response('Forbidden', { status: 403 });
-      }
-      if (!(await hub.allowRate(`ws:${clientIp}`, upgradeRateLimitPerMin))) {
-        return new Response('Too Many Requests', { status: 429 });
       }
 
       const endpointId = request.headers.get('x-tokenfly-endpoint');
@@ -122,19 +128,29 @@ export default {
         return new Response('Unauthorized', { status: 401 });
       }
 
-      const endpoint = await store.getEndpoint(endpointId);
-      if (!endpoint || endpoint.revoked) {
+      const [lookup, relayId] = await Promise.all([
+        store.getEndpointWithAccount(endpointId),
+        store.getRelayId(),
+      ]);
+      if (!lookup || lookup.endpoint.revoked || lookup.accountDisabled) {
         return new Response('Unauthorized', { status: 401 });
       }
-      if (endpoint.accountId) {
-        const owner = await store.getAccountById(endpoint.accountId);
-        if (!owner || owner.disabled) {
-          return new Response('Unauthorized', { status: 401 });
-        }
-      }
-
-      const relayId = await store.getRelayId();
+      const { endpoint } = lookup;
       const wallMs = Date.now();
+      const dataHubStub = dataHubStubFor(endpoint.accountId);
+      const featuresHeader = request.headers.get('x-tokenfly-features') ?? '';
+      const supportsReconnected = featuresHeader.split(',').map((s) => s.trim()).includes('peer-reconnected');
+      const buildUpgradeParams = (nonce?: string) => {
+        const qs = new URLSearchParams({
+          endpointId,
+          rateKey: `ws:${clientIp}`,
+          rateLimit: String(upgradeRateLimitPerMin),
+        });
+        if (endpoint.accountId) qs.set('accountId', endpoint.accountId);
+        if (nonce) qs.set('nonce', nonce);
+        if (supportsReconnected) qs.set('features', 'reconnected');
+        return qs;
+      };
 
       // Host single-WSS multiplexing (/v1/host/multiplex)
       if (url.pathname === '/v1/host/multiplex') {
@@ -144,14 +160,15 @@ export default {
         if (
           tsSec === null ||
           !nonce ||
-          !(await verifyP256Proof(endpoint.publicKey, signature, multiplexConnectionProofBytes(relayId, endpointId, tsSec, nonce))) ||
-          !(await hub.consumeReplayNonce(endpointId, nonce))
+          !(await verifyP256Proof(endpoint.publicKey, signature, multiplexConnectionProofBytes(relayId, endpointId, tsSec, nonce)))
         ) {
           return new Response('Unauthorized', { status: 401 });
         }
-        ctx.waitUntil(store.touchEndpoint(endpointId));
-        const accountQuery = endpoint.accountId ? `&accountId=${encodeURIComponent(endpoint.accountId)}` : '';
-        return hubStub.fetch(new Request(`https://relay-hub.internal/_ws/multiplex?endpointId=${endpointId}${accountQuery}`, request));
+        const res = await dataHubStub.fetch(
+          new Request(`https://relay-hub.internal/_ws/multiplex?${buildUpgradeParams(nonce).toString()}`, request),
+        );
+        if (res.status === 101 || res.ok) ctx.waitUntil(store.touchEndpoint(endpointId));
+        return res;
       }
 
       // Per-room WebSocket (/v1/rooms/:roomId/(a|b))
@@ -166,6 +183,7 @@ export default {
       const nonce = request.headers.get('x-tokenfly-nonce');
 
       let authenticated = false;
+      let verifiedNonce: string | undefined;
       if (challengeId && HEX_16.test(challengeId)) {
         const challenge = await hub.takeChallenge(challengeId);
         if (
@@ -190,10 +208,10 @@ export default {
             endpoint.publicKey,
             signature,
             directConnectionProofBytes(relayId, endpointId, roomId, role, tsSec, nonce),
-          )) &&
-          (await hub.consumeReplayNonce(endpointId, nonce))
+          ))
         ) {
           authenticated = true;
+          verifiedNonce = nonce;
         }
       }
 
@@ -201,11 +219,14 @@ export default {
         return new Response('Unauthorized', { status: 401 });
       }
 
-      ctx.waitUntil(store.touchEndpoint(endpointId));
-      const accountQuery = endpoint.accountId ? `&accountId=${encodeURIComponent(endpoint.accountId)}` : '';
-      return hubStub.fetch(
-        new Request(`https://relay-hub.internal/_ws/room?endpointId=${endpointId}&roomId=${roomId}&role=${role}${accountQuery}`, request),
+      const qs = buildUpgradeParams(verifiedNonce);
+      qs.set('roomId', roomId);
+      qs.set('role', role);
+      const res = await dataHubStub.fetch(
+        new Request(`https://relay-hub.internal/_ws/room?${qs.toString()}`, request),
       );
+      if (res.status === 101 || res.ok) ctx.waitUntil(store.touchEndpoint(endpointId));
+      return res;
     }
 
     // Only bootstrap the initial admin account on login requests, avoiding

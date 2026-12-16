@@ -605,6 +605,29 @@ internal fun SessionListScreen(state: AppState, model: TokenFlyViewModel) {
                                 .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (state.connection == ConnectionStatus.Reconnecting) {
+                                IconButton(
+                                    onClick = { model.reconnectNow() },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    RunningStatusGlyph(
+                                        color = colors.inkSoft,
+                                        contentDescription = tr(R.string.ui_reconnecting_e35d50),
+                                        size = 18.dp,
+                                    )
+                                }
+                            } else if (state.connection == ConnectionStatus.Connecting) {
+                                Box(
+                                    modifier = Modifier.size(40.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    RunningStatusGlyph(
+                                        color = colors.inkSoft,
+                                        contentDescription = tr(R.string.ui_connecting_ee9ebe),
+                                        size = 18.dp,
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { searchVisible = !searchVisible },
                                 modifier = Modifier.size(40.dp),

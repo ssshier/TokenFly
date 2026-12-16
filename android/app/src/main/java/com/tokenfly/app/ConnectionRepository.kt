@@ -11,6 +11,8 @@ internal class ConnectionRepository(
     fun createRemoteClient(
         context: Context,
         transportPolicy: TransportPolicy,
+        onStage: (ConnectionStage) -> Unit = {},
+        onDeviceUpdated: (PinnedDevice) -> Unit = {},
         onDisconnected: (String) -> Unit,
     ): RemoteClient = RemoteClient(
         keyStore = keyStore,
@@ -18,6 +20,8 @@ internal class ConnectionRepository(
         context = context,
         enableDirectWebRtc = enableDirectWebRtc,
         transportPolicy = transportPolicy,
+        onStage = onStage,
+        onDeviceUpdated = onDeviceUpdated,
         onDisconnected = onDisconnected,
     )
 

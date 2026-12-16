@@ -280,17 +280,20 @@ app.whenReady().then(async () => {
   });
   updateTrayMenu();
 
-  try {
-    await coreManager.start();
-    updateTrayMenu();
-  } catch (error) {
-    dialog.showErrorBox(
-      'TokenFly 启动失败',
-      error instanceof Error ? error.message : '无法启动 TokenFly 执行核心',
-    );
-  }
-
   createMainWindow();
+
+  void coreManager.start()
+    .then(() => {
+      updateTrayMenu();
+    })
+    .catch((error) => {
+      updateTrayMenu();
+      const message = error instanceof Error ? error.message : '无法启动 TokenFly 执行核心';
+      console.error(`[tokenfly-desktop] core start failed: ${message}`);
+      if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) {
+        dialog.showErrorBox('TokenFly 启动失败', message);
+      }
+    });
 
   desktopUpdater.subscribe((state) => {
     updateTrayMenu();

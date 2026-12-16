@@ -308,6 +308,7 @@ internal fun SessionScreen(state: AppState, session: Session, model: TokenFlyVie
                 session = session,
                 deviceName = currentDeviceName(state),
                 connection = state.connection,
+                onReconnectNow = { model.reconnectNow() },
                 isOnline = isOnline,
                 busy = state.busy,
                 onBack = { model.select(null) },
@@ -529,6 +530,7 @@ private fun SessionFloatingHeader(
     session: Session,
     deviceName: String,
     connection: ConnectionStatus,
+    onReconnectNow: () -> Unit,
     isOnline: Boolean,
     busy: Boolean,
     onBack: () -> Unit,
@@ -554,7 +556,7 @@ private fun SessionFloatingHeader(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BackIconButton(tr(R.string.ui_return_572cf4), onBack)
-            ContextHeaderTitle(session.title, session.workspace, deviceName, connection, modifier = Modifier.weight(1f))
+            ContextHeaderTitle(session.title, session.workspace, deviceName, connection, modifier = Modifier.weight(1f), onClick = onReconnectNow)
             Row(modifier = Modifier.floatingSurface(CircleShape), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onWorkspace, enabled = isOnline, modifier = Modifier.size(48.dp).semantics { contentDescription = tr(R.string.ui_file_39932f) }) {
                     WorkspaceGlyph(if (isOnline) colors.ink else colors.faint)

@@ -151,7 +151,7 @@ class RelayE2eeEndToEndTest {
             assertNotNull(androidSas)
             assertEquals(androidSas, daemonSas)
             http("POST", "/confirm-latest")
-            pinned = pairJob.await()
+            pinned = pairJob.await().first
 
             assertEquals("hello from remote workspace", client.file("README.txt"))
             assertTrue("omp" in client.deviceInfo().agents)

@@ -11,6 +11,7 @@ import {
   REMOTE_PROTOCOL_VERSION,
   RemoteRpcProtocolError,
   negotiateProtocolHello,
+  parseRemoteMessage,
   parseRemoteRequest,
 } from '../../packages/protocol/src/remote-rpc.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
@@ -119,4 +120,81 @@ test('unknown RPC method throws structured METHOD_NOT_SUPPORTED with requestId p
       return true;
     },
   );
+});
+
+test('transport.ping, bundled webrtcOffer candidates, and fire-and-forget candidate notifications validate cleanly', async (t) => {
+  const sampleCandidate = { candidate: 'candidate:1 1 UDP 2122260223 192.0.2.1 54321 typ host', sdpMid: '0', sdpMLineIndex: 0 };
+
+  const ping = parseRemoteRequest(encodeRequest({
+    kind: 'request',
+    requestId: 'req_ping_1',
+    method: 'transport.ping',
+    params: { ts: 1700000000000 },
+  }));
+  assert.equal(ping.method, 'transport.ping');
+  assert.throws(() => parseRemoteRequest(encodeRequest({
+    kind: 'request',
+    requestId: 'req_ping_bad',
+    method: 'transport.ping',
+    params: { ts: 'not-a-number' },
+  })));
+
+  const offer = parseRemoteRequest(encodeRequest({
+    kind: 'request',
+    requestId: 'req_offer_1',
+    method: 'transport.webrtcOffer',
+    params: { sdp: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n', candidates: [sampleCandidate] },
+  }));
+  assert.equal(offer.method, 'transport.webrtcOffer');
+  assert.throws(() => parseRemoteRequest(encodeRequest({
+    kind: 'request',
+    requestId: 'req_offer_too_many',
+    method: 'transport.webrtcOffer',
+    params: { sdp: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n', candidates: Array.from({ length: 65 }, () => sampleCandidate) },
+  })));
+
+  const batchReq = parseRemoteRequest(encodeRequest({
+    kind: 'request',
+    requestId: 'req_cands_1',
+    method: 'transport.webrtcCandidates',
+    params: { candidates: [sampleCandidate] },
+  }));
+  assert.equal(batchReq.method, 'transport.webrtcCandidates');
+  assert.throws(() => parseRemoteRequest(encodeRequest({
+    kind: 'request',
+    requestId: 'req_cands_empty',
+    method: 'transport.webrtcCandidates',
+    params: { candidates: [] },
+  })));
+
+  const notifPayload = encodeRequest({
+    kind: 'notification',
+    method: 'transport.webrtcCandidates',
+    params: { candidates: [sampleCandidate] },
+  });
+  const parsedNotif = parseRemoteMessage(notifPayload);
+  assert.equal(parsedNotif.kind, 'notification');
+  assert.equal(parsedNotif.method, 'transport.webrtcCandidates');
+  assert.throws(() => parseRemoteRequest(notifPayload), /Expected RPC request/);
+
+  assert.throws(
+    () => parseRemoteMessage(encodeRequest({
+      kind: 'notification',
+      method: 'system.hello',
+      params: {},
+    })),
+    (err: unknown) => err instanceof RemoteRpcProtocolError && err.code === 'METHOD_NOT_SUPPORTED',
+  );
+
+  const workspace = await mkdtemp(join(tmpdir(), 'tokenfly-proto-ping-'));
+  const manager = new SessionManager({ workspace });
+  t.after(async () => {
+    manager.close();
+    await rm(workspace, { recursive: true, force: true });
+  });
+  const dispatcher = new RemoteRpcDispatcher(manager, 'dev_ping');
+  const resp = await dispatcher.dispatch(ping);
+  assert.equal(resp.ok, true);
+  assert.equal((resp.result as { pong: boolean; ts: number }).pong, true);
+  assert.equal(typeof (resp.result as { pong: boolean; ts: number }).ts, 'number');
 });

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
@@ -43,6 +44,9 @@ data class WorkspaceState(
 internal data class AppState(
     val themeMode: ThemeMode = ThemeMode.System,
     val connection: ConnectionStatus = ConnectionStatus.Unpaired,
+    val connectionStage: ConnectionStage? = null,
+    val reconnectAttempt: Int = 0,
+    val nextRetryAtMs: Long? = null,
     val transportMode: TransportMode = TransportMode.Local,
     val transportPolicy: TransportPolicy = TransportPolicy.Auto,
     val hostCapabilities: HostCapabilities = HostCapabilities(),
@@ -125,11 +129,15 @@ internal class TokenFlyViewModel(
     private var transportJob: Job? = null
     private var reconnectJob: Job? = null
     private var connectionJob: Job? = null
+    private var probeJob: Job? = null
+    @Volatile private var lastAttachedAtMs: Long = 0L
     private val refreshMutex = Mutex()
     private var refreshPending = false
     private val networkRestored = Channel<Unit>(Channel.CONFLATED)
     private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var activeNetwork: Network? = null
+    private var activeNetworkTransports: Int = 0
     private var startupReconnectChecked = false
     private var foreground = false
     private var generation = 0L
@@ -202,11 +210,10 @@ internal class TokenFlyViewModel(
                 }
                 remote = createRemoteClient()
                 val clientName = "${Build.MANUFACTURER} ${Build.MODEL}".trim().ifEmpty { "Android" }
-                val pinned = remote.pair(qr, registrationToken?.takeIf { it.isNotBlank() }, clientName) { code ->
+                val (pinned, deviceInfo) = remote.pair(qr, registrationToken?.takeIf { it.isNotBlank() }, clientName) { code ->
                     if (!oneScan) mutableState.update { it.copy(pendingVerificationCode = code) }
                 }
                 activePinnedDevice = pinned
-                val deviceInfo = remote.deviceInfo()
                 mutableState.update {
                     it.copy(pinnedDevices = keyStore.loadPinnedDevices(), pendingVerificationCode = null)
                 }
@@ -216,6 +223,7 @@ internal class TokenFlyViewModel(
                 mutableState.update {
                     it.copy(
                         connection = ConnectionStatus.Unpaired,
+                        connectionStage = null,
                         pendingVerificationCode = null,
                         pairingRegistrationRequired = !oneScan && ((error is RelayException && error.status in setOf(401, 403)) ||
                             (error is ApiException && error.status in setOf(401, 403))),
@@ -270,6 +278,9 @@ internal class TokenFlyViewModel(
             mutableState.update {
                 it.copy(
                     connection = ConnectionStatus.Connecting,
+                    connectionStage = ConnectionStage.ConnectingRelay,
+                    reconnectAttempt = 0,
+                    nextRetryAtMs = null,
                     isRemote = true,
                     activeDeviceId = device.deviceId,
                     addingNewDevice = false,
@@ -283,20 +294,30 @@ internal class TokenFlyViewModel(
             var remote: RemoteClient? = null
             try {
                 remote = createRemoteClient()
-                remote.connect(device)
-                val deviceInfo = remote.deviceInfo()
-                attachClient(remote, deviceInfo, remote = true, deviceId = device.deviceId)
+                val deviceInfo = remote.connect(device)
+                attachClient(remote, deviceInfo, remote = true, deviceId = activePinnedDevice?.deviceId ?: device.deviceId)
             } catch (error: Exception) {
                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (connections.isFatalConnectionError(error)) {
                     activePinnedDevice = null
                     pinStore.saveLastConnectedDeviceId(null)
                     mutableState.update {
-                        it.copy(connection = ConnectionStatus.Unpaired, activeDeviceId = null, error = error.message ?: tr(R.string.ui_device_authorization_has_expired_ddcc0c))
+                        it.copy(
+                            connection = ConnectionStatus.Unpaired,
+                            connectionStage = null,
+                            reconnectAttempt = 0,
+                            nextRetryAtMs = null,
+                            activeDeviceId = null,
+                            error = formatFatalConnectionError(error),
+                        )
                     }
                 } else {
                     mutableState.update {
-                        it.copy(connection = ConnectionStatus.Reconnecting, error = error.message ?: tr(R.string.ui_can_t_connect_to_work_device_675b32))
+                        it.copy(
+                            connection = ConnectionStatus.Reconnecting,
+                            connectionStage = null,
+                            error = error.message ?: tr(R.string.ui_can_t_connect_to_work_device_675b32),
+                        )
                     }
                     scheduleRemoteReconnect()
                 }
@@ -380,16 +401,44 @@ internal class TokenFlyViewModel(
         }
     }
 
+    private fun hasActiveSessions(sessions: List<Session> = state.value.sessions): Boolean =
+        sessions.any { it.status in ACTIVE_SESSION_STATUSES || it.approvals.isNotEmpty() }
+
+    private fun shouldKeepConnected(sessions: List<Session> = state.value.sessions): Boolean =
+        foreground || (state.value.isRemote && hasActiveSessions(sessions))
+
+    private fun probeAndRecover(current: TokenFlyClient, reason: String) {
+        if (!state.value.isRemote || state.value.busy) return
+        if (probeJob?.isActive == true) return
+        if (System.currentTimeMillis() - lastAttachedAtMs < 2_500L) return
+        probeJob = viewModelScope.launch {
+            val healthy = withTimeoutOrNull(6_000L) { current.probe() } == true
+            if (api !== current) return@launch
+            if (!healthy && !state.value.busy) {
+                closeActiveClient()
+                mutableState.update {
+                    it.copy(connection = ConnectionStatus.Reconnecting, connectionStage = null, error = reason)
+                }
+                scheduleRemoteReconnect(immediate = true)
+            } else if (healthy) {
+                (current as? RemoteClient)?.retryDirectUpgrade()
+            }
+        }
+    }
+
     fun onForeground() {
         foreground = true
         syncKeepAliveService()
         state.value.selectedId?.let { SessionNotifier.cancelSession(getApplication(), it) }
         registerNetworkCallback()
-        if (api != null) {
+        val current = api
+        if (current != null) {
             polling?.cancel()
             polling = null
             startPolling()
+            probeAndRecover(current, tr(R.string.ui_remote_connection_closed_87ff4c))
         } else if (state.value.connection == ConnectionStatus.Reconnecting && activePinnedDevice != null && !state.value.addingNewDevice) {
+            networkRestored.trySend(Unit)
             scheduleRemoteReconnect(immediate = true)
         } else if (!startupReconnectChecked && state.value.incomingPairingUri == null && !state.value.addingNewDevice) {
             startupReconnectChecked = true
@@ -400,11 +449,15 @@ internal class TokenFlyViewModel(
 
     fun onBackground() {
         foreground = false
-        unregisterNetworkCallback()
+        val keepAlive = shouldKeepConnected()
         polling?.cancel()
         polling = null
-        reconnectJob?.cancel()
-        reconnectJob = null
+        if (!keepAlive) {
+            unregisterNetworkCallback()
+            reconnectJob?.cancel()
+            reconnectJob = null
+            mutableState.update { it.copy(nextRetryAtMs = null) }
+        }
         syncKeepAliveService()
     }
 
@@ -985,11 +1038,29 @@ internal class TokenFlyViewModel(
         remote = connections.createRemoteClient(
             context = getApplication<Application>(),
             transportPolicy = state.value.transportPolicy,
+            onStage = { stage ->
+                mutableState.update { current ->
+                    if (current.connection == ConnectionStatus.Connecting || current.connection == ConnectionStatus.Reconnecting) {
+                        current.copy(connectionStage = stage)
+                    } else current
+                }
+            },
+            onDeviceUpdated = { updated ->
+                viewModelScope.launch {
+                    if (activePinnedDevice?.deviceId == updated.deviceId) {
+                        activePinnedDevice = updated
+                    }
+                    val refreshed = runCatching { keyStore.loadPinnedDevices() }.getOrNull()
+                    if (refreshed != null) {
+                        mutableState.update { it.copy(pinnedDevices = refreshed) }
+                    }
+                }
+            },
         ) { reason ->
             viewModelScope.launch {
                 if (api === remote && activePinnedDevice != null && state.value.connection == ConnectionStatus.Online) {
                     closeActiveClient()
-                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting, error = reason) }
+                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting, connectionStage = null, error = reason) }
                     scheduleRemoteReconnect(immediate = true)
                 }
             }
@@ -999,6 +1070,7 @@ internal class TokenFlyViewModel(
 
     private fun attachClient(client: TokenFlyClient, deviceInfo: DeviceInfo, remote: Boolean, deviceId: String?) {
         api = client
+        lastAttachedAtMs = System.currentTimeMillis()
         consecutiveRefreshFailures = 0
         loadedSessionId = null
         reconnectJob?.cancel()
@@ -1013,10 +1085,15 @@ internal class TokenFlyViewModel(
         val aliases = pinStore.loadDeviceAliases()
         val pendingTarget = pendingNotificationSessionId
         pendingNotificationSessionId = null
+        val initialMode = if (remote) (client as? RemoteClient)?.currentTransportMode() ?: TransportMode.Relay else TransportMode.Local
         mutableState.update {
             it.copy(
                 connection = ConnectionStatus.Online,
-                transportMode = if (remote) TransportMode.Relay else TransportMode.Local,
+                connectionStage = null,
+                reconnectAttempt = 0,
+                nextRetryAtMs = null,
+                checkingConnection = false,
+                transportMode = initialMode,
                 hostCapabilities = HostCapabilities.fromDeviceInfo(deviceInfo),
                 isRemote = remote,
                 activeDeviceId = deviceId,
@@ -1050,35 +1127,124 @@ internal class TokenFlyViewModel(
             }
         }
         startPolling()
+        syncKeepAliveService()
         viewModelScope.launch { refresh() }
     }
 
-    fun checkConnection() {
+    fun reconnectNow() {
+        activePinnedDevice ?: return
+        cancelConnectionAttempts()
         if (api != null) {
+            closeActiveClient()
+        }
+        mutableState.update {
+            it.copy(
+                connection = ConnectionStatus.Reconnecting,
+                connectionStage = ConnectionStage.ConnectingRelay,
+                reconnectAttempt = 0,
+                nextRetryAtMs = null,
+                checkingConnection = true,
+            )
+        }
+        scheduleRemoteReconnect(immediate = true, force = true)
+    }
+
+    fun checkConnection() {
+        val current = api
+        if (current != null) {
             if (state.value.checkingConnection) return
             viewModelScope.launch {
                 mutableState.update { it.copy(checkingConnection = true) }
-                try { refresh() } finally { mutableState.update { it.copy(checkingConnection = false) } }
+                try {
+                    if (state.value.isRemote) {
+                        val healthy = withTimeoutOrNull(6_000L) { current.probe() } == true
+                        if (!healthy && api === current && !state.value.busy) {
+                            closeActiveClient()
+                            mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting, connectionStage = null) }
+                            scheduleRemoteReconnect(immediate = true, force = true)
+                            return@launch
+                        }
+                    }
+                    refresh()
+                } finally {
+                    mutableState.update { it.copy(checkingConnection = false) }
+                }
             }
-        } else if (activePinnedDevice != null && state.value.connection == ConnectionStatus.Reconnecting) {
-            networkRestored.trySend(Unit)
-            scheduleRemoteReconnect(immediate = true)
+        } else if (activePinnedDevice != null && state.value.connection in setOf(ConnectionStatus.Reconnecting, ConnectionStatus.Connecting)) {
+            reconnectNow()
         }
+    }
+
+    private fun transportMask(caps: NetworkCapabilities): Int {
+        var mask = 0
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) mask = mask or 1
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) mask = mask or 2
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) mask = mask or 4
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) mask = mask or 8
+        return mask
     }
 
     private fun registerNetworkCallback() {
         if (networkCallback != null) return
+        activeNetwork = runCatching { connectivity.activeNetwork }.getOrNull()
+        activeNetworkTransports = activeNetwork?.let { runCatching { connectivity.getNetworkCapabilities(it) }.getOrNull() }?.let(::transportMask) ?: 0
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 viewModelScope.launch {
-                    if (!foreground) return@launch
+                    val switched = activeNetwork != null && activeNetwork != network
+                    activeNetwork = network
+                    if (!shouldKeepConnected()) return@launch
                     val current = api
                     if (current != null) {
-                        (current as? RemoteClient)?.retryDirectUpgrade()
-                        refresh()
+                        if (switched) {
+                            probeAndRecover(current, tr(R.string.ui_remote_connection_closed_87ff4c))
+                        } else {
+                            (current as? RemoteClient)?.retryDirectUpgrade()
+                            refresh()
+                        }
                     } else if (activePinnedDevice != null && state.value.connection == ConnectionStatus.Reconnecting) {
                         networkRestored.trySend(Unit)
                         scheduleRemoteReconnect(immediate = true)
+                    }
+                }
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                viewModelScope.launch {
+                    val mask = transportMask(networkCapabilities)
+                    val isPrimary = activeNetwork == null || activeNetwork == network
+                    val changedTransport = activeNetwork == network && activeNetworkTransports != 0 && activeNetworkTransports != mask
+                    if (isPrimary) {
+                        activeNetwork = network
+                        activeNetworkTransports = mask
+                    }
+                    if (!shouldKeepConnected()) return@launch
+                    val current = api
+                    if (changedTransport && current != null) {
+                        probeAndRecover(current, tr(R.string.ui_remote_connection_closed_87ff4c))
+                    } else if (networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) &&
+                        current == null && activePinnedDevice != null && state.value.connection == ConnectionStatus.Reconnecting
+                    ) {
+                        networkRestored.trySend(Unit)
+                        scheduleRemoteReconnect(immediate = true)
+                    }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                viewModelScope.launch {
+                    if (activeNetwork == network) {
+                        activeNetwork = null
+                        activeNetworkTransports = 0
+                    }
+                    if (!shouldKeepConnected()) return@launch
+                    val current = api ?: return@launch
+                    if (!state.value.isRemote || state.value.busy) return@launch
+                    delay(500L)
+                    if (api !== current || !shouldKeepConnected() || state.value.busy) return@launch
+                    val stillNoNetwork = activeNetwork == null && runCatching { connectivity.activeNetwork }.getOrNull() == null
+                    if (stillNoNetwork) {
+                        probeAndRecover(current, tr(R.string.ui_remote_connection_closed_87ff4c))
                     }
                 }
             }
@@ -1089,6 +1255,8 @@ internal class TokenFlyViewModel(
     private fun unregisterNetworkCallback() {
         networkCallback?.let { ignoreErrors { connectivity.unregisterNetworkCallback(it) } }
         networkCallback = null
+        activeNetwork = null
+        activeNetworkTransports = 0
     }
 
     private fun cancelConnectionAttempts() {
@@ -1097,6 +1265,7 @@ internal class TokenFlyViewModel(
         reconnectJob?.cancel()
         reconnectJob = null
         networkRestored.tryReceive()
+        mutableState.update { it.copy(connectionStage = null, nextRetryAtMs = null) }
     }
 
     private fun perform(onError: (Exception) -> Unit = {}, action: suspend () -> Unit) {
@@ -1137,41 +1306,86 @@ internal class TokenFlyViewModel(
         }
     }
 
-    private fun scheduleRemoteReconnect(immediate: Boolean = false) {
+    private fun formatFatalConnectionError(error: Exception): String = when {
+        connections.isProtocolUnsupportedError(error) ->
+            error.message ?: tr(R.string.ui_the_connection_credentials_have_expire_9d33d3)
+        error is SecurityException ->
+            error.message?.takeIf { it.isNotBlank() } ?: tr(R.string.connection_error_security)
+        (error is RelayException && error.status in setOf(401, 403)) || (error is ApiException && error.status == 401) ->
+            tr(R.string.connection_error_unauthorized)
+        else -> tr(R.string.ui_the_connection_credentials_have_expire_9d33d3)
+    }
+
+    private fun scheduleRemoteReconnect(immediate: Boolean = false, force: Boolean = false) {
         val device = activePinnedDevice ?: return
-        if (!foreground || state.value.addingNewDevice || reconnectJob?.isActive == true) return
+        if (!force && (!shouldKeepConnected() || state.value.addingNewDevice || reconnectJob?.isActive == true)) return
+        if (force && reconnectJob?.isActive == true) return
         reconnectJob = viewModelScope.launch {
             var attempt = 0
-            while (isActive && foreground && activePinnedDevice == device && api == null) {
-                val baseMs = min(30_000L, 1_000L * (1L shl min(attempt, 5)))
-                val jitterMs = Random.nextLong(0L, maxOf(50L, baseMs / 4))
-                if (!immediate || attempt > 0) withTimeoutOrNull(baseMs + jitterMs) { networkRestored.receive() }
-                attempt++
-                var candidate: RemoteClient? = null
-                try {
-                    candidate = createRemoteClient()
-                    candidate.connect(device)
-                    val deviceInfo = candidate.deviceInfo()
-                    reconnectJob = null
-                    attachClient(candidate, deviceInfo, remote = true, deviceId = device.deviceId)
-                    return@launch
-                } catch (error: Exception) {
-                    if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                    if (connections.isFatalConnectionError(error)) {
-                        activePinnedDevice = null
-                        pinStore.saveLastConnectedDeviceId(null)
-                        resetConnection(error.message ?: tr(R.string.ui_the_pairing_authorization_has_expired_d4840a))
-                        return@launch
+            try {
+                while (isActive && shouldKeepConnected() && activePinnedDevice?.deviceId == device.deviceId && api == null) {
+                    val targetDevice = activePinnedDevice ?: device
+                    val maxBackoffMs = if (foreground) 30_000L else 60_000L
+                    val baseMs = min(maxBackoffMs, 1_000L * (1L shl min(attempt, 6)))
+                    val jitterMs = Random.nextLong(0L, maxOf(50L, baseMs / 4))
+                    val waitMs = baseMs + jitterMs
+                    if (!immediate || attempt > 0) {
+                        mutableState.update {
+                            it.copy(
+                                connection = ConnectionStatus.Reconnecting,
+                                connectionStage = null,
+                                reconnectAttempt = attempt,
+                                nextRetryAtMs = System.currentTimeMillis() + waitMs,
+                            )
+                        }
+                        withTimeoutOrNull(waitMs) { networkRestored.receive() }
+                        if (!isActive || !shouldKeepConnected() || activePinnedDevice?.deviceId != device.deviceId || api != null) break
                     }
-                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
-                } finally {
-                    if (candidate !== api) candidate?.close()
+                    attempt++
+                    mutableState.update {
+                        it.copy(
+                            connection = ConnectionStatus.Reconnecting,
+                            connectionStage = ConnectionStage.ConnectingRelay,
+                            reconnectAttempt = attempt,
+                            nextRetryAtMs = null,
+                        )
+                    }
+                    var candidate: RemoteClient? = null
+                    try {
+                        candidate = createRemoteClient()
+                        val deviceInfo = candidate.connect(targetDevice)
+                        reconnectJob = null
+                        attachClient(candidate, deviceInfo, remote = true, deviceId = targetDevice.deviceId)
+                        return@launch
+                    } catch (error: Exception) {
+                        if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                        if (connections.isFatalConnectionError(error)) {
+                            activePinnedDevice = null
+                            pinStore.saveLastConnectedDeviceId(null)
+                            resetConnection(formatFatalConnectionError(error))
+                            return@launch
+                        }
+                        mutableState.update {
+                            it.copy(
+                                connection = ConnectionStatus.Reconnecting,
+                                connectionStage = null,
+                                checkingConnection = false,
+                                error = error.message?.takeIf { msg -> msg.isNotBlank() } ?: it.error,
+                            )
+                        }
+                    } finally {
+                        if (candidate !== api) candidate?.close()
+                    }
                 }
+            } finally {
+                mutableState.update { it.copy(nextRetryAtMs = null, checkingConnection = false) }
             }
         }
     }
 
     private fun closeActiveClient() {
+        probeJob?.cancel()
+        probeJob = null
         polling?.cancel()
         polling = null
         eventJob?.cancel()
@@ -1195,6 +1409,9 @@ internal class TokenFlyViewModel(
         mutableState.update {
             it.copy(
                 connection = ConnectionStatus.Unpaired,
+                connectionStage = null,
+                reconnectAttempt = 0,
+                nextRetryAtMs = null,
                 transportMode = TransportMode.Local,
                 hostCapabilities = HostCapabilities(),
                 isRemote = false,
@@ -1368,12 +1585,7 @@ internal class TokenFlyViewModel(
                 if (connections.isFatalConnectionError(error)) {
                     activePinnedDevice = null
                     pinStore.saveLastConnectedDeviceId(null)
-                    val fatalMsg = if (connections.isProtocolUnsupportedError(error)) {
-                        error.message ?: tr(R.string.ui_the_connection_credentials_have_expire_9d33d3)
-                    } else {
-                        tr(R.string.ui_the_connection_credentials_have_expire_9d33d3)
-                    }
-                    resetConnection(fatalMsg)
+                    resetConnection(formatFatalConnectionError(error))
                 } else {
                     if (state.value.busy) {
                         // Do not tear down the active client during an in-flight upload/prompt;
@@ -1381,11 +1593,26 @@ internal class TokenFlyViewModel(
                         return
                     }
                     consecutiveRefreshFailures++
+                    if (error is TimeoutCancellationException && state.value.isRemote && client === api) {
+                        val probeOk = withTimeoutOrNull(4_000L) { client.probe() } == true
+                        if (!probeOk && client === api && !state.value.busy) {
+                            mutableState.update {
+                                it.copy(
+                                    connection = ConnectionStatus.Reconnecting,
+                                    connectionStage = null,
+                                    error = tr(R.string.ui_remote_connection_closed_87ff4c),
+                                )
+                            }
+                            closeActiveClient()
+                            scheduleRemoteReconnect(immediate = true)
+                            return
+                        }
+                    }
                     val transportStillHealthy = state.value.isRemote && client is RemoteClient && client.isTransportHealthy()
                     if (transportStillHealthy && consecutiveRefreshFailures < 3) {
                         return
                     }
-                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting) }
+                    mutableState.update { it.copy(connection = ConnectionStatus.Reconnecting, connectionStage = null) }
                     if (state.value.isRemote) {
                         closeActiveClient()
                         scheduleRemoteReconnect(immediate = true)
@@ -1445,9 +1672,10 @@ internal class TokenFlyViewModel(
 
     private fun syncKeepAliveService(sessions: List<Session> = state.value.sessions) {
         val hasClient = api != null
+        val hasPendingReconnect = state.value.isRemote && state.value.connection == ConnectionStatus.Reconnecting && activePinnedDevice != null
         val activeCount = sessions.count { it.status in ACTIVE_SESSION_STATUSES || it.approvals.isNotEmpty() }
         val approvalCount = sessions.sumOf { it.approvals.size }
-        val shouldKeepAlive = !foreground && hasClient && activeCount > 0
+        val shouldKeepAlive = !foreground && (hasClient || hasPendingReconnect) && activeCount > 0
         ActiveSessionService.sync(
             context = getApplication(),
             active = shouldKeepAlive,
@@ -1455,10 +1683,10 @@ internal class TokenFlyViewModel(
             approvalCount = approvalCount,
         )
         if (shouldKeepAlive) {
-            if (polling?.isActive != true) {
+            if (hasClient && polling?.isActive != true) {
                 polling = viewModelScope.launch {
                     while (isActive && !foreground && api != null) {
-                        delay(8_000L)
+                        delay(30_000L)
                         if (!state.value.busy) refresh()
                     }
                 }
@@ -1466,6 +1694,9 @@ internal class TokenFlyViewModel(
         } else if (!foreground) {
             polling?.cancel()
             polling = null
+            unregisterNetworkCallback()
+            reconnectJob?.cancel()
+            reconnectJob = null
         }
     }
 

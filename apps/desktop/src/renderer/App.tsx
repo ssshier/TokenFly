@@ -102,6 +102,8 @@ export function App() {
   const [client, setClient] = useState<TokenFlyApiClient | null>(null);
   const [corePort, setCorePort] = useState<number | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [coreStatus, setCoreStatus] = useState<'connecting' | 'online' | 'reconnecting' | 'error'>('connecting');
+  const retryCoreRef = useRef<(() => void) | null>(null);
   const [deviceName, setDeviceName] = useState('TokenFly');
   const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [defaultWorkspace, setDefaultWorkspace] = useState('');
@@ -216,6 +218,9 @@ export function App() {
   selectedIdRef.current = selectedId;
   const activeSessionRef = useRef<SessionDetail | null>(null);
   activeSessionRef.current = activeSession;
+  const configRequestRef = useRef(0);
+  const pendingConfigRef = useRef(0);
+  const pendingConfigSessionRef = useRef<string | null>(null);
   const localeRef = useRef(locale);
   localeRef.current = locale;
 
@@ -347,11 +352,14 @@ export function App() {
         : { pageSize: 60 });
       const items = Array.isArray(res.items) ? res.items : [];
       if (res.mode === 'snapshot') {
-        setActiveSession({
+        setActiveSession((prev) => ({
           ...res.session,
+          configOptions: pendingConfigRef.current > 0 && pendingConfigSessionRef.current === id && prev?.id === id
+            ? prev.configOptions
+            : res.session.configOptions,
           projectionEpoch: res.projectionEpoch,
           timeline: items,
-        });
+        }));
         setHasMoreHistory(Boolean(res.hasMoreOlder));
         setOldestLoadedSequence(res.oldestSequence || items[0]?.sequence || null);
         return;
@@ -363,13 +371,21 @@ export function App() {
         return {
           ...prev,
           ...res.session,
+          configOptions: pendingConfigRef.current > 0 && pendingConfigSessionRef.current === id
+            ? prev.configOptions
+            : res.session.configOptions,
           projectionEpoch: res.projectionEpoch,
           timeline: mergeTimelineItems(prev.timeline, items),
         };
       });
     } catch {
       const fallback = await api.getSession(id);
-      setActiveSession(fallback.session);
+      setActiveSession((prev) => ({
+        ...fallback.session,
+        configOptions: pendingConfigRef.current > 0 && pendingConfigSessionRef.current === id && prev?.id === id
+          ? prev.configOptions
+          : fallback.session.configOptions,
+      }));
       setHasMoreHistory(false);
       setOldestLoadedSequence(fallback.session.timeline[0]?.sequence ?? null);
     }
@@ -397,9 +413,37 @@ export function App() {
     let unsubscribe: (() => void) | undefined;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let initialized = false;
-    const reconnectMessage = t(localeRef.current, 'coreReconnecting');
+    let retryAttempt = 0;
+    let connecting = false;
+    const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+    const getReconnectMessage = () => t(localeRef.current, 'coreReconnecting');
+
+    const scheduleReconnect = () => {
+      if (cancelled || reconnectTimer) return;
+      const delay = BACKOFF_MS[Math.min(retryAttempt, BACKOFF_MS.length - 1)];
+      retryAttempt += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = undefined;
+        void connect();
+      }, delay);
+    };
+
+    const triggerRetry = () => {
+      if (cancelled || connecting) return;
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      retryAttempt = 0;
+      void connect();
+    };
+    retryCoreRef.current = triggerRetry;
 
     const connect = async () => {
+      if (cancelled || connecting) return;
+      connecting = true;
+      setCoreStatus(initialized ? 'reconnecting' : 'connecting');
+      let shouldRetry = false;
       try {
         const bridge = window.tokenflyDesktop;
         if (!bridge) {
@@ -413,10 +457,12 @@ export function App() {
 
         const [info, list] = await Promise.all([api.getInfo(), api.listSessions()]);
         if (cancelled) return;
+        retryAttempt = 0;
         unsubscribe?.();
         setClient(api);
+        setCoreStatus('online');
         setBootError(null);
-        setErrorBanner((current) => current === reconnectMessage ? null : current);
+        setErrorBanner((current) => current === getReconnectMessage() ? null : current);
         setDeviceName(info.deviceName);
         setDefaultWorkspace(info.workspace);
         setWorkspaces(info.workspaces);
@@ -468,25 +514,47 @@ export function App() {
         }, () => {
           if (cancelled) return;
           setClient(null);
-          setErrorBanner(reconnectMessage);
-          reconnectTimer = setTimeout(() => { void connect(); }, 1_500);
+          setCoreStatus('reconnecting');
+          setErrorBanner(getReconnectMessage());
+          scheduleReconnect();
         });
       } catch (error) {
         if (!cancelled) {
-          if (initialized) setErrorBanner(reconnectMessage);
-          else setBootError(error instanceof Error ? error.message : 'Failed to connect to TokenFly core');
-          reconnectTimer = setTimeout(() => { void connect(); }, 2_500);
+          if (initialized) {
+            setCoreStatus('reconnecting');
+            setErrorBanner(getReconnectMessage());
+          } else {
+            setCoreStatus('error');
+            setBootError(error instanceof Error ? error.message : 'Failed to connect to TokenFly core');
+          }
+          shouldRetry = true;
         }
+      } finally {
+        connecting = false;
       }
+      if (shouldRetry) scheduleReconnect();
     };
     void connect();
 
     return () => {
       cancelled = true;
+      if (retryCoreRef.current === triggerRetry) retryCoreRef.current = null;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       unsubscribe?.();
     };
   }, [refreshActiveSession, refreshSessions]);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      if (client) {
+        void client.reconnectRelay().then(setRelayStatus).catch(() => {});
+      } else {
+        retryCoreRef.current?.();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [client]);
 
   const scrollToTimelineBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = timelineScrollRef.current;
@@ -1156,7 +1224,21 @@ export function App() {
     }
   };
 
-  const handleGenerateQr = async () => {
+  const handleReconnectRelay = async () => {
+    if (!client) return;
+    setRelayBusy(true);
+    setRelayError(null);
+    try {
+      const status = await client.reconnectRelay();
+      setRelayStatus(status);
+    } catch (error) {
+      setRelayError(error instanceof Error ? error.message : 'Failed to reconnect relay');
+    } finally {
+      setRelayBusy(false);
+    }
+  };
+
+  const handleGenerateQr = useCallback(async () => {
     if (!client) return;
     setRelayError(null);
     try {
@@ -1165,7 +1247,7 @@ export function App() {
     } catch (error) {
       setRelayError(error instanceof Error ? error.message : 'Failed to generate pairing QR');
     }
-  };
+  }, [client]);
 
   const timelineBlocks = useMemo(() => groupTimeline(activeSession?.timeline ?? []), [activeSession?.timeline]);
   if (bootError) {
@@ -1174,6 +1256,7 @@ export function App() {
         <img src={tokenflyLogo} alt="TokenFly" className="empty-hero-logo" />
         <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{t(locale, 'bootErrorTitle')}</div>
         <div style={{ maxWidth: 460, whiteSpace: 'pre-wrap' }}>{bootError}</div>
+        <button className="btn-primary" onClick={() => retryCoreRef.current?.()}>{t(locale, 'retryNow')}</button>
       </div>
     );
   }
@@ -1185,7 +1268,7 @@ export function App() {
   const currentConfigOptions = activeSession ? (activeSession.configOptions ?? []) : newSessionOptions;
   const { model, effort, speed, other } = splitConfigOptions(activeSession ? currentConfigOptions :
     currentConfigOptions.map((opt) => ({ ...opt, currentValue: newConfigValues[opt.id] ?? opt.currentValue })));
-  const configDisabled = configBusy || sending || (activeSession !== null && activeSession.status !== 'idle');
+  const configDisabled = sending || (activeSession !== null && activeSession.status !== 'idle');
   const showPermissionInline = toolbarWidth >= 360;
   const showNewAgentInline = !activeSession && toolbarWidth >= 460;
   const showActiveAgentInline = Boolean(activeSession) && toolbarWidth >= 520;
@@ -1205,12 +1288,39 @@ export function App() {
   const handleConfigOptionChange = (optionId: string, nextVal: string) => {
     if (activeSession) {
       if (!client || configDisabled) return;
+      const sessionId = activeSession.id;
+      const previousOptions = activeSession.configOptions;
+      const requestId = ++configRequestRef.current;
+      pendingConfigRef.current += 1;
+      pendingConfigSessionRef.current = sessionId;
       setConfigBusy(true);
-      void client.setConfigOption(activeSession.id, optionId, nextVal)
-        .then(({ session }) => setActiveSession((current) => current?.id === session.id
-          ? { ...current, configOptions: session.configOptions } : current))
-        .catch((err) => setErrorBanner(err instanceof Error ? err.message : 'Config update failed'))
-        .finally(() => setConfigBusy(false));
+      setActiveSession((current) => current?.id === sessionId
+        ? {
+            ...current,
+            configOptions: (current.configOptions ?? []).map((opt) =>
+              opt.id === optionId ? { ...opt, currentValue: nextVal } : opt),
+          }
+        : current);
+      void client.setConfigOption(sessionId, optionId, nextVal)
+        .then(({ session }) => {
+          if (requestId !== configRequestRef.current) return;
+          setActiveSession((current) => current?.id === session.id
+            ? { ...current, configOptions: session.configOptions } : current);
+        })
+        .catch((err) => {
+          if (requestId === configRequestRef.current) {
+            setActiveSession((current) => current?.id === sessionId
+              ? { ...current, configOptions: previousOptions } : current);
+          }
+          setErrorBanner(err instanceof Error ? err.message : 'Config update failed');
+        })
+        .finally(() => {
+          pendingConfigRef.current = Math.max(0, pendingConfigRef.current - 1);
+          if (pendingConfigRef.current === 0) {
+            pendingConfigSessionRef.current = null;
+            setConfigBusy(false);
+          }
+        });
     } else {
       setNewConfigValues((prev) => ({ ...prev, [optionId]: nextVal }));
     }
@@ -1356,7 +1466,7 @@ export function App() {
           </div>
 
           <div className="topbar-right">
-            <ConnectionBadge connected={Boolean(client)} locale={locale} />
+            <ConnectionBadge connected={Boolean(client)} status={coreStatus} locale={locale} />
             <button
               className="icon-btn theme-toggle"
               title={themeAction}
@@ -1403,7 +1513,12 @@ export function App() {
         {errorBanner && (
           <div className="error-banner">
             <span>{errorBanner}</span>
-            <button onClick={() => setErrorBanner(null)}><X size={14} /></button>
+            <div className="error-banner-actions">
+              {!client && (
+                <button className="btn-subtle" onClick={() => retryCoreRef.current?.()}>{t(locale, 'retryNow')}</button>
+              )}
+              <button onClick={() => setErrorBanner(null)}><X size={14} /></button>
+            </div>
           </div>
         )}
 
@@ -1993,6 +2108,7 @@ export function App() {
           onRelayPassChange={setRelayPassInput}
           onRelayRememberChange={setRelayRemember}
           onConnectRelayAndPair={() => void handleConnectRelayAndPair()}
+          onReconnectRelay={() => void handleReconnectRelay()}
           onGenerateQr={() => void handleGenerateQr()}
           onDisconnectRelay={(clearCredentials) => void handleDisconnectRelay(clearCredentials)}
           onRelayError={setRelayError}

@@ -15,6 +15,9 @@ import type {
   WorkspaceEntry,
 } from './types';
 
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const LONG_REQUEST_TIMEOUT_MS = 65_000;
+
 export class TokenFlyApiClient {
   readonly baseUrl: string;
   private readonly wsUrl: string;
@@ -26,20 +29,48 @@ export class TokenFlyApiClient {
     this.token = token;
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        Authorization: `Bearer ${this.token}`,
-        ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
-        ...init?.headers,
-      },
-    });
-    const data = await res.json().catch(() => ({})) as T & { error?: string };
-    if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status}`);
+  private async request<T>(path: string, init?: RequestInit & { timeoutMs?: number }): Promise<T> {
+    const { timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS, signal: externalSignal, ...fetchInit } = init ?? {};
+    const controller = new AbortController();
+    let timedOut = false;
+    const onExternalAbort = () => controller.abort(externalSignal?.reason);
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort(externalSignal.reason);
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
     }
-    return data;
+    const timer = timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : undefined;
+    try {
+      const res = await fetch(`${this.baseUrl}${path}`, {
+        ...fetchInit,
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${this.token}`,
+          ...(fetchInit.body ? { 'Content-Type': 'application/json' } : {}),
+          ...fetchInit.headers,
+        },
+      });
+      const data = await res.json().catch(() => ({})) as T & { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || `HTTP ${res.status}`);
+      }
+      return data;
+    } catch (error) {
+      if (timedOut) {
+        throw new Error('Request timed out');
+      }
+      throw error;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 
   subscribeEvents(onEvent: (event: ControlEvent) => void, onDisconnect?: () => void): () => void {
@@ -151,6 +182,7 @@ export class TokenFlyApiClient {
     return this.request<{ session: SessionDetail }>('/api/sessions', {
       method: 'POST',
       body: JSON.stringify({ ...params, operationId }),
+      timeoutMs: LONG_REQUEST_TIMEOUT_MS,
     });
   }
 
@@ -190,6 +222,7 @@ export class TokenFlyApiClient {
     return this.request<{ runId: string; accepted: true }>(`/api/sessions/${id}/prompt`, {
       method: 'POST',
       body: JSON.stringify({ operationId, text, attachments }),
+      timeoutMs: LONG_REQUEST_TIMEOUT_MS,
     });
   }
 
@@ -202,7 +235,11 @@ export class TokenFlyApiClient {
   }
 
   resumeSession(id: string) {
-    return this.request<{ session: SessionDetail }>(`/api/sessions/${id}/resume`, { method: 'POST', body: '{}' });
+    return this.request<{ session: SessionDetail }>(`/api/sessions/${id}/resume`, {
+      method: 'POST',
+      body: '{}',
+      timeoutMs: LONG_REQUEST_TIMEOUT_MS,
+    });
   }
 
   approveTool(sessionId: string, approvalId: string, optionId: string) {
@@ -240,6 +277,7 @@ export class TokenFlyApiClient {
     if (refresh) query.set('refresh', '1');
     return this.request<{ options: SessionConfigOption[] }>(
       `/api/agents/${agent}/options?${query}`,
+      { timeoutMs: LONG_REQUEST_TIMEOUT_MS },
     );
   }
 
@@ -290,6 +328,13 @@ export class TokenFlyApiClient {
     return this.request<RelayStatus>('/api/relay/disconnect', {
       method: 'POST',
       body: JSON.stringify({ clearCredentials }),
+    });
+  }
+
+  reconnectRelay() {
+    return this.request<RelayStatus>('/api/relay/reconnect', {
+      method: 'POST',
+      body: '{}',
     });
   }
 

@@ -9,6 +9,8 @@ export const HOST_PROTOCOL_CAPABILITIES = [
   'history.paged',
   'webrtc.direct',
   'webrtc.trickle',
+  'webrtc.trickleBatch',
+  'transport.ping',
   'media.chunked',
   'native.import',
   'workspaces.browse',
@@ -49,9 +51,11 @@ export const MEDIA_METHODS = [
 export type RemoteRpcMethod =
   | typeof MEDIA_METHODS[number]
   | 'system.hello'
+  | 'transport.ping'
   | 'transport.webrtcConfig'
   | 'transport.webrtcOffer'
   | 'transport.webrtcCandidate'
+  | 'transport.webrtcCandidates'
   | 'agents.options'
   | 'workspaces.list'
   | 'workspaces.browse'
@@ -82,6 +86,12 @@ export interface RemoteRpcRequest {
   kind: 'request';
   requestId: string;
   method: RemoteRpcMethod;
+  params: Record<string, unknown>;
+}
+
+export interface RemoteRpcNotification {
+  kind: 'notification';
+  method: 'transport.webrtcCandidate' | 'transport.webrtcCandidates';
   params: Record<string, unknown>;
 }
 
@@ -207,9 +217,11 @@ export interface RemoteRpcEvent {
 
 const ALLOWED_METHODS = new Set<string>([
   'system.hello',
+  'transport.ping',
   'transport.webrtcConfig',
   'transport.webrtcOffer',
   'transport.webrtcCandidate',
+  'transport.webrtcCandidates',
   'agents.options',
   'workspaces.list',
   'workspaces.browse',
@@ -256,6 +268,43 @@ function requireString(obj: Record<string, unknown>, field: string, pattern?: Re
   return value;
 }
 
+function validateIceCandidateEntry(entry: Record<string, unknown>): void {
+  const candidate = requireString(entry, 'candidate', undefined, 2048);
+  const sdpMid = requireString(entry, 'sdpMid', undefined, 64);
+  if (!candidate.trim() || !sdpMid) throw new Error('Invalid WebRTC ICE candidate');
+  if (entry.sdpMLineIndex !== undefined && (typeof entry.sdpMLineIndex !== 'number' || !Number.isInteger(entry.sdpMLineIndex) || entry.sdpMLineIndex < 0 || entry.sdpMLineIndex > 64)) {
+    throw new Error('Invalid WebRTC sdpMLineIndex');
+  }
+}
+
+/** Validates an incoming decrypted RPC request or fire-and-forget notification. */
+export function parseRemoteMessage(rawBytes: Uint8Array): RemoteRpcRequest | RemoteRpcNotification {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(rawBytes).toString('utf8'));
+  } catch {
+    throw new Error('Malformed JSON RPC payload');
+  }
+  const obj = asRecord(parsed);
+  if (obj.kind === 'notification') {
+    const method = requireString(obj, 'method', undefined, 64);
+    const params = obj.params === undefined ? {} : asRecord(obj.params);
+    if (method === 'transport.webrtcCandidate') {
+      validateIceCandidateEntry(params);
+      return { kind: 'notification', method, params };
+    }
+    if (method === 'transport.webrtcCandidates') {
+      if (!Array.isArray(params.candidates) || params.candidates.length === 0 || params.candidates.length > 64) {
+        throw new Error('Invalid WebRTC ICE candidates');
+      }
+      for (const item of params.candidates) validateIceCandidateEntry(asRecord(item));
+      return { kind: 'notification', method, params };
+    }
+    throw new RemoteRpcProtocolError('METHOD_NOT_SUPPORTED', `Unsupported RPC notification: ${method}`, { details: { method } });
+  }
+  return parseRemoteRequestObject(obj);
+}
+
 /** Validates an incoming decrypted RPC payload at runtime before dispatching to Daemon core. */
 export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
   let parsed: unknown;
@@ -264,7 +313,10 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
   } catch {
     throw new Error('Malformed JSON RPC payload');
   }
-  const obj = asRecord(parsed);
+  return parseRemoteRequestObject(asRecord(parsed));
+}
+
+function parseRemoteRequestObject(obj: Record<string, unknown>): RemoteRpcRequest {
   if (obj.kind !== 'request') throw new Error('Expected RPC request');
   const requestId = requireString(obj, 'requestId', REQUEST_ID_REGEX, 128);
   const method = requireString(obj, 'method', undefined, 64);
@@ -304,6 +356,11 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
         }
       }
       break;
+    case 'transport.ping':
+      if (params.ts !== undefined && (typeof params.ts !== 'number' || !Number.isFinite(params.ts))) {
+        throw new Error('Invalid ping timestamp');
+      }
+      break;
     case 'transport.webrtcConfig':
     case 'workspaces.list':
       break;
@@ -337,15 +394,22 @@ export function parseRemoteRequest(rawBytes: Uint8Array): RemoteRpcRequest {
       if (params.directOnly !== undefined && typeof params.directOnly !== 'boolean') {
         throw new Error('Invalid WebRTC direct-only flag');
       }
+      if (params.candidates !== undefined) {
+        if (!Array.isArray(params.candidates) || params.candidates.length > 64) {
+          throw new Error('Invalid WebRTC ICE candidates');
+        }
+        for (const item of params.candidates) validateIceCandidateEntry(asRecord(item));
+      }
       break;
     }
-    case 'transport.webrtcCandidate': {
-      const candidate = requireString(params, 'candidate', undefined, 2048);
-      const sdpMid = requireString(params, 'sdpMid', undefined, 64);
-      if (!candidate.trim() || !sdpMid) throw new Error('Invalid WebRTC ICE candidate');
-      if (params.sdpMLineIndex !== undefined && (typeof params.sdpMLineIndex !== 'number' || !Number.isInteger(params.sdpMLineIndex) || params.sdpMLineIndex < 0 || params.sdpMLineIndex > 64)) {
-        throw new Error('Invalid WebRTC sdpMLineIndex');
+    case 'transport.webrtcCandidate':
+      validateIceCandidateEntry(params);
+      break;
+    case 'transport.webrtcCandidates': {
+      if (!Array.isArray(params.candidates) || params.candidates.length === 0 || params.candidates.length > 64) {
+        throw new Error('Invalid WebRTC ICE candidates');
       }
+      for (const item of params.candidates) validateIceCandidateEntry(asRecord(item));
       break;
     }
     case 'workspace.diff':

@@ -123,10 +123,11 @@ internal fun ConnectionBadge(
 internal fun connectionStatusLabel(status: ConnectionStatus, isRemote: Boolean, mode: TransportMode): String = when (status) {
     ConnectionStatus.Online -> when {
         !isRemote -> tr(R.string.ui_this_machine_is_online_880786)
-        mode == TransportMode.WebRtcLan -> "${tr(R.string.ui_e2ee_direct_connection_4921e7)} (LAN)"
-        mode == TransportMode.WebRtcP2p -> "${tr(R.string.ui_e2ee_direct_connection_4921e7)} (P2P)"
-        mode == TransportMode.WebRtcTurn -> "${tr(R.string.ui_e2ee_direct_connection_4921e7)} (TURN)"
-        mode == TransportMode.WebRtcConnecting -> tr(R.string.ui_e2ee_online_b4832f)
+        mode == TransportMode.LanDirect -> tr(R.string.transport_lan_direct)
+        mode == TransportMode.WebRtcLan -> tr(R.string.transport_webrtc_lan)
+        mode == TransportMode.WebRtcP2p -> tr(R.string.transport_webrtc_p2p)
+        mode == TransportMode.WebRtcTurn -> tr(R.string.transport_relay_turn_label)
+        mode == TransportMode.WebRtcConnecting -> tr(R.string.connection_banner_upgrading)
         else -> tr(R.string.ui_e2ee_relay_f4718b)
     }
     ConnectionStatus.Reconnecting -> tr(R.string.ui_reconnecting_e35d50)
@@ -139,6 +140,8 @@ internal fun ErrorBanner(
     text: String,
     modifier: Modifier = Modifier,
     onDismiss: (() -> Unit)? = null,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
 ) {
     val colors = LocalTokenFlyColors.current
     Row(
@@ -153,6 +156,11 @@ internal fun ErrorBanner(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = colors.errorText, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        if (actionLabel != null && onAction != null) {
+            TextButton(onClick = onAction, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) {
+                Text(actionLabel, color = colors.errorText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
         if (onDismiss != null) {
             IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
                 Icon(AppIcons.Close, contentDescription = tr(R.string.ui_close_error_message_ee618f), tint = colors.errorText, modifier = Modifier.size(18.dp))

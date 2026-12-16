@@ -145,9 +145,10 @@ internal fun DevicesPanel(
                 Text(
                     text = when {
                         !state.isRemote -> tr(R.string.ui_transport_channel_native_loopback_http_adf04a)
-                        state.transportMode == TransportMode.WebRtcLan -> "WebRTC 直连 (LAN)"
-                        state.transportMode == TransportMode.WebRtcP2p -> "WebRTC 直连 (P2P)"
-                        state.transportMode == TransportMode.WebRtcTurn -> "WebRTC 转发 (TURN)"
+                        state.transportMode == TransportMode.LanDirect -> tr(R.string.transport_lan_direct)
+                        state.transportMode == TransportMode.WebRtcLan -> tr(R.string.transport_webrtc_lan)
+                        state.transportMode == TransportMode.WebRtcP2p -> tr(R.string.transport_webrtc_p2p)
+                        state.transportMode == TransportMode.WebRtcTurn -> tr(R.string.transport_webrtc_turn)
                         state.transportMode == TransportMode.WebRtcConnecting -> tr(R.string.ui_transmission_channel_encrypted_relay_n_4ed141)
                         else -> tr(R.string.ui_transmission_channel_authentication_re_8f7452)
                     },
@@ -171,8 +172,9 @@ internal fun DevicesPanel(
                     disabledContentColor = colors.faint,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val isReconnecting = state.connection == ConnectionStatus.Reconnecting
                     TextButton(
-                        onClick = { model.checkConnection() },
+                        onClick = { if (isReconnecting) model.reconnectNow() else model.checkConnection() },
                         enabled = !state.checkingConnection && state.connection != ConnectionStatus.Connecting,
                         shape = CircleShape, colors = actionColors,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -180,7 +182,16 @@ internal fun DevicesPanel(
                         if (state.checkingConnection) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = colors.faint)
                         else Icon(AppIcons.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(tr(if (state.checkingConnection) R.string.connection_checking else R.string.connection_check), fontSize = 12.sp)
+                        Text(
+                            tr(
+                                when {
+                                    state.checkingConnection -> R.string.connection_checking
+                                    isReconnecting -> R.string.connection_reconnect_now
+                                    else -> R.string.connection_check
+                                },
+                            ),
+                            fontSize = 12.sp,
+                        )
                     }
                     TextButton(
                         onClick = { model.openWorkspace() }, enabled = canBrowseWorkspace,

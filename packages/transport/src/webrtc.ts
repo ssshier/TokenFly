@@ -38,12 +38,33 @@ const MAX_SIGNAL_BYTES = 128 * 1024;
 const MAX_RECORD_BYTES = 60 * 1024;
 const MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 const CHANNEL_LABEL = 'tokenfly-e2ee-v1';
+const DISCONNECTED_GRACE_MS = 6_000;
+const CHANNEL_OPEN_TIMEOUT_MS = 15_000;
 let nativeRtc: typeof import('node-datachannel') | undefined;
+let preloadPromise: Promise<boolean> | undefined;
+
+/** Pre-warms native node-datachannel module during idle startup so first WebRTC upgrade is instant. */
+export function preloadWebRtc(): Promise<boolean> {
+  if (nativeRtc) return Promise.resolve(true);
+  if (!preloadPromise) {
+    preloadPromise = import('node-datachannel')
+      .then((mod) => {
+        nativeRtc = mod;
+        return true;
+      })
+      .catch(() => {
+        preloadPromise = undefined;
+        return false;
+      });
+  }
+  return preloadPromise;
+}
 
 /** Called after all peers have been closed during daemon shutdown. */
 export function cleanupWebRtc(): void {
   nativeRtc?.default.cleanup();
   nativeRtc = undefined;
+  preloadPromise = undefined;
 }
 
 /** Configuration is operator supplied and is sent to paired clients only inside Noise. */
@@ -187,6 +208,8 @@ export class WebRtcAcceptor {
   private readonly onClose: () => void;
   private readonly onLocalCandidate?: (candidate: string, mid: string) => void;
   private cancelGathering?: () => void;
+  private disconnectedTimer?: NodeJS.Timeout;
+  private openTimer?: NodeJS.Timeout;
 
   private constructor(
     peer: PeerConnection,
@@ -210,6 +233,10 @@ export class WebRtcAcceptor {
         return;
       }
       this.channel = channel;
+      if (this.openTimer) {
+        clearTimeout(this.openTimer);
+        this.openTimer = undefined;
+      }
       channel.onMessage((message) => {
         if (typeof message === 'string') { this.close(); return; }
         const frame = Buffer.isBuffer(message) ? message : Buffer.from(message);
@@ -219,7 +246,34 @@ export class WebRtcAcceptor {
       channel.onClosed(() => this.close());
       channel.onError(() => this.close());
     });
-    peer.onStateChange((state) => { if (state === 'failed' || state === 'closed') this.close(); });
+    peer.onStateChange((state) => {
+      if (this.closed) return;
+      if (state === 'connected') {
+        if (this.disconnectedTimer) {
+          clearTimeout(this.disconnectedTimer);
+          this.disconnectedTimer = undefined;
+        }
+      } else if (state === 'disconnected') {
+        if (!this.disconnectedTimer) {
+          this.disconnectedTimer = setTimeout(() => {
+            this.disconnectedTimer = undefined;
+            if (!this.closed) this.close();
+          }, DISCONNECTED_GRACE_MS);
+          this.disconnectedTimer.unref();
+        }
+      } else if (state === 'failed' || state === 'closed') {
+        this.close();
+      }
+    });
+  }
+
+  private armOpenTimeout(): void {
+    if (this.openTimer || this.channel || this.closed) return;
+    this.openTimer = setTimeout(() => {
+      this.openTimer = undefined;
+      if (!this.closed && !this.channel) this.close();
+    }, CHANNEL_OPEN_TIMEOUT_MS);
+    this.openTimer.unref();
   }
 
   static async create(
@@ -236,6 +290,7 @@ export class WebRtcAcceptor {
   async accept(offer: string, timeoutMs = 15_000): Promise<string> {
     validateSdp(offer);
     if (this.closed) throw new Error('WebRTC peer is closed');
+    this.armOpenTimeout();
     try {
       return await new Promise<string>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('WebRTC ICE gathering timed out')), timeoutMs);
@@ -261,6 +316,7 @@ export class WebRtcAcceptor {
   async acceptTrickle(offer: string, timeoutMs = 5_000): Promise<string> {
     validateSdp(offer);
     if (this.closed) throw new Error('WebRTC peer is closed');
+    this.armOpenTimeout();
     try {
       return await new Promise<string>((resolve, reject) => {
         let settled = false;
@@ -320,6 +376,14 @@ export class WebRtcAcceptor {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    if (this.disconnectedTimer) {
+      clearTimeout(this.disconnectedTimer);
+      this.disconnectedTimer = undefined;
+    }
+    if (this.openTimer) {
+      clearTimeout(this.openTimer);
+      this.openTimer = undefined;
+    }
     this.cancelGathering?.();
     this.cancelGathering = undefined;
     this.channel?.close();

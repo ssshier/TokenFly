@@ -247,7 +247,11 @@ internal fun ConnectScreen(state: AppState, model: TokenFlyViewModel) {
                         }
                         if (state.connection == ConnectionStatus.Connecting) {
                             Box(Modifier.fillMaxSize().background(colors.canvas.copy(alpha = 0.75f)), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = colors.statusAccentText)
+                                RunningStatusGlyph(
+                                    color = colors.ink,
+                                    contentDescription = tr(R.string.ui_connecting_ee9ebe),
+                                    size = 28.dp,
+                                )
                             }
                         }
                     }

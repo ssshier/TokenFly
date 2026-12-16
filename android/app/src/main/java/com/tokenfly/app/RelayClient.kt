@@ -54,7 +54,7 @@ internal class RelayClient(
     ) {
         val cleanToken = authToken.trim().lowercase()
         require(cleanToken.matches(Regex("(?:[0-9a-f]{32}|[0-9a-f]{64})"))) { tr(R.string.ui_registration_token_format_is_incorrect_90f388) }
-        val publicKeyHex = identity.publicKey().relayHex()
+        val publicKeyHex = withContext(Dispatchers.IO) { identity.publicKey().relayHex() }
         val challengeBody = JSONObject()
             .put("endpointId", endpointId)
             .put("publicKey", publicKeyHex)
@@ -69,7 +69,7 @@ internal class RelayClient(
             adminToken = cleanToken,
         )
         val proof = RelayProof.registration(expectedRelayId, endpointId, publicKeyHex, challenge.challengeId, challenge.nonce)
-        val signature = identity.sign(proof).relayHex()
+        val signature = withContext(Dispatchers.IO) { identity.sign(proof).relayHex() }
         val result = postJson(
             path = "/v1/registrations/complete",
             body = JSONObject().put("challengeId", challenge.challengeId).put("signature", signature),
@@ -81,17 +81,20 @@ internal class RelayClient(
     suspend fun openRoomSocket(roomId: String, role: String = "b", listener: WebSocketListener): WebSocket {
         require(roomId.matches(Regex("[0-9a-f]{32}"))) { tr(R.string.ui_invalid_room_id_ad1aee) }
         require(role == "a" || role == "b") { tr(R.string.ui_invalid_role_fd8263) }
-        val timestampSec = System.currentTimeMillis() / 1000L
-        val nonceBytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-        val clientNonce = nonceBytes.relayHex()
-        val proof = RelayProof.directConnection(expectedRelayId, endpointId, roomId, role, timestampSec, clientNonce)
-        val signature = identity.sign(proof).relayHex()
+        val (timestampSec, clientNonce, signature) = withContext(Dispatchers.IO) {
+            val ts = System.currentTimeMillis() / 1000L
+            val nonceBytes = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
+            val nonce = nonceBytes.relayHex()
+            val proof = RelayProof.directConnection(expectedRelayId, endpointId, roomId, role, ts, nonce)
+            Triple(ts, nonce, identity.sign(proof).relayHex())
+        }
         val request = Request.Builder()
             .url("$wsBase/v1/rooms/$roomId/$role")
             .header("X-TokenFly-Endpoint", endpointId)
             .header("X-TokenFly-Timestamp", timestampSec.toString())
             .header("X-TokenFly-Nonce", clientNonce)
             .header("X-TokenFly-Signature", signature)
+            .header("X-TokenFly-Features", "peer-reconnected")
             .build()
         return client.newWebSocket(request, listener)
     }

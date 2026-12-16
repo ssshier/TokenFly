@@ -67,7 +67,6 @@ export interface DurableObjectState {
   readonly storage: DurableObjectStorage;
   acceptWebSocket(ws: CfWebSocket, tags?: string[]): void;
   getWebSockets(tag?: string): CfWebSocket[];
-  setWebSocketAutoResponse?(pair?: unknown): void;
 }
 
 export interface DurableObjectStub {
@@ -76,7 +75,7 @@ export interface DurableObjectStub {
 
 export interface DurableObjectNamespace {
   idFromName(name: string): unknown;
-  get(id: unknown): DurableObjectStub;
+  get(id: unknown, options?: { locationHint?: string }): DurableObjectStub;
 }
 
 export interface CfExecutionContext {
@@ -99,6 +98,8 @@ export interface RelayWorkerEnv {
   TOKENFLY_RELAY_MAX_CLIENTS?: string;
   TOKENFLY_RELAY_CHALLENGE_TTL_MS?: string;
   TOKENFLY_RELAY_CONFIG_KEY?: string;
+  TOKENFLY_RELAY_LOCATION_HINT?: string;
+  TOKENFLY_RELAY_SHARD_BY_ACCOUNT?: string;
 }
 
 export function createCfWebSocketPair(): [CfWebSocket, CfWebSocket] {
@@ -110,17 +111,10 @@ export function createCfWebSocketPair(): [CfWebSocket, CfWebSocket] {
   return [pair[0], pair[1]];
 }
 
-export function createCfUpgradeResponse(clientSocket: CfWebSocket): Response {
+export function createCfUpgradeResponse(clientSocket: CfWebSocket, headers?: Record<string, string>): Response {
   return new Response(null, {
     status: 101,
     webSocket: clientSocket,
+    ...(headers ? { headers } : {}),
   } as ResponseInit);
-}
-
-export function tryCreateAutoResponsePair(requestText: string, responseText: string): unknown | undefined {
-  const Ctor = (globalThis as unknown as {
-    WebSocketRequestResponsePair?: new (req: string, res: string) => unknown;
-  }).WebSocketRequestResponsePair;
-  if (!Ctor) return undefined;
-  return new Ctor(requestText, responseText);
 }

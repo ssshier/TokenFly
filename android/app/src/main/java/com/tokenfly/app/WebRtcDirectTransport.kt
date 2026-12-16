@@ -18,9 +18,17 @@ import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+internal data class IceCandidatePayload(
+    val candidate: String,
+    val sdpMid: String?,
+    val sdpMLineIndex: Int?,
+)
 
 /** A separate, authenticated Noise session over an ordered WebRTC DataChannel. */
 internal class WebRtcDirectTransport(
@@ -39,9 +47,8 @@ internal class WebRtcDirectTransport(
     private val hasCandidate = AtomicBoolean(false)
     private val handshakeStarted = AtomicBoolean(false)
     private val noise = AndroidE2eeSession.forReconnect(device, identity)
-    private val cleanupExecutor = Executors.newSingleThreadExecutor { task -> Thread(task, "tokenfly-webrtc-cleanup").apply { isDaemon = true } }
-    private var factory: PeerConnectionFactory? = null
     private var peer: PeerConnection? = null
+    private var disconnectGraceTask: ScheduledFuture<*>? = null
     private var channel: DataChannel? = null
     private var remoteDescriptionSet = false
     private val pendingRemoteCandidates = ArrayList<IceCandidate>()
@@ -52,28 +59,35 @@ internal class WebRtcDirectTransport(
     suspend fun connect(
         servers: JSONArray,
         useTrickle: Boolean = false,
+        bundleInitialCandidates: Boolean = false,
         policy: TransportPolicy = TransportPolicy.Auto,
-        exchangeOffer: suspend (String) -> String,
+        exchangeOffer: suspend (String, List<IceCandidatePayload>) -> String,
     ) {
         try {
-            initialize(context)
+            val sharedFactory = getOrCreateFactory(context)
             val filteredServers = filterIceServers(servers, policy)
             val iceServers = parseIceServers(filteredServers)
             val hasTurn = hasTurnServer(filteredServers)
             val budgetMs = if (hasTurn) TURN_FALLBACK_BUDGET_MS else DIRECT_ONLY_FALLBACK_BUDGET_MS
             withTimeout(budgetMs) {
-                val createdFactory = PeerConnectionFactory.builder().createPeerConnectionFactory()
-                synchronized(lock) {
-                    if (closed.get()) { createdFactory.dispose(); throw IllegalStateException(tr(R.string.ui_webrtc_is_down_f4e9bf)) }
-                    factory = createdFactory
-                }
+                if (closed.get()) throw IllegalStateException(tr(R.string.ui_webrtc_is_down_f4e9bf))
                 val config = PeerConnection.RTCConfiguration(iceServers).apply {
                     sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
                 }
                 val observer = object : PeerConnection.Observer {
                     override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
                     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-                        if (state == PeerConnection.IceConnectionState.FAILED || state == PeerConnection.IceConnectionState.CLOSED) close()
+                        when (state) {
+                            PeerConnection.IceConnectionState.CONNECTED,
+                            PeerConnection.IceConnectionState.COMPLETED -> cancelDisconnectGrace()
+                            PeerConnection.IceConnectionState.DISCONNECTED -> armDisconnectGrace()
+                            PeerConnection.IceConnectionState.FAILED,
+                            PeerConnection.IceConnectionState.CLOSED -> {
+                                cancelDisconnectGrace()
+                                close()
+                            }
+                            else -> Unit
+                        }
                     }
                     override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
                     override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) {
@@ -102,7 +116,7 @@ internal class WebRtcDirectTransport(
                     override fun onDataChannel(incoming: DataChannel) { incoming.close() }
                     override fun onRenegotiationNeeded() = Unit
                 }
-                val connection = createdFactory.createPeerConnection(config, observer)
+                val connection = sharedFactory.createPeerConnection(config, observer)
                     ?: throw IllegalStateException(tr(R.string.ui_unable_to_create_webrtc_connection_19311a))
                 synchronized(lock) {
                     if (closed.get()) { connection.dispose(); throw IllegalStateException(tr(R.string.ui_webrtc_is_down_f4e9bf)) }
@@ -151,10 +165,21 @@ internal class WebRtcDirectTransport(
                 setDescription(connection, offer, local = true)
                 if (!useTrickle) {
                     awaitIceGathering(connection, hasTurn)
+                } else {
+                    withTimeoutOrNull(INITIAL_TRICKLE_GATHER_MS) { firstCandidate.await() }
                 }
                 val localSdp = connection.localDescription?.description ?: throw IllegalStateException(tr(R.string.ui_webrtc_offer_is_not_available_1545fc))
                 require(localSdp.length <= MAX_SDP_CHARS) { tr(R.string.ui_webrtc_offer_is_too_large_57fb41) }
-                val answer = exchangeOffer(localSdp)
+                val initialCandidates = if (useTrickle && bundleInitialCandidates) {
+                    synchronized(lock) {
+                        val copy = pendingLocalCandidates
+                            .filter { it.sdp.isNotBlank() }
+                            .map { IceCandidatePayload(it.sdp, it.sdpMid?.ifBlank { "0" } ?: "0", it.sdpMLineIndex) }
+                        pendingLocalCandidates.clear()
+                        copy
+                    }
+                } else emptyList()
+                val answer = exchangeOffer(localSdp, initialCandidates)
                 require(answer.startsWith("v=0") && answer.length <= MAX_SDP_CHARS) { tr(R.string.ui_webrtc_answer_is_invalid_7db66d) }
                 // The host creates its peer while answering the offer; candidates sent earlier can be lost.
                 val localToSend = synchronized(lock) {
@@ -245,6 +270,26 @@ internal class WebRtcDirectTransport(
         check(active.send(DataChannel.Buffer(ByteBuffer.wrap(frame), true))) { tr(R.string.ui_webrtc_send_failed_773f34) }
     }
 
+    private fun armDisconnectGrace() {
+        synchronized(lock) {
+            if (closed.get() || disconnectGraceTask != null) return
+            disconnectGraceTask = sharedTimerExecutor.schedule({
+                val shouldClose = synchronized(lock) {
+                    disconnectGraceTask = null
+                    !closed.get() && peer?.iceConnectionState() == PeerConnection.IceConnectionState.DISCONNECTED
+                }
+                if (shouldClose) close()
+            }, DISCONNECTED_GRACE_MS, TimeUnit.MILLISECONDS)
+        }
+    }
+
+    private fun cancelDisconnectGrace() {
+        synchronized(lock) {
+            disconnectGraceTask?.cancel(false)
+            disconnectGraceTask = null
+        }
+    }
+
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         ready = false
@@ -252,17 +297,17 @@ internal class WebRtcDirectTransport(
         gathering.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
         firstCandidate.completeExceptionally(IllegalStateException(tr(R.string.ui_webrtc_connection_closed_eb4057)))
         val resources = synchronized(lock) {
+            disconnectGraceTask?.cancel(false)
+            disconnectGraceTask = null
             pendingRemoteCandidates.clear()
             pendingLocalCandidates.clear()
             noise.close()
-            Triple(channel.also { channel = null }, peer.also { peer = null }, factory.also { factory = null })
+            Pair(channel.also { channel = null }, peer.also { peer = null })
         }
-        cleanupExecutor.execute {
+        sharedCleanupExecutor.execute {
             resources.first?.let { ignoreErrors { it.unregisterObserver(); it.close(); it.dispose() } }
             resources.second?.let { ignoreErrors { it.close(); it.dispose() } }
-            resources.third?.let { ignoreErrors { it.dispose() } }
         }
-        cleanupExecutor.shutdown()
         onClosed(this)
     }
 
@@ -308,7 +353,16 @@ internal class WebRtcDirectTransport(
         private const val MAX_BUFFERED_BYTES = 4L * 1024 * 1024
         private const val DIRECT_ONLY_FALLBACK_BUDGET_MS = 4_500L
         private const val TURN_FALLBACK_BUDGET_MS = 12_000L
+        private const val INITIAL_TRICKLE_GATHER_MS = 120L
+        private const val DISCONNECTED_GRACE_MS = 6_000L
         private var initialized = false
+        private var sharedFactory: PeerConnectionFactory? = null
+        private val sharedCleanupExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "tokenfly-webrtc-cleanup").apply { isDaemon = true }
+        }
+        private val sharedTimerExecutor = Executors.newSingleThreadScheduledExecutor { task ->
+            Thread(task, "tokenfly-webrtc-timer").apply { isDaemon = true }
+        }
 
         internal fun classifyCandidatePair(
             localType: String?,
@@ -396,6 +450,11 @@ internal class WebRtcDirectTransport(
         }
 
         internal fun ensureInitialized(context: Context) = initialize(context)
+
+        private fun getOrCreateFactory(context: Context): PeerConnectionFactory = synchronized(this) {
+            initialize(context)
+            sharedFactory ?: PeerConnectionFactory.builder().createPeerConnectionFactory().also { sharedFactory = it }
+        }
 
         private fun initialize(context: Context) = synchronized(this) {
             if (!initialized) {

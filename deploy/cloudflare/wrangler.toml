@@ -33,6 +33,9 @@ TOKENFLY_RELAY_API_RATE_LIMIT = "240"
 TOKENFLY_RELAY_UPGRADE_RATE_LIMIT = "60"
 TOKENFLY_RELAY_MAX_FRAMES_PER_10S = "240"
 TOKENFLY_RELAY_MAX_CLIENTS = "500"
+# 可选：Durable Object 区域提示（如 apac、wnam、enam、weur、eeur、oc）及按账号分片
+# TOKENFLY_RELAY_LOCATION_HINT = "apac"
+# TOKENFLY_RELAY_SHARD_BY_ACCOUNT = "true"
 
 # 敏感配置请通过 `wrangler secret put` 写入，不要明文提交到仓库：
 # - TOKENFLY_RELAY_ADMIN_TOKEN    (必填，64位十六进制，例如 `openssl rand -hex 32`)

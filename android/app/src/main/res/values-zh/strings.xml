@@ -519,4 +519,13 @@
     <string name="update_grant_install_permission">前往开启安装权限</string>
     <string name="update_install_permission_hint">请在系统设置中允许 TokenFly 安装未知应用，返回后再点击「立即安装」。</string>
     <string name="update_failed">检查更新失败</string>
+    <string name="connection_error_security">安全校验未通过（设备密钥不匹配），请重新配对此设备。</string>
+    <string name="connection_error_unauthorized">中继鉴权已失效或被拒绝，请在主机端重连或重新配对。</string>
+    <string name="transport_lan_direct">局域网直连 (E2EE)</string>
+    <string name="transport_webrtc_lan">WebRTC 直连 (LAN)</string>
+    <string name="transport_webrtc_p2p">WebRTC 直连 (P2P)</string>
+    <string name="transport_webrtc_turn">WebRTC 转发 (TURN)</string>
+    <string name="transport_relay_turn_label">E2EE 转发 (TURN)</string>
+    <string name="connection_reconnect_now">立即重连</string>
+    <string name="connection_banner_upgrading">E2EE 中继（升级直连中…）</string>
 </resources>

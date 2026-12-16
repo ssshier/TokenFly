@@ -59,6 +59,14 @@ function mapAccountRow(row: Record<string, unknown>): RelayAccount {
   };
 }
 
+/** Isolate-level immutable relayId cache keyed by D1 binding so per-request D1RelayStore skips redundant reads. */
+const relayIdCache = new WeakMap<D1Database, string>();
+
+export interface EndpointWithAccount {
+  endpoint: RelayEndpointRecord;
+  accountDisabled: boolean;
+}
+
 /**
  * Cloudflare D1 implementation of `RelayStore`.
  * Uses PBKDF2-SHA256 (Web Crypto) for password hashing so it stays well within
@@ -68,7 +76,6 @@ export class D1RelayStore implements RelayStore {
   private readonly db: D1Database;
   private readonly configKey?: Uint8Array<ArrayBuffer>;
   private readonly requireEncryptedTurnSecrets: boolean;
-  private cachedRelayId?: string;
 
   constructor(db: D1Database, options: { configKey?: string; requireEncryptedTurnSecrets?: boolean } = {}) {
     this.db = db;
@@ -77,12 +84,13 @@ export class D1RelayStore implements RelayStore {
   }
 
   async getRelayId(): Promise<string> {
-    if (this.cachedRelayId) return this.cachedRelayId;
+    const cached = relayIdCache.get(this.db);
+    if (cached) return cached;
     const existing = await this.db
       .prepare("SELECT value FROM relay_info WHERE key = 'relay-id'")
       .first<{ value: string }>();
     if (existing?.value && HEX_16.test(existing.value)) {
-      this.cachedRelayId = existing.value;
+      relayIdCache.set(this.db, existing.value);
       return existing.value;
     }
     const generated = randomHex(16);
@@ -96,7 +104,7 @@ export class D1RelayStore implements RelayStore {
     if (!row?.value || !HEX_16.test(row.value)) {
       throw new Error('Failed to initialize relay identity in D1');
     }
-    this.cachedRelayId = row.value;
+    relayIdCache.set(this.db, row.value);
     return row.value;
   }
 
@@ -551,6 +559,39 @@ export class D1RelayStore implements RelayStore {
       label: typeof row.label === 'string' ? row.label : '',
       createdAt: Number(row.created_at),
       lastSeenAt: typeof row.last_seen_at === 'number' ? row.last_seen_at : undefined,
+    };
+  }
+
+  /** Fetches endpoint record and owner account disabled status in a single D1 query. */
+  async getEndpointWithAccount(id: string): Promise<EndpointWithAccount | undefined> {
+    if (!HEX_16.test(id)) return undefined;
+    const row = await this.db
+      .prepare(`
+        SELECT e.public_key, e.revoked, e.account_id, e.device_id, e.device_role, e.label, e.created_at, e.last_seen_at,
+               a.id AS owner_id, a.disabled AS owner_disabled
+        FROM endpoints e
+        LEFT JOIN accounts a ON a.id = e.account_id
+        WHERE e.id = ?
+      `)
+      .bind(id)
+      .first<Record<string, unknown>>();
+    if (!row) return undefined;
+    const role: DeviceRole = row.device_role === 'host' || row.device_role === 'client' ? row.device_role : '';
+    const accountId = typeof row.account_id === 'string' ? row.account_id : undefined;
+    const accountDisabled = accountId !== undefined && (row.owner_id === null || row.owner_id === undefined || Number(row.owner_disabled) === 1);
+    return {
+      endpoint: {
+        id,
+        publicKey: toUint8Array(row.public_key),
+        revoked: Number(row.revoked) === 1,
+        accountId,
+        deviceId: typeof row.device_id === 'string' ? row.device_id : '',
+        deviceRole: role,
+        label: typeof row.label === 'string' ? row.label : '',
+        createdAt: Number(row.created_at),
+        lastSeenAt: typeof row.last_seen_at === 'number' ? row.last_seen_at : undefined,
+      },
+      accountDisabled,
     };
   }
 

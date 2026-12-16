@@ -33,6 +33,7 @@ internal data class PinnedDevice(
     val roomId: String,
     val revocationEpoch: Long,
     val routingEndpointId: String? = null,
+    val lanEndpoints: List<String> = emptyList(),
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -43,7 +44,8 @@ internal data class PinnedDevice(
             relayId == other.relayId &&
             roomId == other.roomId &&
             revocationEpoch == other.revocationEpoch &&
-            routingEndpointId == other.routingEndpointId
+            routingEndpointId == other.routingEndpointId &&
+            lanEndpoints == other.lanEndpoints
     }
 
     override fun hashCode(): Int {
@@ -54,6 +56,7 @@ internal data class PinnedDevice(
         result = 31 * result + roomId.hashCode()
         result = 31 * result + revocationEpoch.hashCode()
         result = 31 * result + (routingEndpointId?.hashCode() ?: 0)
+        result = 31 * result + lanEndpoints.hashCode()
         return result
     }
 }
@@ -177,6 +180,13 @@ internal class E2eeKeyStore(
         val array = JSONArray(plaintext.toString(Charsets.UTF_8))
         return List(array.length()) { index ->
             val obj = array.getJSONObject(index)
+            val rawLan = obj.optJSONArray("lanEndpoints")
+            val lanEndpoints = if (rawLan == null) emptyList() else buildList {
+                for (i in 0 until minOf(rawLan.length(), 8)) {
+                    val ep = rawLan.optString(i).trim()
+                    if (ep.isNotEmpty() && ep != "null") add(ep)
+                }
+            }
             PinnedDevice(
                 deviceId = obj.getString("deviceId"),
                 daemonPublicKey = Base64.decode(obj.getString("daemonPublicKey"), Base64.NO_WRAP),
@@ -185,6 +195,7 @@ internal class E2eeKeyStore(
                 roomId = obj.getString("roomId"),
                 revocationEpoch = obj.getLong("revocationEpoch"),
                 routingEndpointId = obj.optString("routingEndpointId").takeIf { it.matches(Regex("[0-9a-f]{32}")) },
+                lanEndpoints = lanEndpoints,
             )
         }
     }
@@ -209,7 +220,10 @@ internal class E2eeKeyStore(
                     .put("relayId", item.relayId)
                     .put("roomId", item.roomId)
                     .put("revocationEpoch", item.revocationEpoch)
-                    .apply { if (item.routingEndpointId != null) put("routingEndpointId", item.routingEndpointId) }
+                    .apply {
+                        if (item.routingEndpointId != null) put("routingEndpointId", item.routingEndpointId)
+                        if (item.lanEndpoints.isNotEmpty()) put("lanEndpoints", JSONArray(item.lanEndpoints.take(8)))
+                    }
             )
         }
         val wrapped = wrap("devices", array.toString().toByteArray(Charsets.UTF_8))

@@ -1,6 +1,8 @@
 package com.tokenfly.app
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 internal data class SessionListSyncResult(
@@ -66,39 +68,53 @@ internal class SessionSyncRepository(
         loadedSessionId: String?,
         lastTombstoneCursor: Long,
         pageSize: Int = 50,
-    ): SessionListSyncResult {
-        val syncList = client.sessionsWithTombstones(lastTombstoneCursor)
+    ): SessionListSyncResult = coroutineScope {
+        val existingById = existingSessions.associateBy { it.id }
+        val cached = existingById[selectedId]
+        val shouldSpeculate = selectedId != null && cached != null && loadedSessionId != selectedId
+        val listDeferred = async { client.sessionsWithTombstones(lastTombstoneCursor) }
+        val selectedDeferred = if (shouldSpeculate && selectedId != null && cached != null) {
+            async { runCatching { syncSingleSession(client, cached, pageSize) }.getOrNull() }
+        } else null
+
+        val syncList = listDeferred.await()
         val tombIds = syncList.tombstones.mapTo(HashSet()) { it.first }
         val nextTombCursor = syncList.tombstones.maxOfOrNull { it.second } ?: lastTombstoneCursor
         val cutoff = System.currentTimeMillis() - syncList.retentionDays.toLong() * 24L * 60L * 60L * 1000L
 
         val summary = syncList.sessions.firstOrNull { it.id == selectedId }
-        val existingById = existingSessions.associateBy { it.id }
-        val cached = existingById[selectedId]
 
         var syncedSelected: Session? = null
         if (selectedId != null && summary != null && selectedId !in tombIds) {
             if (loadedSessionId == selectedId && cached?.revision == summary.revision) {
+                selectedDeferred?.cancel()
                 syncedSelected = cached
             } else {
-                val maxTimelineSeq = cached?.timeline
-                    ?.asSequence()
-                    ?.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
-                    ?.maxOfOrNull { it.sequence }
-                    ?: 0L
-                val afterRevision = if (cached != null && maxTimelineSeq > 0L) {
-                    minOf(cached.revision, maxTimelineSeq)
+                val speculative = selectedDeferred?.await()
+                if (speculative != null && speculative.revision >= summary.revision) {
+                    syncedSelected = speculative
                 } else {
-                    null
+                    val maxTimelineSeq = cached?.timeline
+                        ?.asSequence()
+                        ?.filterNot { it.id.startsWith(PENDING_USER_PREFIX) }
+                        ?.maxOfOrNull { it.sequence }
+                        ?: 0L
+                    val afterRevision = if (cached != null && maxTimelineSeq > 0L) {
+                        minOf(cached.revision, maxTimelineSeq)
+                    } else {
+                        null
+                    }
+                    val resp = client.syncSession(
+                        id = selectedId,
+                        knownEpoch = cached?.projectionEpoch,
+                        afterRevision = afterRevision,
+                        pageSize = pageSize,
+                    )
+                    syncedSelected = mergeSyncResponse(cached, resp)
                 }
-                val resp = client.syncSession(
-                    id = selectedId,
-                    knownEpoch = cached?.projectionEpoch,
-                    afterRevision = afterRevision,
-                    pageSize = pageSize,
-                )
-                syncedSelected = mergeSyncResponse(cached, resp)
             }
+        } else {
+            selectedDeferred?.cancel()
         }
 
         val updatedList = syncList.sessions
@@ -127,7 +143,7 @@ internal class SessionSyncRepository(
                 }
             }
 
-        return SessionListSyncResult(
+        SessionListSyncResult(
             sessions = updatedList,
             tombstoneIds = tombIds,
             nextTombstoneCursor = nextTombCursor,

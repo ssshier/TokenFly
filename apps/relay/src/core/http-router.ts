@@ -320,7 +320,7 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
         if (err instanceof HttpStatusError) throw err;
         throw new HttpStatusError(403, 'Forbidden endpoint revocation');
       }
-      await hub.terminateEndpoint(endpointId);
+      await hub.terminateEndpoint(endpointId, account.id);
       return jsonResponse(200, { revoked: true });
     }
     const accountDeleteEndpointMatch = /^\/api\/v1\/account\/endpoints\/([0-9a-f]{32})$/.exec(url.pathname);
@@ -335,7 +335,7 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
         if (err instanceof HttpStatusError) throw err;
         throw new HttpStatusError(403, 'Forbidden endpoint deletion');
       }
-      await hub.terminateEndpoint(endpointId);
+      await hub.terminateEndpoint(endpointId, account.id);
       return jsonResponse(200, { deleted: true });
     }
 
@@ -366,14 +366,14 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
           if (typeof body.password === 'string') patch.password = body.password;
           const { account: updated, revokedEndpointIds } = await store.updateAccount(targetId, patch);
           for (const eid of revokedEndpointIds) {
-            await hub.terminateEndpoint(eid);
+            await hub.terminateEndpoint(eid, targetId);
           }
           return jsonResponse(200, { account: updated, revokedEndpoints: revokedEndpointIds.length });
         }
         if (request.method === 'DELETE') {
           const revokedIds = await store.deleteAccount(targetId, admin.id);
           for (const eid of revokedIds) {
-            await hub.terminateEndpoint(eid);
+            await hub.terminateEndpoint(eid, targetId);
           }
           return jsonResponse(200, { deleted: true, revokedEndpoints: revokedIds.length });
         }
@@ -422,19 +422,21 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
       const adminRevokeMatch = /^\/api\/v1\/admin\/endpoints\/([0-9a-f]{32})\/revoke$/.exec(url.pathname);
       if (request.method === 'POST' && adminRevokeMatch) {
         const endpointId = adminRevokeMatch[1]!;
+        const existing = await store.getEndpoint(endpointId);
         if (!(await store.revokeEndpoint(endpointId))) {
           throw new HttpStatusError(404, 'Endpoint not found');
         }
-        await hub.terminateEndpoint(endpointId);
+        await hub.terminateEndpoint(endpointId, existing?.accountId);
         return jsonResponse(200, { revoked: true });
       }
       const adminDeleteEndpointMatch = /^\/api\/v1\/admin\/endpoints\/([0-9a-f]{32})$/.exec(url.pathname);
       if (request.method === 'DELETE' && adminDeleteEndpointMatch) {
         const endpointId = adminDeleteEndpointMatch[1]!;
+        const existing = await store.getEndpoint(endpointId);
         if (!(await store.deleteEndpoint(endpointId))) {
           throw new HttpStatusError(404, 'Endpoint not found');
         }
-        await hub.terminateEndpoint(endpointId);
+        await hub.terminateEndpoint(endpointId, existing?.accountId);
         return jsonResponse(200, { deleted: true });
       }
       return jsonResponse(404, { error: 'Not found' });
@@ -461,8 +463,12 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
       ) {
         return jsonResponse(401, { error: 'Unauthorized' });
       }
-      const iceServers = await mintIceServers(await store.getIceConfig(), wallMs);
-      return jsonResponse(200, { iceServers, fetchedAt: wallMs });
+      const iceConfig = await store.getIceConfig();
+      const iceServers = await mintIceServers(iceConfig, wallMs);
+      const ttlSeconds = iceConfig && iceConfig.turnUrls.length > 0 && iceConfig.turnSecret
+        ? Math.max(60, Math.min(86_400, iceConfig.turnTtlSeconds || 3600))
+        : 300;
+      return jsonResponse(200, { iceServers, fetchedAt: wallMs, ttlSeconds });
     }
 
     if (request.method !== 'POST') {
@@ -557,7 +563,7 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
         allowReactivate: Boolean(challenge.pairingGrantHash || regAuth.kind === 'server_admin'),
       });
       for (const oldId of replacedEndpointIds) {
-        await hub.terminateEndpoint(oldId);
+        await hub.terminateEndpoint(oldId, challenge.accountId);
       }
       return jsonResponse(status === 'created' ? 201 : 200, { registered: true });
     }
@@ -601,8 +607,11 @@ export async function handleRelayHttpRequest(request: Request, deps: RelayHttpDe
       } catch {
         return jsonResponse(403, { error: 'Forbidden endpoint revocation' });
       }
+      await hub.terminateEndpoint(endpointId, session.account.id);
+      return jsonResponse(200, { revoked: true });
     }
-    await hub.terminateEndpoint(endpointId);
+    const revokedRecord = await store.getEndpoint(endpointId);
+    await hub.terminateEndpoint(endpointId, revokedRecord?.accountId);
     return jsonResponse(200, { revoked: true });
   } catch (error) {
     if (error instanceof HttpStatusError) {

@@ -119,7 +119,7 @@ internal data class MediaContext(
         while (offset < size) {
             currentCoroutineContext().ensureActive()
             check(client === client())
-            val direct = client.transportMode.first() in setOf(TransportMode.Local, TransportMode.WebRtcLan, TransportMode.WebRtcP2p)
+            val direct = client.transportMode.first() in setOf(TransportMode.Local, TransportMode.LanDirect, TransportMode.WebRtcLan, TransportMode.WebRtcP2p)
             val length = minOf(size - offset, if (direct) 512L * 1024 else 256L * 1024)
             val part = client.media("workspace.readBytes", args(path, file)
                 .put("offset", offset).put("length", length).put("version", version))

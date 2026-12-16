@@ -2,6 +2,7 @@ package com.tokenfly.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -71,6 +72,7 @@ internal fun ContextHeaderTitle(
     deviceName: String,
     connection: ConnectionStatus,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = LocalTokenFlyColors.current
     val statusColor = when (connection) {
@@ -78,8 +80,14 @@ internal fun ContextHeaderTitle(
         ConnectionStatus.Connecting, ConnectionStatus.Reconnecting -> colors.statusWarning
         ConnectionStatus.Unpaired -> colors.faint
     }
+    val clickModifier = if (onClick != null && connection == ConnectionStatus.Reconnecting) {
+        Modifier.clickable(onClick = onClick)
+    } else {
+        Modifier
+    }
     Column(
         modifier = modifier.height(48.dp).floatingSurface(CircleShape)
+            .then(clickModifier)
             .padding(horizontal = 20.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.Center,
     ) {
@@ -98,7 +106,11 @@ internal fun ContextHeaderTitle(
                 ConnectionStatus.Connecting -> tr(R.string.ui_connecting_ee9ebe)
                 ConnectionStatus.Unpaired -> tr(R.string.device_offline)
             }
-            Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor).semantics { contentDescription = statusDescription })
+            if (connection == ConnectionStatus.Connecting || connection == ConnectionStatus.Reconnecting) {
+                RunningStatusGlyph(color = colors.muted, contentDescription = statusDescription, size = 10.dp)
+            } else {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor).semantics { contentDescription = statusDescription })
+            }
         }
     }
 }

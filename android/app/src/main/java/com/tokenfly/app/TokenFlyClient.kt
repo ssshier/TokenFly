@@ -14,9 +14,17 @@ internal data class PendingAttachment(
     val open: () -> java.io.InputStream,
 )
 
+enum class ConnectionStage {
+    ConnectingRelay,
+    WaitingForHost,
+    Handshaking,
+    Syncing,
+}
+
 internal enum class TransportMode {
     Local,
     Relay,
+    LanDirect,
     WebRtcConnecting,
     WebRtcLan,
     WebRtcP2p,
@@ -44,6 +52,8 @@ internal val ANDROID_CLIENT_CAPABILITIES = listOf(
     "history.paged",
     "webrtc.direct",
     "webrtc.trickle",
+    "webrtc.trickleBatch",
+    "transport.ping",
     "media.chunked",
     "native.import",
     "workspaces.browse",
@@ -61,6 +71,8 @@ internal data class DeviceInfo(
     val daemonVersion: String = "",
     val negotiatedCapabilities: Set<String> = emptySet(),
     val compatibilityStatus: String = "ok",
+    val iceServers: JSONArray? = null,
+    val lanEndpoints: List<String> = emptyList(),
 )
 
 internal data class SessionConfigChoice(
@@ -206,6 +218,7 @@ internal interface TokenFlyClient {
     suspend fun removeWorkspace(path: String): List<String> =
         throw UnsupportedOperationException(tr(R.string.ui_removing_the_working_directory_is_not_c80c72))
     fun isTransportHealthy(): Boolean = true
+    suspend fun probe(): Boolean = runCatching { deviceInfo(); true }.getOrDefault(false)
     fun close() {}
 }
 
@@ -235,6 +248,14 @@ internal object SessionJsonParser {
         val protocolVersion = value.optInt("protocolVersion", REMOTE_PROTOCOL_MAX_VERSION)
         val daemonVersion = value.optString("daemonVersion").takeIf { it.isNotBlank() && it != "null" }.orEmpty()
         val compatibilityStatus = value.optJSONObject("compatibility")?.optString("status", "ok")?.ifBlank { "ok" } ?: "ok"
+        val iceServers = value.optJSONArray("iceServers")
+        val rawLan = value.optJSONArray("lanEndpoints")
+        val lanEndpoints = if (rawLan == null) emptyList() else buildList {
+            for (i in 0 until minOf(rawLan.length(), 8)) {
+                val ep = rawLan.optString(i).trim()
+                if (ep.isNotEmpty() && ep != "null") add(ep)
+            }
+        }
         return DeviceInfo(
             workspace = primary,
             workspaces = list,
@@ -246,6 +267,8 @@ internal object SessionJsonParser {
             daemonVersion = daemonVersion,
             negotiatedCapabilities = negotiatedCapabilities,
             compatibilityStatus = compatibilityStatus,
+            iceServers = iceServers,
+            lanEndpoints = lanEndpoints,
         )
     }
 

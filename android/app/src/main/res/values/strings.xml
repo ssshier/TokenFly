@@ -519,4 +519,13 @@
     <string name="update_grant_install_permission">Allow install</string>
     <string name="update_install_permission_hint">Please enable \"Install unknown apps\" for TokenFly in system settings, then return and tap Install now.</string>
     <string name="update_failed">Update check failed</string>
+    <string name="connection_error_security">Connection blocked by security check (device key mismatch). Re-pair this device to continue.</string>
+    <string name="connection_error_unauthorized">Relay authorization expired or rejected. Re-pair or reconnect this device on your host.</string>
+    <string name="transport_lan_direct">LAN direct (E2EE)</string>
+    <string name="transport_webrtc_lan">WebRTC direct (LAN)</string>
+    <string name="transport_webrtc_p2p">WebRTC direct (P2P)</string>
+    <string name="transport_webrtc_turn">WebRTC relayed (TURN)</string>
+    <string name="transport_relay_turn_label">E2EE relay (TURN)</string>
+    <string name="connection_reconnect_now">Reconnect</string>
+    <string name="connection_banner_upgrading">E2EE relay (upgrading…)</string>
 </resources>

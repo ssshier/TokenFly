@@ -16,7 +16,7 @@ export const MAX_USED_NONCES = 8_192;
 export const MAX_RELAY_FRAME_BYTES = 60 * 1024;
 export const MULTIPLEX_ROOM_ID_BYTES = 16;
 export const MAX_MULTIPLEX_ROOMS = 1_024;
-export const MAX_MULTIPLEX_CONTROL_BYTES = 1_024;
+export const MAX_MULTIPLEX_CONTROL_BYTES = 16_384;
 
 export type RegisterChallengeInput = {
   purpose: 'register';
@@ -66,6 +66,6 @@ export interface RelayHubControl {
   hasValidPairingGrant(grantHash: string): Promise<boolean>;
   consumePairingGrant(grantHash: string): Promise<boolean>;
   consumeReplayNonce(endpointId: string, nonce: string): Promise<boolean>;
-  terminateEndpoint(endpointId: string): Promise<void>;
+  terminateEndpoint(endpointId: string, accountId?: string): Promise<void>;
   getPresence(): Promise<RelayPresenceSnapshot>;
 }
