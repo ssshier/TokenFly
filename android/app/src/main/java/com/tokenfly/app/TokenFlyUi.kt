@@ -226,7 +226,7 @@ internal fun AgentIcon(agent: String, modifier: Modifier = Modifier.size(18.dp),
         painter = painterResource(resource),
         contentDescription = null,
         modifier = modifier,
-        tint = if (agent == "codex") Color.Unspecified else tint,
+        tint = if (agent == "codex" || agent == "claude") Color.Unspecified else tint,
     )
 }
 

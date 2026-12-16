@@ -168,7 +168,7 @@ export function AgentIcon({ agent, size = 13 }: { agent: string; size?: number }
   if (!isAgentKind(agent)) return <Cpu size={size} className="agent-glyph" />;
   return (
     <img
-      className={agent === 'codex' ? 'agent-glyph' : 'agent-glyph monochrome'}
+      className={agent === 'codex' || agent === 'claude' ? 'agent-glyph' : 'agent-glyph monochrome'}
       src={agentLogos[agent]}
       width={size}
       height={size}

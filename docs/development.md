@@ -160,7 +160,7 @@ adb -s DEVICE_SERIAL shell am instrument -w -r \
 
 ## 图标与资源
 
-Agent 品牌图标来自 [Magpie](https://github.com/yetone/magpie/tree/main/site/public/icons)。桌面端使用 `apps/desktop/src/renderer/assets/agents/` 中的 SVG，Android 使用 `res/drawable/agent_*.xml` 中的对应矢量资源。更换图标时同步更新两端，保留 Codex 的渐变和其他图标的主题色适配。
+Agent 品牌图标来自 [Magpie](https://github.com/yetone/magpie/tree/main/site/public/icons)。桌面端使用 `apps/desktop/src/renderer/assets/agents/` 中的 SVG，Android 使用 `res/drawable/agent_*.xml` 中的对应矢量资源。更换图标时同步更新两端，保留 Codex 的渐变、Claude 的品牌色（`#D97757`）和其他图标的主题色适配。
 
 Android 通用控件使用固定版本的 [Lucide 图标](https://lucide.dev/icons/)。在 [generate-lucide-icons.mjs](../scripts/generate-lucide-icons.mjs) 中维护语义映射后，执行：
 
