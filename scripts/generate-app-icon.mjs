@@ -59,3 +59,23 @@ for (const mode of ['light', 'dark']) {
     .toBuffer();
   output('apps/desktop/build/icon' + suffix + '.png', desktopPng);
 }
+
+// Solid monochrome wing silhouette for macOS menu bar template icon (18pt @1x/@2x).
+// Omit inner micro-cutouts so the 4 wing bars stay crisp at 18px/36px instead of blurring to gray.
+const trayTemplateSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <g transform="translate(9 -22)">
+    <g transform="rotate(18 256 256)">
+${wings.map(({ body }) => `      <path d="${body}" fill="#000000"/>`).join('\n')}
+    </g>
+    <path d="${fragments}" fill="#000000"/>
+  </g>
+</svg>
+`;
+const trayTrimmed = await sharp(Buffer.from(trayTemplateSvg), { density: 288 }).png().trim().toBuffer();
+for (const [size, filename] of [[18, 'trayTemplate.png'], [36, 'trayTemplate@2x.png']]) {
+  const trayPng = await sharp(trayTrimmed)
+    .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toBuffer();
+  writeFileSync(new URL(`../apps/desktop/build/${filename}`, import.meta.url), trayPng);
+}

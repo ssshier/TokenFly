@@ -17,6 +17,8 @@ extraResources:
     filter:
       - icon.png
       - icon-dark.png
+      - trayTemplate.png
+      - trayTemplate@2x.png
   - from: ../tokenfly
     to: tokenfly-core/apps/tokenfly
     filter:

@@ -162,8 +162,7 @@ function getMainStrings(): MainStrings {
   return MAIN_STRINGS.en;
 }
 
-function resolveAppIconPath(mode: Variant = 'light'): string | undefined {
-  const filename = mode === 'dark' ? 'icon-dark.png' : 'icon.png';
+function resolveBuildAssetPath(filename: string): string | undefined {
   const candidates = [
     join(__dirname, '../../build', filename),
     join(process.resourcesPath, filename),
@@ -172,16 +171,26 @@ function resolveAppIconPath(mode: Variant = 'light'): string | undefined {
   return candidates.find((p) => existsSync(p));
 }
 
+function resolveAppIconPath(mode: Variant = 'light'): string | undefined {
+  return resolveBuildAssetPath(mode === 'dark' ? 'icon-dark.png' : 'icon.png');
+}
+
 function createTrayIcon() {
+  if (process.platform === 'darwin') {
+    const templatePath = resolveBuildAssetPath('trayTemplate.png');
+    if (templatePath) {
+      const image = nativeImage.createFromPath(templatePath);
+      if (!image.isEmpty()) {
+        image.setTemplateImage(true);
+        return image;
+      }
+    }
+  }
   const iconPath = resolveAppIconPath('light');
-  if (iconPath && process.platform !== 'darwin') {
+  if (iconPath) {
     return nativeImage.createFromPath(iconPath).resize({ width: 18, height: 18 });
   }
-  // Monochrome TokenFly wing silhouette matching assets/tokenfly-icon.svg for macOS menu bar template icon.
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="black"><path d="M5.5 4.2l13.2 4.3c1.5.5 2.4 1.8 2.2 3.3l-1.5 7.4c-.2.9-1.2 1.2-1.8.5l-2.3-2.5-9.5-3.1c-.9-.3-1.3-1.2-1-2.1l.4-1.2 8.2 2.7.5-1.5-8.2-2.7.5-1.5 8.2 2.7.5-1.5-9.4-3.1c-.9-.3-1.3-1.2-1-2.1l.4-1.2z"/><rect x="2.2" y="6.2" width="1.8" height="1.8" rx="0.4"/><rect x="3.2" y="9.8" width="1.8" height="1.8" rx="0.4"/><rect x="4.6" y="13.2" width="1.6" height="1.6" rx="0.4"/></svg>`;
-  const image = nativeImage.createFromDataURL(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`);
-  if (process.platform === 'darwin') image.setTemplateImage(true);
-  return image;
+  return nativeImage.createEmpty();
 }
 
 function getOpenAtLogin(): boolean {
