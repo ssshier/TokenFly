@@ -62,7 +62,7 @@ internal class SessionCacheStore(
         val cutoff = now() - SESSION_RETENTION_MS
         val retained = data.sessions
             .filter { keepWithinRetention(it, cutoff) }
-            .sortedByDescending { it.updatedAt }
+            .sortedWith(compareByDescending<Session> { it.updatedAt }.thenBy { it.id })
             .take(100)
         val root = JSONObject()
             .put("lastTombstoneCursor", data.lastTombstoneCursor)

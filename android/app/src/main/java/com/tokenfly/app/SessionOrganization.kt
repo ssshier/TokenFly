@@ -40,7 +40,11 @@ internal fun groupSessions(
     pinnedIds: Set<String>,
     groupBy: SessionGroupBy,
 ): List<SessionGroup> {
-    val pinned = sessions.filter { it.id in pinnedIds }
+    val byUpdatedDesc = compareByDescending<Session> { it.updatedAt }.thenBy { it.id }
+    val byWorkspaceDesc = compareByDescending<Map.Entry<String, List<Session>>> { entry ->
+        entry.value.maxOfOrNull { it.updatedAt } ?: 0L
+    }.thenBy { it.key }
+    val pinned = sessions.filter { it.id in pinnedIds }.sortedWith(byUpdatedDesc)
     val remaining = sessions.filterNot { it.id in pinnedIds }
     return buildList {
         if (pinned.isNotEmpty()) {
@@ -54,7 +58,7 @@ internal fun groupSessions(
                 byAgent.forEach { (agent, agentSessions) ->
                     val byWorkspace = agentSessions.groupBy { it.workspace }
                     val subgroups = byWorkspace.entries
-                        .sortedByDescending { (_, list) -> list.maxOfOrNull { it.updatedAt } ?: 0L }
+                        .sortedWith(byWorkspaceDesc)
                         .map { (workspace, entries) ->
                             SessionSubgroup(
                                 key = "agent:$agent|ws:$workspace",
@@ -62,7 +66,7 @@ internal fun groupSessions(
                                 subtitle = workspace.takeIf { it.isNotBlank() },
                                 agent = agent,
                                 workspacePath = workspace.takeIf { it.isNotBlank() },
-                                sessions = entries.sortedByDescending { it.updatedAt },
+                                sessions = entries.sortedWith(byUpdatedDesc),
                             )
                         }
                     add(
@@ -79,7 +83,7 @@ internal fun groupSessions(
             SessionGroupBy.WorkspaceAgent -> {
                 val byWorkspace = remaining.groupBy { it.workspace }
                     .entries
-                    .sortedByDescending { (_, list) -> list.maxOfOrNull { it.updatedAt } ?: 0L }
+                    .sortedWith(byWorkspaceDesc)
                 byWorkspace.forEach { (workspace, wsSessions) ->
                     val byAgent = wsSessions.groupBy { it.agent }
                     val subgroups = byAgent.entries
@@ -89,7 +93,7 @@ internal fun groupSessions(
                                 key = "ws:$workspace|agent:$agent",
                                 title = agentLabel(agent),
                                 agent = agent,
-                                sessions = entries.sortedByDescending { it.updatedAt },
+                                sessions = entries.sortedWith(byUpdatedDesc),
                             )
                         }
                     add(

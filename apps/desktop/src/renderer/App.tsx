@@ -830,7 +830,7 @@ export function App() {
     const q = searchQuery.trim().toLowerCase();
     return filteredSessions
       .filter((s) => s.archived && (!q || s.title.toLowerCase().includes(q) || s.workspace.toLowerCase().includes(q)))
-      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
+      .sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id));
   }, [filteredSessions, searchQuery]);
 
   const backgroundApprovals = useMemo(

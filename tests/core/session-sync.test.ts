@@ -471,3 +471,70 @@ test('loadEarlierHistoryBatch continuously loads past tool-only and safety-cappe
   assert.equal(aborted.aborted, true);
   assert.equal(aborted.items.length, 0);
 });
+
+test('keeps concurrent session order stable during execution and metadata updates', async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-order-')));
+  const key = randomBytes(32);
+  let clock = 1_800_000_000_000;
+  const manager = new SessionManager({
+    workspace: dir,
+    store: new EncryptedStore(dir, key),
+    now: () => clock,
+    commands: { codex: { command: process.execPath, args: [fixture] } },
+  });
+  t.after(() => closeAndRemove(manager, dir));
+
+  // Sessions created at the same timestamp sort deterministically by id.
+  const first = await manager.create('codex');
+  const second = await manager.create('codex');
+  const tieExpected = [first.id, second.id].sort((a, b) => a.localeCompare(b));
+  assert.deepEqual(manager.summaries().map((s) => s.id), tieExpected);
+  assert.deepEqual(manager.list().map((s) => s.id), tieExpected);
+
+  // Prompt A earlier (pauses on approval), then prompt B later (stays running).
+  clock += 1_000;
+  const promptATime = clock;
+  manager.prompt(first.id, 'order-a-1', 'approval');
+  await waitUntil(() => manager.get(first.id).status === 'waiting_approval');
+
+  clock += 1_000;
+  const promptBTime = clock;
+  manager.prompt(second.id, 'order-b-1', 'wait');
+  await waitUntil(() => manager.get(second.id).status === 'running');
+  assert.deepEqual(manager.summaries().map((s) => s.id), [second.id, first.id]);
+
+  // Approving A and letting it stream and finish does not move it ahead of B.
+  clock += 5_000;
+  const approvalId = manager.get(first.id).approvals[0]!.id;
+  manager.approve(first.id, approvalId, 'allow');
+  await waitUntil(() => manager.get(first.id).status === 'idle');
+  assert.equal(manager.get(first.id).updatedAt, promptATime);
+  assert.equal(manager.get(second.id).updatedAt, promptBTime);
+  assert.deepEqual(manager.summaries().map((s) => s.id), [second.id, first.id]);
+
+  // Metadata edits (rename/pin) also leave updatedAt and ordering unchanged.
+  clock += 5_000;
+  manager.updateMetadata(first.id, { title: 'Renamed A', pinned: true });
+  assert.equal(manager.get(first.id).updatedAt, promptATime);
+  assert.deepEqual(manager.summaries().map((s) => s.id), [second.id, first.id]);
+
+  // Sending a new prompt on A bumps updatedAt and moves A above B, then stays fixed through streaming/tools.
+  clock += 5_000;
+  const promptA2Time = clock;
+  manager.prompt(first.id, 'order-a-2', 'steps');
+  assert.equal(manager.get(first.id).updatedAt, promptA2Time);
+  assert.deepEqual(manager.summaries().map((s) => s.id), [first.id, second.id]);
+
+  clock += 5_000;
+  await waitUntil(() => manager.get(first.id).status === 'idle');
+  assert.equal(manager.get(first.id).timeline.some((item) => item.kind === 'tool'), true);
+  assert.equal(manager.get(first.id).updatedAt, promptA2Time);
+  assert.deepEqual(manager.summaries().map((s) => s.id), [first.id, second.id]);
+
+  // Cancelling B does not move it ahead of A.
+  clock += 5_000;
+  manager.cancel(second.id);
+  await waitUntil(() => manager.get(second.id).status === 'idle');
+  assert.equal(manager.get(second.id).updatedAt, promptBTime);
+  assert.deepEqual(manager.summaries().map((s) => s.id), [first.id, second.id]);
+});

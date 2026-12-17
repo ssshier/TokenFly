@@ -114,7 +114,7 @@ export function groupVisibleSessions(params: {
       || agentDisplayName(s.agent).toLowerCase().includes(q)
     ),
   );
-  const byUpdatedDesc = (a: SessionSummary, b: SessionSummary) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+  const byUpdatedDesc = (a: SessionSummary, b: SessionSummary) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.id.localeCompare(b.id);
   const pinned = visible.filter((s) => s.pinned).sort(byUpdatedDesc);
   const remaining = visible.filter((s) => !s.pinned);
 
@@ -137,7 +137,7 @@ export function groupVisibleSessions(params: {
         byWs.set(s.workspace, list);
       }
       const subgroups: SessionSubgroup[] = [...byWs.entries()]
-        .sort(([, a], [, b]) => Math.max(...b.map((x) => x.updatedAt ?? 0)) - Math.max(...a.map((x) => x.updatedAt ?? 0)))
+        .sort(([wsA, a], [wsB, b]) => Math.max(...b.map((x) => x.updatedAt ?? 0)) - Math.max(...a.map((x) => x.updatedAt ?? 0)) || wsA.localeCompare(wsB))
         .map(([ws, list]) => ({
           key: `agent:${agent}|ws:${ws}`,
           title: basename(ws),
@@ -163,10 +163,10 @@ export function groupVisibleSessions(params: {
       list.push(s);
       byWs.set(s.workspace, list);
     }
-    const sortedWorkspaces = [...byWs.entries()].sort(([, a], [, b]) => {
+    const sortedWorkspaces = [...byWs.entries()].sort(([wsA, a], [wsB, b]) => {
       const maxA = a.length ? Math.max(...a.map((x) => x.updatedAt ?? 0)) : -1;
       const maxB = b.length ? Math.max(...b.map((x) => x.updatedAt ?? 0)) : -1;
-      return maxB - maxA;
+      return maxB - maxA || wsA.localeCompare(wsB);
     });
     for (const [ws, wsSessions] of sortedWorkspaces) {
       const byAgent = new Map<AgentKind, SessionSummary[]>();

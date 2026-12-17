@@ -262,7 +262,7 @@ export class SessionManager {
     if (this.autoParkIdle) {
       const oldestIdle = liveSessions
         .filter((s) => s.view.status === 'idle' && !s.activeRunId && s.approvals.size === 0)
-        .sort((a, b) => (a.view.updatedAt ?? 0) - (b.view.updatedAt ?? 0))[0];
+        .sort((a, b) => (a.view.updatedAt ?? 0) - (b.view.updatedAt ?? 0) || a.view.id.localeCompare(b.view.id))[0];
       if (oldestIdle) {
         this.closeSession(oldestIdle.view.id);
         return;
@@ -367,14 +367,14 @@ export class SessionManager {
   list(): SessionView[] {
     this.pruneExpired();
     return [...this.sessions.values()]
-      .sort((a, b) => (b.view.updatedAt ?? 0) - (a.view.updatedAt ?? 0))
+      .sort((a, b) => (b.view.updatedAt ?? 0) - (a.view.updatedAt ?? 0) || a.view.id.localeCompare(b.view.id))
       .map((session) => this.copy(session.view));
   }
 
   summaries(): SessionSummary[] {
     this.pruneExpired();
     return [...this.sessions.values()]
-      .sort((a, b) => (b.view.updatedAt ?? 0) - (a.view.updatedAt ?? 0))
+      .sort((a, b) => (b.view.updatedAt ?? 0) - (a.view.updatedAt ?? 0) || a.view.id.localeCompare(b.view.id))
       .map(({ view }) => this.toSummary(view));
   }
 
@@ -743,8 +743,8 @@ export class SessionManager {
         view.canAttemptResume = true;
         view.error = undefined;
       }
-      this.touch(live);
       view.updatedAt = params.updatedAt ?? this.now();
+      this.touch(live);
       this.flush(live);
       return this.copy(view);
     } catch (error) {
@@ -987,9 +987,10 @@ export class SessionManager {
     if (session.view.title === '新会话') {
       session.view.title = (text.trim() || normalizedAttachments[0]?.name || '新会话').replace(/\s+/g, ' ').slice(0, 60);
     }
+    const startedAt = this.now();
+    session.view.updatedAt = startedAt;
     this.appendView(session.view, 'user', visibleUserText, () => this.touch(session), false, session, { attachments: media });
     const promptSequence = session.view.revision;
-    const startedAt = this.now();
     try {
       this.flush(session);
     } catch {
@@ -1304,7 +1305,8 @@ export class SessionManager {
 
   private touch(session: LiveSession): void {
     session.view.revision += 1;
-    session.view.updatedAt = this.now();
+    // Keep updatedAt unchanged during streaming/tool/status/metadata updates
+    // so concurrently running sessions do not swap positions in sorted lists.
     const event: SessionChangeEvent = {
       sessionId: session.view.id,
       revision: session.view.revision,

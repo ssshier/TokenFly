@@ -215,7 +215,7 @@ export class EncryptedStore {
 
   load(): StoredSession[] {
     const sessionRows = this.database
-      .prepare('SELECT id, agent, status, updated_at, revision, projection_epoch, pinned, archived, meta_blob FROM sessions ORDER BY updated_at DESC')
+      .prepare('SELECT id, agent, status, updated_at, revision, projection_epoch, pinned, archived, meta_blob FROM sessions ORDER BY updated_at DESC, id ASC')
       .all();
 
     const loadItemsStmt = this.database.prepare(
