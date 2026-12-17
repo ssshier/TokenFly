@@ -3,7 +3,13 @@ import { closeSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { MediaAttachment } from '../../core/src/media.ts';
+import {
+  MAX_HISTORY_PAGE_RAW_ITEMS,
+  estimateTimelineItemBytes,
+  isVisibleHistoryItem,
+} from '../../core/src/sessions/projector.ts';
 import type {
+  HistoryPageOptions,
   SessionSaveOptions,
   SessionView,
   TimelineItem,
@@ -424,35 +430,61 @@ export class EncryptedStore {
     beforeSequence: number,
     limit: number,
     maxBytes = MAX_PAGE_BYTES,
+    options?: HistoryPageOptions,
   ): { items: TimelineItem[]; hasMoreOlder: boolean; oldestSequence: number } {
     const safeLimit = Math.min(Math.max(limit, 1), 100);
-    const rows = this.database
-      .prepare(
-        'SELECT sequence, item_id, kind, payload_blob FROM timeline_items WHERE session_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?',
-      )
-      .all(sessionId, beforeSequence, safeLimit + 1);
-
-    if (rows.length === 0) {
-      return { items: [], hasMoreOlder: false, oldestSequence: 0 };
-    }
+    const countVisibleOnly = options?.countVisibleOnly === true;
+    const maxRawItems = countVisibleOnly
+      ? Math.max(options?.maxRawItems ?? MAX_HISTORY_PAGE_RAW_ITEMS, safeLimit)
+      : safeLimit;
+    const batchSize = countVisibleOnly ? Math.min(Math.max(safeLimit * 8, 64), 200) : safeLimit;
+    const stmt = this.database.prepare(
+      'SELECT sequence, item_id, kind, payload_blob FROM timeline_items WHERE session_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?',
+    );
 
     const decoded: TimelineItem[] = [];
     let bytes = 0;
-    let truncatedByBytes = false;
-    const takeLimit = Math.min(rows.length, safeLimit);
-    for (let i = 0; i < takeLimit; i += 1) {
-      const item = this.decodeTimelineRow(sessionId, rows[i]);
-      const itemBytes = Buffer.byteLength(item.text, 'utf8') + 128;
-      if (decoded.length > 0 && bytes + itemBytes > maxBytes) {
-        truncatedByBytes = true;
+    let counted = 0;
+    let cursor = beforeSequence;
+    let hasMoreOlder = false;
+
+    while (true) {
+      const remainingRaw = maxRawItems - decoded.length;
+      if (remainingRaw <= 0) {
+        hasMoreOlder = stmt.all(sessionId, cursor, 1).length > 0;
         break;
       }
-      bytes += itemBytes;
-      decoded.push(item);
+      const fetchCount = Math.min(batchSize, remainingRaw);
+      const rows = stmt.all(sessionId, cursor, fetchCount + 1);
+      if (rows.length === 0) break;
+
+      const batchHasMore = rows.length > fetchCount;
+      const takeLimit = Math.min(rows.length, fetchCount);
+      let stoppedEarly = false;
+      for (let i = 0; i < takeLimit; i += 1) {
+        const item = this.decodeTimelineRow(sessionId, rows[i]);
+        const itemBytes = estimateTimelineItemBytes(item);
+        if (decoded.length > 0 && bytes + itemBytes > maxBytes) {
+          hasMoreOlder = true;
+          stoppedEarly = true;
+          break;
+        }
+        bytes += itemBytes;
+        decoded.push(item);
+        cursor = item.sequence;
+        if (!countVisibleOnly || isVisibleHistoryItem(item)) {
+          counted += 1;
+          if (counted >= safeLimit) {
+            hasMoreOlder = i + 1 < takeLimit || batchHasMore;
+            stoppedEarly = true;
+            break;
+          }
+        }
+      }
+      if (stoppedEarly || !batchHasMore) break;
     }
 
     decoded.reverse();
-    const hasMoreOlder = rows.length > safeLimit || truncatedByBytes;
     return {
       items: decoded,
       hasMoreOlder,

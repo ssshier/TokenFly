@@ -387,8 +387,8 @@ export function createDevServer(
         } else if (request.method === 'GET' && action === 'history') {
           const projectionEpoch = Number(url.searchParams.get('projectionEpoch') ?? '0');
           const beforeSequence = Number(url.searchParams.get('beforeSequence') ?? '0');
-          const limit = Number(url.searchParams.get('limit') ?? '50');
-          reply(200, manager.getHistoryPage(id, projectionEpoch, beforeSequence, limit));
+          const limitParam = url.searchParams.get('limit');
+          reply(200, manager.getHistoryPage(id, projectionEpoch, beforeSequence, limitParam !== null ? Number(limitParam) : undefined));
         } else if (request.method === 'POST' && action === 'config') {
           const body = await readBody(request);
           if (typeof body.configId !== 'string' || typeof body.value !== 'string') throw new Error('Invalid config update');

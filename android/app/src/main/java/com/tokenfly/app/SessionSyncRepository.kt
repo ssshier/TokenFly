@@ -155,13 +155,97 @@ internal class SessionSyncRepository(
     suspend fun loadOlderHistoryPage(
         client: TokenFlyClient,
         session: Session,
-        limit: Int = 50,
-    ): HistoryPageResponse = client.historyPage(
-        id = session.id,
-        projectionEpoch = session.projectionEpoch,
-        beforeSequence = session.oldestSequence,
-        limit = limit,
-    )
+        limit: Int = HISTORY_PAGE_VISIBLE_LIMIT,
+        shouldContinue: () -> Boolean = { true },
+        onPage: (HistoryPageResponse) -> Unit = {},
+    ): HistoryPageResponse {
+        val targetVisible = limit.coerceAtLeast(1)
+        val chunks = mutableListOf<List<TimelineItem>>()
+        val seenIds = HashSet<String>()
+        var cursor = session.oldestSequence
+        var oldestSequence = 0L
+        var hasMoreOlder = true
+        var visibleCount = 0
+        var totalBytes = 0
+        var pagesFetched = 0
+
+        while (hasMoreOlder && cursor > 0L && shouldContinue()) {
+            val remainingVisible = (targetVisible - visibleCount).coerceAtLeast(1)
+            val page = client.historyPage(
+                id = session.id,
+                projectionEpoch = session.projectionEpoch,
+                beforeSequence = cursor,
+                limit = remainingVisible,
+            )
+            pagesFetched += 1
+            if (page.projectionEpoch != session.projectionEpoch || !shouldContinue()) {
+                return HistoryPageResponse(
+                    projectionEpoch = page.projectionEpoch,
+                    items = chunks.asReversed().flatten(),
+                    hasMoreOlder = hasMoreOlder,
+                    oldestSequence = oldestSequence,
+                )
+            }
+
+            val uniqueItems = ArrayList<TimelineItem>(page.items.size)
+            for (item in page.items) {
+                if (seenIds.add(item.id)) {
+                    uniqueItems.add(item)
+                    totalBytes += item.text.toByteArray(Charsets.UTF_8).size + 128
+                    if (isVisibleHistoryItem(item)) visibleCount += 1
+                }
+            }
+
+            val rawNextCursor = if (page.oldestSequence > 0L) page.oldestSequence else (uniqueItems.firstOrNull()?.sequence ?: 0L)
+            val advanced = rawNextCursor in 1L until cursor
+
+            if (uniqueItems.isNotEmpty() && advanced) {
+                chunks.add(uniqueItems)
+                oldestSequence = rawNextCursor
+                cursor = rawNextCursor
+                hasMoreOlder = page.hasMoreOlder
+                onPage(
+                    HistoryPageResponse(
+                        projectionEpoch = session.projectionEpoch,
+                        items = uniqueItems,
+                        hasMoreOlder = hasMoreOlder,
+                        oldestSequence = oldestSequence,
+                    ),
+                )
+            } else if (uniqueItems.isNotEmpty()) {
+                chunks.add(uniqueItems)
+                if (oldestSequence == 0L && rawNextCursor > 0L) oldestSequence = rawNextCursor
+                hasMoreOlder = false
+                onPage(
+                    HistoryPageResponse(
+                        projectionEpoch = session.projectionEpoch,
+                        items = uniqueItems,
+                        hasMoreOlder = false,
+                        oldestSequence = oldestSequence,
+                    ),
+                )
+                break
+            } else if (advanced && page.hasMoreOlder) {
+                cursor = rawNextCursor
+                hasMoreOlder = true
+            } else {
+                hasMoreOlder = false
+                break
+            }
+
+            if (!hasMoreOlder || visibleCount >= targetVisible) break
+            val pageCap = if (visibleCount == 0) MAX_HISTORY_TOOL_ONLY_PAGES else MAX_HISTORY_CONTINUATION_PAGES
+            val byteCap = if (visibleCount == 0) MAX_HISTORY_TOOL_ONLY_BYTES else MAX_HISTORY_CONTINUATION_BYTES
+            if (pagesFetched >= pageCap || totalBytes >= byteCap) break
+        }
+
+        return HistoryPageResponse(
+            projectionEpoch = session.projectionEpoch,
+            items = chunks.asReversed().flatten(),
+            hasMoreOlder = hasMoreOlder,
+            oldestSequence = oldestSequence,
+        )
+    }
 
     private fun mergeSyncResponse(cached: Session?, resp: SessionSyncResponse): Session {
         return if (resp.mode == "delta" && cached != null && cached.projectionEpoch == resp.projectionEpoch) {
@@ -187,5 +271,13 @@ internal class SessionSyncRepository(
 
     companion object {
         const val PENDING_USER_PREFIX = "pending-user:"
+        const val HISTORY_PAGE_VISIBLE_LIMIT = 5
+        private const val MAX_HISTORY_CONTINUATION_PAGES = 8
+        private const val MAX_HISTORY_TOOL_ONLY_PAGES = 40
+        private const val MAX_HISTORY_CONTINUATION_BYTES = 2 * 1024 * 1024
+        private const val MAX_HISTORY_TOOL_ONLY_BYTES = 16 * 1024 * 1024
+
+        internal fun isVisibleHistoryItem(item: TimelineItem): Boolean =
+            item.kind != "tool" && item.kind != "thought" && item.code != "turn.end"
     }
 }

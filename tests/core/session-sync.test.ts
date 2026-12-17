@@ -11,6 +11,11 @@ import { RemoteRpcDispatcher } from '../../apps/tokenfly/src/relay-bridge.ts';
 import { SessionManager } from '../../packages/core/src/sessions.ts';
 import { parseRemoteRequest } from '../../packages/protocol/src/remote-rpc.ts';
 import { EncryptedStore } from '../../packages/storage/src/encrypted-store.ts';
+import {
+  HISTORY_PAGE_VISIBLE_LIMIT,
+  loadEarlierHistoryBatch,
+  type HistoryTimelineItem,
+} from '../../packages/protocol/src/history.ts';
 
 const fixture = fileURLToPath(new URL('../fixtures/fake-agent.mjs', import.meta.url));
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -314,4 +319,155 @@ test('supports one-click batch import of recent native sessions without exceedin
   const res2 = batch2.result as { importedCount: number; skippedCount: number };
   assert.equal(res2.importedCount, 0);
   assert.equal(res2.skippedCount, 2);
+});
+
+test('getHistoryPage defaults to 5 visible messages and bridges memory to SQLite', async (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'tokenfly-history-bridge-')));
+  const key = randomBytes(32);
+  const store = new EncryptedStore(dir, key);
+  // 230 items: 1..30 only in SQLite (after reload), 31..230 in memory (200-item window).
+  // 1..20 visible, 21..45 tool/thought, 46..47 visible, 48..230 visible.
+  const timeline = Array.from({ length: 230 }, (_, idx) => {
+    const seq = idx + 1;
+    if (seq >= 21 && seq <= 45) {
+      return { id: `step-${seq}`, sequence: seq, kind: (seq % 2 === 0 ? 'tool' : 'thought') as 'tool' | 'thought', text: `tool output ${seq}` };
+    }
+    return { id: `msg-${seq}`, sequence: seq, kind: (seq % 2 === 1 ? 'user' : 'assistant') as 'user' | 'assistant', text: `message ${seq}` };
+  });
+  store.save({
+    view: {
+      id: '33333333-3333-3333-3333-333333333333',
+      agent: 'codex',
+      workspace: dir,
+      title: 'Bridge Test',
+      status: 'idle',
+      revision: 230,
+      updatedAt: Date.now(),
+      projectionEpoch: 1,
+      timeline,
+      historyTruncated: false,
+      canAttemptResume: false,
+      approvals: [],
+    },
+    agentSessionId: 'agent-bridge',
+    operations: [],
+  });
+  store.close();
+
+  const manager = new SessionManager({
+    workspace: dir,
+    store: new EncryptedStore(dir, key),
+    commands: { codex: { command: process.execPath, args: [fixture] } },
+  });
+  t.after(() => closeAndRemove(manager, dir));
+
+  // Request before seq 48 (inside memory window 31..230) with default limit=5:
+  // Memory has 46..47 (2 visible) + 31..45 (15 steps) -> must bridge into SQLite for 21..30 (10 steps) + 18..20 (3 visible).
+  const page = manager.getHistoryPage('33333333-3333-3333-3333-333333333333', 1, 48);
+  assert.equal(page.oldestSequence, 18);
+  assert.equal(page.items.length, 30);
+  assert.equal(page.items[0].sequence, 18);
+  assert.equal(page.items.at(-1)?.sequence, 47);
+  assert.equal(page.hasMoreOlder, true);
+  const visible = page.items.filter((i) => i.kind !== 'tool' && i.kind !== 'thought');
+  assert.deepEqual(visible.map((i) => i.sequence), [18, 19, 20, 46, 47]);
+});
+
+test('loadEarlierHistoryBatch continuously loads past tool-only and safety-capped pages', async () => {
+  assert.equal(HISTORY_PAGE_VISIBLE_LIMIT, 5);
+  const mk = (seq: number, kind: HistoryTimelineItem['kind'], text = `x${seq}`, code?: string): HistoryTimelineItem => ({
+    id: `id-${seq}`,
+    sequence: seq,
+    kind,
+    text,
+    ...(code ? { code } : {}),
+  });
+
+  // 1) 10 tool-only/thought/turn.end pages, then a page with 2 visible, then a page with 3 visible.
+  const requestedLimits: number[] = [];
+  const result = await loadEarlierHistoryBatch({
+    beforeSequence: 200,
+    fetchPage: async (cursor, limit) => {
+      requestedLimits.push(limit);
+      if (cursor > 100) {
+        const start = cursor - 10;
+        return {
+          items: [
+            mk(start, 'tool'),
+            mk(start + 1, 'thought'),
+            mk(start + 2, 'notice', 'done', 'turn.end'),
+          ],
+          oldestSequence: start,
+          hasMoreOlder: true,
+        };
+      }
+      if (cursor === 100) {
+        return {
+          items: [mk(98, 'user'), mk(99, 'assistant')],
+          oldestSequence: 98,
+          hasMoreOlder: true,
+        };
+      }
+      return {
+        items: [mk(95, 'user'), mk(96, 'assistant'), mk(97, 'user')],
+        oldestSequence: 95,
+        hasMoreOlder: true,
+      };
+    },
+  });
+  // After 10 tool-only pages (visible=0), page 11 returns 2 visible and stops because pagesFetched (11) >= maxPages (8).
+  assert.equal(result.aborted, false);
+  assert.equal(result.pagesFetched, 11);
+  assert.equal(result.visibleCount, 2);
+  assert.equal(result.oldestSequence, 98);
+  assert.equal(result.hasMoreOlder, true);
+  assert.equal(requestedLimits[0], 5);
+
+  // 2) Within maxPages, continues from partial visible (2) with remaining limit (3) to reach 5.
+  const limits2: number[] = [];
+  const result2 = await loadEarlierHistoryBatch({
+    beforeSequence: 110,
+    fetchPage: async (cursor, limit) => {
+      limits2.push(limit);
+      if (cursor === 110) return { items: [mk(108, 'user'), mk(109, 'assistant')], oldestSequence: 108, hasMoreOlder: true };
+      return { items: [mk(105, 'user'), mk(106, 'assistant'), mk(107, 'notice', 'err', 'turn.error')], oldestSequence: 105, hasMoreOlder: false };
+    },
+  });
+  assert.deepEqual(limits2, [5, 3]);
+  assert.equal(result2.visibleCount, 5);
+  assert.equal(result2.oldestSequence, 105);
+  assert.equal(result2.hasMoreOlder, false);
+  assert.deepEqual(result2.items.map((i) => i.sequence), [105, 106, 107, 108, 109]);
+
+  // 3) Preserves partial pages via onPage when a later fetch fails, and guards against non-advancing cursor.
+  const partial: number[] = [];
+  await assert.rejects(() => loadEarlierHistoryBatch({
+    beforeSequence: 50,
+    fetchPage: async (cursor) => {
+      if (cursor === 50) return { items: [mk(49, 'tool')], oldestSequence: 49, hasMoreOlder: true };
+      throw new Error('network failed');
+    },
+    onPage: (page) => partial.push(...page.items.map((i) => i.sequence)),
+  }), /network failed/);
+  assert.deepEqual(partial, [49]);
+
+  const stuck = await loadEarlierHistoryBatch({
+    beforeSequence: 50,
+    fetchPage: async () => ({ items: [mk(50, 'tool')], oldestSequence: 50, hasMoreOlder: true }),
+  });
+  assert.equal(stuck.hasMoreOlder, false);
+  assert.equal(stuck.pagesFetched, 1);
+
+  // 4) Aborts cleanly when shouldContinue flips false mid-flight.
+  let active = true;
+  const aborted = await loadEarlierHistoryBatch({
+    beforeSequence: 50,
+    shouldContinue: () => active,
+    fetchPage: async () => {
+      active = false;
+      return { items: [mk(49, 'tool')], oldestSequence: 49, hasMoreOlder: true };
+    },
+  });
+  assert.equal(aborted.aborted, true);
+  assert.equal(aborted.items.length, 0);
 });

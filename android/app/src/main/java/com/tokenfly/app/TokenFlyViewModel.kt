@@ -754,28 +754,57 @@ internal class TokenFlyViewModel(
         if (!session.hasMoreOlder || state.value.loadingOlderHistory || session.oldestSequence <= 0L) return
         val reqGen = generation
         mutableState.update { it.copy(loadingOlderHistory = true) }
+        val chunks = mutableListOf<List<TimelineItem>>()
+        var latestOldest = 0L
+        var latestHasMore = session.hasMoreOlder
+        fun applyPage(page: HistoryPageResponse) {
+            mutableState.update { current ->
+                val updatedSessions = current.sessions.map { existing ->
+                    if (existing.id != sessionId || existing.projectionEpoch != page.projectionEpoch) existing
+                    else existing.copy(
+                        timeline = SessionCacheStore.prependHistoryPage(existing.timeline, page.items),
+                        hasMoreOlder = page.hasMoreOlder,
+                        oldestSequence = if (page.items.isNotEmpty()) page.oldestSequence else existing.oldestSequence,
+                    )
+                }
+                current.copy(sessions = updatedSessions, loadingOlderHistory = false)
+            }
+        }
         viewModelScope.launch {
             try {
-                val page = sessionSync.loadOlderHistoryPage(client, session, limit = 50)
+                val page = sessionSync.loadOlderHistoryPage(
+                    client = client,
+                    session = session,
+                    limit = SessionSyncRepository.HISTORY_PAGE_VISIBLE_LIMIT,
+                    shouldContinue = { reqGen == generation && client === api },
+                    onPage = { partial ->
+                        chunks.add(partial.items)
+                        latestOldest = partial.oldestSequence
+                        latestHasMore = partial.hasMoreOlder
+                    },
+                )
                 if (reqGen == generation && client === api) {
-                    mutableState.update { current ->
-                        val updatedSessions = current.sessions.map { existing ->
-                            if (existing.id != sessionId || existing.projectionEpoch != page.projectionEpoch) existing
-                            else existing.copy(
-                                timeline = SessionCacheStore.prependHistoryPage(existing.timeline, page.items),
-                                hasMoreOlder = page.hasMoreOlder,
-                                oldestSequence = if (page.items.isNotEmpty()) page.oldestSequence else existing.oldestSequence,
-                            )
-                        }
-                        current.copy(sessions = updatedSessions, loadingOlderHistory = false)
-                    }
+                    applyPage(page)
                     persistCurrentCache()
                 }
             } catch (error: Exception) {
                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
                 if (reqGen == generation && client === api) {
-                    mutableState.update { it.copy(loadingOlderHistory = false) }
-                    if (error.message?.contains("epoch", ignoreCase = true) == true) {
+                    val isEpochError = error.message?.contains("epoch", ignoreCase = true) == true
+                    if (chunks.isNotEmpty() && !isEpochError) {
+                        applyPage(
+                            HistoryPageResponse(
+                                projectionEpoch = session.projectionEpoch,
+                                items = chunks.asReversed().flatten(),
+                                hasMoreOlder = latestHasMore,
+                                oldestSequence = latestOldest,
+                            ),
+                        )
+                        persistCurrentCache()
+                    } else {
+                        mutableState.update { it.copy(loadingOlderHistory = false) }
+                    }
+                    if (isEpochError) {
                         loadedSessionId = null
                         refresh()
                     } else {

@@ -176,7 +176,7 @@ internal interface TokenFlyClient {
             serverTime = System.currentTimeMillis(),
         )
     }
-    suspend fun historyPage(id: String, projectionEpoch: Long, beforeSequence: Long, limit: Int = 50): HistoryPageResponse =
+    suspend fun historyPage(id: String, projectionEpoch: Long, beforeSequence: Long, limit: Int = 5): HistoryPageResponse =
         HistoryPageResponse(projectionEpoch = projectionEpoch, items = emptyList(), hasMoreOlder = false, oldestSequence = beforeSequence)
     suspend fun discoverNativeSessions(agent: String? = null, workspace: String? = null, refresh: Boolean = false): NativeDiscoveryResponse =
         NativeDiscoveryResponse(nativeSessions = emptyList())

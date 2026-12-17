@@ -1,10 +1,19 @@
 import { createHash } from 'node:crypto';
 import { rasterMime, type MediaAttachment } from '../media.ts';
-import type { SessionConfigOption, SessionConfigOptionChoice, SessionView, TimelineItem } from './types.ts';
+import { HISTORY_PAGE_VISIBLE_LIMIT, isVisibleHistoryItem } from '../../../protocol/src/history.ts';
+import type { HistoryPageOptions, SessionConfigOption, SessionConfigOptionChoice, SessionView, TimelineItem } from './types.ts';
 
 export const MAX_SYNC_PAGE_BYTES = 256 * 1024;
 export const DEFAULT_SYNC_PAGE_SIZE = 50;
+export const DEFAULT_HISTORY_PAGE_SIZE = HISTORY_PAGE_VISIBLE_LIMIT;
+export const MAX_HISTORY_PAGE_RAW_ITEMS = 500;
 export const REPLAY_PENDING_TEXT_LIMIT = 32 * 1024 * 1024;
+
+export { isVisibleHistoryItem };
+
+export function estimateTimelineItemBytes(item: Pick<TimelineItem, 'text'>): number {
+  return Buffer.byteLength(item.text, 'utf8') + 128;
+}
 
 const INLINE_DATA_IMAGE_RE = /!?\[[^\]]*\]\(data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=\s]+)\)/gi;
 const ATTACHMENT_LABEL_SUFFIX_RE = /(?:^|\n\n)\[附件: [^\n]*\]$/;
@@ -199,15 +208,30 @@ export function sliceTailWindow(
   items: TimelineItem[],
   maxCount: number,
   maxBytes = MAX_SYNC_PAGE_BYTES,
+  options?: HistoryPageOptions,
 ): { items: TimelineItem[]; hasMoreOlder: boolean; oldestSequence: number } {
   if (items.length === 0) return { items: [], hasMoreOlder: false, oldestSequence: 0 };
+  const safeMaxCount = Math.max(maxCount, 1);
+  const countVisibleOnly = options?.countVisibleOnly === true;
+  const maxRawItems = countVisibleOnly
+    ? Math.max(options?.maxRawItems ?? MAX_HISTORY_PAGE_RAW_ITEMS, safeMaxCount)
+    : safeMaxCount;
   let bytes = 0;
+  let rawCount = 0;
+  let counted = 0;
   let start = items.length;
-  for (let i = items.length - 1; i >= 0 && items.length - i <= maxCount; i--) {
-    const itemBytes = Buffer.byteLength(items[i].text, 'utf8') + 128;
+  for (let i = items.length - 1; i >= 0; i--) {
+    if (rawCount >= maxRawItems) break;
+    const item = items[i];
+    const itemBytes = estimateTimelineItemBytes(item);
     if (start < items.length && bytes + itemBytes > maxBytes) break;
     bytes += itemBytes;
+    rawCount += 1;
     start = i;
+    if (!countVisibleOnly || isVisibleHistoryItem(item)) {
+      counted += 1;
+      if (counted >= safeMaxCount) break;
+    }
   }
   const sliced = items.slice(start);
   return {

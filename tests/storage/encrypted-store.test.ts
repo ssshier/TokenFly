@@ -237,3 +237,80 @@ test('v2 store wipes pre-release v1 database cleanly, pages >200 items, ref-coun
   store.remove('sess-ref2');
   assert.equal(store.getAttachmentRefCount(sharedAtt.sha256), 0);
 });
+
+test('loadHistoryPage countVisibleOnly skips tool/thought/turn.end across batches and respects safety caps', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'tokenfly-history-visible-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const store = new EncryptedStore(dir, randomBytes(32));
+  t.after(() => store.close());
+
+  // Build 110 items:
+  // 1..5: visible (user/assistant/notice)
+  // 6..85: 80 tool/thought/turn.end items (forces multiple SQLite batches > 64)
+  // 86..88: 3 visible items
+  // 89..108: 20 tool items
+  // 109..110: 2 visible items
+  const timeline = Array.from({ length: 110 }, (_, idx) => {
+    const seq = idx + 1;
+    if (seq <= 5) {
+      return seq === 3
+        ? { id: `n-${seq}`, sequence: seq, kind: 'notice' as const, text: 'Warning notice', code: 'permission.mode' }
+        : { id: `m-${seq}`, sequence: seq, kind: (seq % 2 === 1 ? 'user' : 'assistant') as 'user' | 'assistant', text: `msg ${seq}` };
+    }
+    if (seq <= 85) {
+      if (seq === 85) return { id: `e-${seq}`, sequence: seq, kind: 'notice' as const, text: 'done', code: 'turn.end' };
+      return { id: `t-${seq}`, sequence: seq, kind: (seq % 2 === 0 ? 'tool' : 'thought') as 'tool' | 'thought', text: `step ${seq}` };
+    }
+    if (seq <= 88) {
+      return { id: `m-${seq}`, sequence: seq, kind: (seq % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: `msg ${seq}` };
+    }
+    if (seq <= 108) {
+      return { id: `t-${seq}`, sequence: seq, kind: 'tool' as const, text: `step ${seq}` };
+    }
+    return { id: `m-${seq}`, sequence: seq, kind: (seq === 109 ? 'user' : 'assistant') as 'user' | 'assistant', text: `msg ${seq}` };
+  });
+
+  store.save({
+    view: {
+      id: 'sess-vis',
+      agent: 'claude',
+      workspace: '/ws/vis',
+      title: 'Visible Pagination',
+      status: 'idle',
+      revision: 110,
+      updatedAt: Date.now(),
+      projectionEpoch: 1,
+      timeline,
+      historyTruncated: false,
+      canAttemptResume: false,
+      approvals: [],
+    },
+    agentSessionId: 'agent-vis',
+    operations: [],
+  });
+
+  // Load 5 visible items before 109 -> should span 89..108 (20 tools), 86..88 (3 visible), 6..85 (80 steps), 4..5 (2 visible).
+  const page1 = store.loadHistoryPage('sess-vis', 109, 5, 256 * 1024, { countVisibleOnly: true, maxRawItems: 500 });
+  assert.equal(page1.oldestSequence, 4);
+  assert.equal(page1.items.length, 105);
+  assert.equal(page1.items[0].sequence, 4);
+  assert.equal(page1.items.at(-1)?.sequence, 108);
+  assert.equal(page1.hasMoreOlder, true);
+
+  // Remaining 1..3 (including non-turn.end notice at seq 3)
+  const page2 = store.loadHistoryPage('sess-vis', 4, 5, 256 * 1024, { countVisibleOnly: true, maxRawItems: 500 });
+  assert.deepEqual(page2.items.map((i) => i.sequence), [1, 2, 3]);
+  assert.equal(page2.hasMoreOlder, false);
+
+  // maxRawItems stops early while preserving hasMoreOlder
+  const cappedRaw = store.loadHistoryPage('sess-vis', 109, 5, 256 * 1024, { countVisibleOnly: true, maxRawItems: 10 });
+  assert.equal(cappedRaw.items.length, 10);
+  assert.equal(cappedRaw.oldestSequence, 99);
+  assert.equal(cappedRaw.hasMoreOlder, true);
+
+  // maxBytes stops early when a page hits byte cap (still guarantees >= 1 item)
+  const cappedBytes = store.loadHistoryPage('sess-vis', 109, 5, 50, { countVisibleOnly: true, maxRawItems: 500 });
+  assert.equal(cappedBytes.items.length, 1);
+  assert.equal(cappedBytes.oldestSequence, 108);
+  assert.equal(cappedBytes.hasMoreOlder, true);
+});

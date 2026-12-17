@@ -134,7 +134,7 @@ export class TokenFlyApiClient {
     return this.request<SessionSyncResponse>(`/api/sessions/${id}/sync${query ? `?${query}` : ''}`);
   }
 
-  getHistoryPage(id: string, projectionEpoch: number, beforeSequence: number, limit = 50) {
+  getHistoryPage(id: string, projectionEpoch: number, beforeSequence: number, limit = 5) {
     const search = new URLSearchParams({
       projectionEpoch: String(projectionEpoch),
       beforeSequence: String(beforeSequence),

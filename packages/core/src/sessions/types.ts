@@ -164,6 +164,11 @@ export interface SessionSaveOptions {
   replaceTimeline?: boolean;
 }
 
+export interface HistoryPageOptions {
+  countVisibleOnly?: boolean;
+  maxRawItems?: number;
+}
+
 export interface SessionPersistence {
   load(): StoredSession[];
   save(session: StoredSession, options?: SessionSaveOptions): void;
@@ -173,6 +178,7 @@ export interface SessionPersistence {
     beforeSequence: number,
     limit: number,
     maxBytes?: number,
+    options?: HistoryPageOptions,
   ): { items: TimelineItem[]; hasMoreOlder: boolean; oldestSequence: number };
   countTimelineItems?(sessionId: string): number;
   loadTombstones?(sinceMs?: number): SessionTombstone[];

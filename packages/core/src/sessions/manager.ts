@@ -11,13 +11,17 @@ import type { SessionTombstone } from '../../../storage/src/encrypted-store.ts';
 import { expandWorkspaceInputPath } from '../../../workspace/src/browser.ts';
 import { agentEnvironment } from './env.ts';
 import {
+  DEFAULT_HISTORY_PAGE_SIZE,
   DEFAULT_SYNC_PAGE_SIZE,
+  MAX_HISTORY_PAGE_RAW_ITEMS,
   MAX_SYNC_PAGE_BYTES,
   REPLAY_PENDING_TEXT_LIMIT,
   asObject,
   dedupeAttachments,
+  estimateTimelineItemBytes,
   extractInlineDataImages,
   formatTextWithAttachments,
+  isVisibleHistoryItem,
   matchesTimedHistory,
   parseConfigOptions,
   sliceTailWindow,
@@ -449,19 +453,24 @@ export class SessionManager {
     id: string,
     projectionEpoch: number,
     beforeSequence: number,
-    limit = DEFAULT_SYNC_PAGE_SIZE,
+    limit = DEFAULT_HISTORY_PAGE_SIZE,
   ): SessionHistoryPageResult {
     const live = this.require(id);
     const epoch = live.view.projectionEpoch ?? 1;
     if (projectionEpoch !== epoch) {
       throw new Error('Projection epoch changed; resync required');
     }
-    const pageSize = Math.min(Math.max(limit, 1), 100);
+    const pageSize = Number.isFinite(limit)
+      ? Math.min(Math.max(Math.trunc(limit), 1), 100)
+      : DEFAULT_HISTORY_PAGE_SIZE;
     const oldestInMemory = live.view.timeline[0]?.sequence ?? 0;
 
     // If requested cursor goes past the in-memory tail window, page directly from encrypted SQLite.
     if (this.store?.loadHistoryPage && (oldestInMemory === 0 || beforeSequence <= oldestInMemory)) {
-      const persisted = this.store.loadHistoryPage(id, beforeSequence, pageSize, MAX_SYNC_PAGE_BYTES);
+      const persisted = this.store.loadHistoryPage(id, beforeSequence, pageSize, MAX_SYNC_PAGE_BYTES, {
+        countVisibleOnly: true,
+        maxRawItems: MAX_HISTORY_PAGE_RAW_ITEMS,
+      });
       return {
         projectionEpoch: epoch,
         items: structuredClone(persisted.items),
@@ -471,16 +480,53 @@ export class SessionManager {
     }
 
     const earlier = live.view.timeline.filter((item) => item.sequence < beforeSequence);
-    const { items, hasMoreOlder, oldestSequence } = sliceTailWindow(earlier, pageSize);
-    let persistedOlder = false;
-    if (!hasMoreOlder && this.store?.loadHistoryPage && oldestSequence > 0) {
-      const probe = this.store.loadHistoryPage(id, oldestSequence, 1, MAX_SYNC_PAGE_BYTES);
-      persistedOlder = probe.items.length > 0;
+    const memSlice = sliceTailWindow(earlier, pageSize, MAX_SYNC_PAGE_BYTES, {
+      countVisibleOnly: true,
+      maxRawItems: MAX_HISTORY_PAGE_RAW_ITEMS,
+    });
+    let combined = memSlice.items;
+    let hasMoreOlder = memSlice.hasMoreOlder;
+    let oldestSequence = memSlice.oldestSequence;
+
+    if (!hasMoreOlder && this.store?.loadHistoryPage) {
+      const memVisible = combined.reduce((sum, item) => sum + (isVisibleHistoryItem(item) ? 1 : 0), 0);
+      const memBytes = combined.reduce((sum, item) => sum + estimateTimelineItemBytes(item), 0);
+      const remainingVisible = pageSize - memVisible;
+      const remainingRaw = MAX_HISTORY_PAGE_RAW_ITEMS - combined.length;
+      const remainingBytes = MAX_SYNC_PAGE_BYTES - memBytes;
+      const persistedCursor = oldestSequence > 0 ? oldestSequence : beforeSequence;
+
+      if (remainingVisible > 0 && remainingRaw > 0 && (combined.length === 0 || remainingBytes > 0)) {
+        const persisted = this.store.loadHistoryPage(
+          id,
+          persistedCursor,
+          remainingVisible,
+          combined.length === 0 ? MAX_SYNC_PAGE_BYTES : remainingBytes,
+          { countVisibleOnly: true, maxRawItems: remainingRaw },
+        );
+        if (
+          combined.length > 0
+          && persisted.items.length === 1
+          && memBytes + estimateTimelineItemBytes(persisted.items[0]) > MAX_SYNC_PAGE_BYTES
+        ) {
+          hasMoreOlder = true;
+        } else {
+          if (persisted.items.length > 0) {
+            combined = [...persisted.items, ...combined];
+            oldestSequence = persisted.oldestSequence;
+          }
+          hasMoreOlder = persisted.hasMoreOlder;
+        }
+      } else if (persistedCursor > 0) {
+        const probe = this.store.loadHistoryPage(id, persistedCursor, 1, MAX_SYNC_PAGE_BYTES);
+        hasMoreOlder = probe.items.length > 0;
+      }
     }
+
     return {
       projectionEpoch: epoch,
-      items: structuredClone(items),
-      hasMoreOlder: hasMoreOlder || persistedOlder,
+      items: structuredClone(combined),
+      hasMoreOlder,
       oldestSequence,
     };
   }

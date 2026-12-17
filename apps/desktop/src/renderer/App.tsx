@@ -74,6 +74,10 @@ import {
   type PendingAttachment,
   type SessionGroupBy,
 } from './utils/sessionHelpers';
+import {
+  HISTORY_PAGE_VISIBLE_LIMIT,
+  loadEarlierHistoryBatch,
+} from '../../../../packages/protocol/src/history';
 import type {
   AgentKind,
   PairedClient,
@@ -218,6 +222,7 @@ export function App() {
   selectedIdRef.current = selectedId;
   const activeSessionRef = useRef<SessionDetail | null>(null);
   activeSessionRef.current = activeSession;
+  const historyLoadRequestRef = useRef(0);
   const configRequestRef = useRef(0);
   const pendingConfigRef = useRef(0);
   const pendingConfigSessionRef = useRef<string | null>(null);
@@ -574,6 +579,8 @@ export function App() {
 
   // Load selected session detail
   useEffect(() => {
+    historyLoadRequestRef.current += 1;
+    setLoadingHistory(false);
     setHasMoreHistory(false);
     setOldestLoadedSequence(null);
     lastScrollTopRef.current = 0;
@@ -908,32 +915,66 @@ export function App() {
 
   const handleLoadEarlierHistory = useCallback(async () => {
     if (!client || !activeSession || loadingHistory || !hasMoreHistory || oldestLoadedSequence === null) return;
+    const sessionId = activeSession.id;
+    const epoch = activeSession.projectionEpoch ?? 1;
+    const startSequence = oldestLoadedSequence;
+    const requestId = ++historyLoadRequestRef.current;
     setLoadingHistory(true);
-    const el = timelineScrollRef.current;
-    const prevScrollHeight = el?.scrollHeight ?? 0;
-    try {
-      const res = await client.getHistoryPage(
-        activeSession.id,
-        activeSession.projectionEpoch ?? 1,
-        oldestLoadedSequence,
-        50,
-      );
-      setActiveSession((prev) => {
-        if (!prev || prev.id !== activeSession.id) return prev;
-        return { ...prev, timeline: mergeTimelineItems(res.items, prev.timeline) };
-      });
-      setHasMoreHistory(Boolean(res.hasMoreOlder));
-      setOldestLoadedSequence(res.oldestSequence || null);
-      if (el) {
+    const chunks: TimelineItem[][] = [];
+    let latestCursor = startSequence;
+    let latestHasMore = true;
+
+    const isCurrent = () =>
+      historyLoadRequestRef.current === requestId
+      && activeSessionRef.current?.id === sessionId
+      && (activeSessionRef.current?.projectionEpoch ?? 1) === epoch;
+
+    const applyLoaded = (items: TimelineItem[], oldestSeq: number, moreOlder: boolean) => {
+      if (!isCurrent()) return;
+      const el = timelineScrollRef.current;
+      const prevScrollHeight = el?.scrollHeight ?? 0;
+      if (items.length > 0) {
+        setActiveSession((prev) => {
+          if (!prev || prev.id !== sessionId || (prev.projectionEpoch ?? 1) !== epoch) return prev;
+          return { ...prev, timeline: mergeTimelineItems(items, prev.timeline) };
+        });
+        setOldestLoadedSequence(oldestSeq > 0 ? oldestSeq : null);
+      }
+      setHasMoreHistory(moreOlder);
+      if (el && items.length > 0) {
         requestAnimationFrame(() => {
           const delta = el.scrollHeight - prevScrollHeight;
           if (delta > 0) el.scrollTop += delta;
         });
       }
+    };
+
+    try {
+      const res = await loadEarlierHistoryBatch({
+        beforeSequence: startSequence,
+        targetVisible: HISTORY_PAGE_VISIBLE_LIMIT,
+        fetchPage: (cursor, limit) => client.getHistoryPage(sessionId, epoch, cursor, limit),
+        shouldContinue: isCurrent,
+        onPage: (page) => {
+          chunks.push(page.items);
+          latestCursor = page.oldestSequence;
+          latestHasMore = page.hasMoreOlder;
+        },
+      });
+      if (!res.aborted) {
+        applyLoaded(res.items, res.oldestSequence, res.hasMoreOlder);
+      }
     } catch (error) {
-      setErrorBanner(error instanceof Error ? error.message : 'Failed to load earlier history');
+      if (chunks.length > 0) {
+        applyLoaded(chunks.reverse().flat(), latestCursor, latestHasMore);
+      }
+      if (isCurrent()) {
+        setErrorBanner(error instanceof Error ? error.message : 'Failed to load earlier history');
+      }
     } finally {
-      setLoadingHistory(false);
+      if (historyLoadRequestRef.current === requestId) {
+        setLoadingHistory(false);
+      }
     }
   }, [client, activeSession, loadingHistory, hasMoreHistory, oldestLoadedSequence]);
 
