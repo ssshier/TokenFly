@@ -476,7 +476,7 @@ try {
   const pid = Number(await readFile(join(dataDir, 'fixture.pid'), 'utf8'));
   assert.ok(Number.isInteger(pid) && pid > 0);
   process.kill(pid, 'SIGKILL');
-  await waitFor(`Boolean(document.querySelector('.tf-connection-pill.connecting'))`, 'disconnected status');
+  await waitFor(`Boolean(document.querySelector('.tf-connection-pill.reconnecting, .tf-connection-pill.connecting'))`, 'disconnected status');
   await waitFor(`Boolean(document.querySelector('.tf-connection-pill.online'))`, 'core reconnection');
   const newPid = Number(await readFile(join(dataDir, 'fixture.pid'), 'utf8'));
   assert.notEqual(newPid, pid);

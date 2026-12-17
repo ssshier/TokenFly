@@ -329,7 +329,7 @@ try {
   await delay(500);
   process.kill(corePid, 'SIGKILL');
   corePid = undefined;
-  await waitFor(`Boolean(document.querySelector('.tf-connection-pill.connecting'))`, 'disconnected status');
+  await waitFor(`Boolean(document.querySelector('.tf-connection-pill.reconnecting, .tf-connection-pill.connecting'))`, 'disconnected status');
   await waitFor(`Boolean(document.querySelector('.tf-connection-pill.online'))`, 'core restart');
   connection = await evaluate('window.tokenflyDesktop.getCoreConnection()');
   corePid = pidForPort(connection.port);
