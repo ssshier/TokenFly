@@ -301,6 +301,21 @@ function toggleKeepAwake(force?: boolean): boolean {
   return keepAwakeBlockerId !== null;
 }
 
+function isExternalProtocol(protocol: string): boolean {
+  return protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:';
+}
+
+function openExternalUrl(url: string): void {
+  try {
+    const parsed = new URL(url);
+    if (isExternalProtocol(parsed.protocol)) {
+      void shell.openExternal(parsed.toString());
+    }
+  } catch {
+    // Ignore malformed URLs.
+  }
+}
+
 function createMainWindow(): void {
   const isMac = process.platform === 'darwin';
   const mode = nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
@@ -326,6 +341,26 @@ function createMainWindow(): void {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalUrl(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    const devOrigin = process.env.ELECTRON_RENDERER_URL
+      ? (() => { try { return new URL(process.env.ELECTRON_RENDERER_URL).origin; } catch { return ''; } })()
+      : '';
+    let parsed: URL | null = null;
+    try { parsed = new URL(url); } catch { parsed = null; }
+    if (!parsed) return;
+    if (devOrigin && parsed.origin === devOrigin) return;
+    if (parsed.protocol === 'file:') return;
+    if (isExternalProtocol(parsed.protocol)) {
+      event.preventDefault();
+      void shell.openExternal(parsed.toString());
+    }
   });
 
   mainWindow.on('close', (event) => {
