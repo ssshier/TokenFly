@@ -1,7 +1,9 @@
 import { FileCode2, Folder, MessageSquareQuote } from 'lucide-react';
 import { DiffViewer } from './DiffViewer';
 import { MediaFile } from './MediaFile';
+import { ShikiCodeBlock } from './ShikiCodeBlock';
 import { t, type ResolvedLocale } from '../i18n';
+import { detectLanguageFromPath } from '../utils/codeHighlight';
 import type { TokenFlyApiClient } from '../api';
 import type { WorkspaceEntry } from '../types';
 
@@ -64,8 +66,8 @@ export function WorkspaceInspector({
             onQuotePath={onQuotePath}
           />
         ) : previewFile ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+          <div className="file-preview">
+            <div className="file-preview-actions">
               <button className="btn-secondary" onClick={onBackToDir}>
                 {t(locale, 'backToDir')}
               </button>
@@ -77,7 +79,7 @@ export function WorkspaceInspector({
                 {t(locale, 'quoteInChat')}
               </button>
             </div>
-            <div style={{ fontSize: 12, fontWeight: 600 }}>{previewFile.path}</div>
+            <div className="file-preview-path">{previewFile.path}</div>
             {client && (
               <MediaFile
                 key={previewFile.path}
@@ -88,7 +90,16 @@ export function WorkspaceInspector({
                 locale={locale}
               />
             )}
-            {previewFile.content && <pre className="code-block">{previewFile.content}</pre>}
+            {previewFile.content && (
+              <ShikiCodeBlock
+                key={previewFile.path}
+                className="file-preview-code"
+                language={detectLanguageFromPath(previewFile.path)}
+                code={previewFile.content}
+                copyLabel={t(locale, 'copyCode')}
+                copiedLabel={t(locale, 'copiedCode')}
+              />
+            )}
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
