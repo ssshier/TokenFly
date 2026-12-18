@@ -12,6 +12,9 @@ const preservedPiAssets = new Set(['docs', 'examples', 'README.md', 'CHANGELOG.m
 
 const EXCLUDED_PACKAGE_PREFIXES = [
   join('node_modules', '@openai', 'codex'),
+  join('node_modules', '@anthropic-ai', 'claude-agent-sdk-darwin'),
+  join('node_modules', '@anthropic-ai', 'claude-agent-sdk-linux'),
+  join('node_modules', '@anthropic-ai', 'claude-agent-sdk-win32'),
 ];
 
 const PRUNE_DIR_NAMES = new Set([
@@ -156,7 +159,9 @@ module.exports = async function preparePack(context) {
   }
   for (const required of [
     join('node_modules', '@agentclientprotocol', 'sdk'),
+    join('node_modules', '@agentclientprotocol', 'claude-agent-acp'),
     join('node_modules', '@agentclientprotocol', 'codex-acp'),
+    join('node_modules', '@anthropic-ai', 'claude-agent-sdk'),
     join('node_modules', '@noble', 'ciphers'),
     join('node_modules', 'sharp'),
     join('node_modules', '@img', `sharp-${platform}-${process.arch}`),
@@ -191,6 +196,6 @@ module.exports = async function preparePack(context) {
   const savedMiB = (pruned.removedBytes / (1024 * 1024)).toFixed(1);
   console.log(
     `Bundled ${relativePaths.length} production dependencies for ${platform} ${process.arch} `
-    + `(reusing Electron Node runtime, excluded bundled Codex binary, pruned ${pruned.removedFiles} non-runtime files / ${savedMiB} MiB).`,
+    + `(reusing Electron Node runtime, excluded bundled Codex and Claude Code binaries, pruned ${pruned.removedFiles} non-runtime files / ${savedMiB} MiB).`,
   );
 };

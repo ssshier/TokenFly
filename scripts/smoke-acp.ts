@@ -12,7 +12,7 @@ if (!isAgentKind(selected)) {
   process.exit(2);
 }
 const temp = await mkdtemp(join(tmpdir(), 'tokenfly-smoke-'));
-for (const directory of ['workspace', 'data', 'config', 'cache', 'codex', 'pi']) await mkdir(join(temp, directory));
+for (const directory of ['workspace', 'data', 'config', 'cache', 'codex', 'pi', 'claude']) await mkdir(join(temp, directory));
 const env = {
   PATH: `${resolve('node_modules/.bin')}${delimiter}${enrichAgentPath(process.env) ?? ''}`,
   HOME: process.env.HOME,
@@ -24,12 +24,16 @@ const env = {
   CODEX_HOME: join(temp, 'codex'),
   PI_CODING_AGENT_DIR: join(temp, 'pi'),
   PI_SKIP_VERSION_CHECK: '1',
+  CLAUDE_CONFIG_DIR: join(temp, 'claude'),
+  ...(process.env.CLAUDE_CODE_EXECUTABLE ? { CLAUDE_CODE_EXECUTABLE: process.env.CLAUDE_CODE_EXECUTABLE } : {}),
 };
 const command = selected === 'codex'
   ? { command: resolve('node_modules/.bin/codex-acp'), args: [] }
-  : selected === 'pi'
-    ? { command: resolve('node_modules/.bin/openma-pi-acp'), args: ['--pi-package-dir', resolve('node_modules/@earendil-works/pi-coding-agent')] }
-    : resolveExternalAgentCommand(selected, { ...env, OPENCODE_BIN: process.env.TOKENFLY_OPENCODE_BIN ?? process.env.OPENCODE_BIN, OMP_BIN: process.env.OMP_BIN });
+  : selected === 'claude'
+    ? { command: resolve('node_modules/.bin/claude-agent-acp'), args: [] }
+    : selected === 'pi'
+      ? { command: resolve('node_modules/.bin/openma-pi-acp'), args: ['--pi-package-dir', resolve('node_modules/@earendil-works/pi-coding-agent')] }
+      : resolveExternalAgentCommand(selected, { ...env, OPENCODE_BIN: process.env.TOKENFLY_OPENCODE_BIN ?? process.env.OPENCODE_BIN, OMP_BIN: process.env.OMP_BIN });
 const client = new AcpClient({ cwd: join(temp, 'workspace'), env, ...command });
 try {
   const init = await client.initialize() as { protocolVersion?: number };
@@ -49,5 +53,5 @@ try {
   process.exitCode = 1;
 } finally {
   client.close();
-  await rm(temp, { recursive: true, force: true });
+  await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }

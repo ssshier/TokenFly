@@ -1,22 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { AcpClient } from '../../packages/acp-client/src/client.ts';
 import { AGENT_IDS } from '../../packages/protocol/src/agents.ts';
 import { AGENT_ADAPTERS, getAgentAdapter, listAgentAdapters } from '../../packages/core/src/adapters/index.ts';
-import { detectClaudeAuthStatus } from '../../packages/core/src/adapters/claude.ts';
+import { detectClaudeAuthStatus, resolveBundledClaudeCli } from '../../packages/core/src/adapters/claude.ts';
 import { resolveClaudeBinary } from '../../packages/core/src/agent-cli.ts';
-import { SessionManager } from '../../packages/core/src/sessions.ts';
-import { closeAndRemove } from '../fixtures/close-session.ts';
-
-async function until(predicate: () => boolean, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error('Timed out waiting for condition');
-    await new Promise((resolve) => setTimeout(resolve, 15));
-  }
-}
 
 test('AGENT_ADAPTERS registry covers every protocol AGENT_ID', () => {
   const adapters = listAgentAdapters();
@@ -28,18 +20,54 @@ test('AGENT_ADAPTERS registry covers every protocol AGENT_ID', () => {
   }
 });
 
-test('claudeAdapter resolves override, built-in bridge, binary, auth status, and local skills', async (t) => {
+test('claudeAdapter resolves override, official adapter bin, env, binary, auth status, and local skills', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'tokenfly-claude-adapter-'));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const claudeAdapter = getAgentAdapter('claude');
+  assert.deepEqual(claudeAdapter.capabilities, {
+    resume: true,
+    nativeHistoryImport: true,
+    imageAttachments: true,
+    skills: true,
+  });
+
   assert.deepEqual(claudeAdapter.resolveCommand({ CLAUDE_ACP_BIN: '/custom/claude-acp' }), {
     command: '/custom/claude-acp',
     args: [],
   });
   const defaultCmd = claudeAdapter.resolveCommand({});
   assert.equal(defaultCmd.command, process.execPath);
-  assert.ok(defaultCmd.args[0]?.endsWith('claude-acp-bridge.ts'));
+  assert.ok(defaultCmd.args[0]?.endsWith(join('claude-agent-acp', 'dist', 'index.js')));
+  assert.ok(existsSync(defaultCmd.args[0]!));
+
+  // Environment preparation
+  const fromExplicit: NodeJS.ProcessEnv = {};
+  claudeAdapter.prepareEnvironment?.(fromExplicit, {
+    CLAUDE_CODE_EXECUTABLE: '/opt/claude/latest',
+    CLAUDE_BIN: '/opt/claude/ignored',
+    ANTHROPIC_AUTH_TOKEN: 'proxy-token',
+    CLAUDE_CONFIG_DIR: join(root, '.claude'),
+    CLAUDE_AGENT_ACP_PROTOCOL: 'v1',
+  });
+  assert.equal(fromExplicit.CLAUDE_CODE_EXECUTABLE, '/opt/claude/latest');
+  assert.equal(fromExplicit.ANTHROPIC_AUTH_TOKEN, 'proxy-token');
+  assert.equal(fromExplicit.CLAUDE_CONFIG_DIR, join(root, '.claude'));
+  assert.equal(fromExplicit.CLAUDE_AGENT_ACP_PROTOCOL, 'v1');
+
+  const fromLegacyBin: NodeJS.ProcessEnv = {};
+  claudeAdapter.prepareEnvironment?.(fromLegacyBin, { CLAUDE_BIN: '/opt/bin/claude' });
+  assert.equal(fromLegacyBin.CLAUDE_CODE_EXECUTABLE, '/opt/bin/claude');
+
+  const fromLegacyPath: NodeJS.ProcessEnv = {};
+  claudeAdapter.prepareEnvironment?.(fromLegacyPath, { CLAUDE_PATH: '/usr/local/bin/claude' });
+  assert.equal(fromLegacyPath.CLAUDE_CODE_EXECUTABLE, '/usr/local/bin/claude');
+
+  if (resolveBundledClaudeCli()) {
+    const withBundled: NodeJS.ProcessEnv = { CLAUDE_CODE_EXECUTABLE: '   ' };
+    claudeAdapter.prepareEnvironment?.(withBundled, { PATH: root });
+    assert.equal(withBundled.CLAUDE_CODE_EXECUTABLE, undefined);
+  }
 
   // Auth detection
   assert.equal(detectClaudeAuthStatus({ HOME: root, ANTHROPIC_API_KEY: 'sk-ant-test' }), 'authenticated');
@@ -49,8 +77,10 @@ test('claudeAdapter resolves override, built-in bridge, binary, auth status, and
   await writeFile(join(configDir, '.credentials.json'), '{"claudeAiOauth":{}}');
   assert.equal(detectClaudeAuthStatus({ HOME: root, CLAUDE_CONFIG_DIR: configDir }), 'authenticated');
 
-  // Binary override
+  // Binary override precedence
+  assert.equal(resolveClaudeBinary({ CLAUDE_CODE_EXECUTABLE: '/opt/exec/claude', CLAUDE_BIN: '/opt/bin/claude' }), '/opt/exec/claude');
   assert.equal(resolveClaudeBinary({ CLAUDE_BIN: '/opt/bin/claude' }), '/opt/bin/claude');
+  assert.equal(resolveClaudeBinary({ CLAUDE_PATH: '/opt/path/claude' }), '/opt/path/claude');
 
   // Local .claude/commands & .claude/skills scanning merged with ACP commands
   const ws = join(root, 'workspace');
@@ -70,153 +100,66 @@ test('claudeAdapter resolves override, built-in bridge, binary, auth status, and
   assert.ok(skills.some((s) => s.name === 'deploy' && s.invocation === '/deploy' && s.description === 'Deploy staging build'));
   assert.ok(skills.some((s) => s.name === 'code-review' && s.invocation === '/code-review' && s.description === 'Review PR diff'));
   assert.ok(skills.some((s) => s.name === 'compact' && s.invocation === '/compact'));
+
+  // Diagnose override
+  const overrideDiag = await claudeAdapter.diagnose({ HOME: root, CLAUDE_ACP_BIN: '/custom/claude-acp' });
+  assert.equal(overrideDiag.status, 'ok');
+  assert.equal(overrideDiag.installed, true);
+  assert.equal(overrideDiag.binaryPath, '/custom/claude-acp');
 });
 
-test('claude built-in ACP bridge streams turns, switches config, and imports native JSONL sessions', { skip: process.platform === 'win32' }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'tokenfly-claude-bridge-'));
+test('claudeAdapter handshakes ACP v1 with official @agentclientprotocol/claude-agent-acp', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'tokenfly-claude-acp-'));
   const workspace = join(root, 'project');
   const configDir = join(root, '.claude');
-  const projectHistoryDir = join(configDir, 'projects', '-tmp-project');
   await mkdir(workspace, { recursive: true });
-  await mkdir(join(workspace, '.claude', 'commands'), { recursive: true });
-  await mkdir(projectHistoryDir, { recursive: true });
-  await writeFile(join(workspace, '.claude', 'commands', 'ship.md'), '---\ndescription: Ship release\n---\nShip it.\n');
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
 
-  // Fake `claude` CLI implemented in pure POSIX sh so it runs identically under Node or Electron.
-  const fakeClaude = join(root, 'claude');
-  await writeFile(fakeClaude, [
-    '#!/bin/sh',
-    'if [ "$1" = "--version" ]; then echo "2.1.0 (Claude Code)"; exit 0; fi',
-    'PROMPT=$(cat)',
-    'ARGS="$*"',
-    'if echo "$PROMPT" | grep -q "trigger-auth-error"; then',
-    '  echo "Not logged in · Please run /login" >&2',
-    '  exit 1',
-    'fi',
-    'if echo "$PROMPT" | grep -q "trigger-result-fallback"; then',
-    '  echo \'{"type":"system","subtype":"init","session_id":"bridge-sess"}\'',
-    '  echo \'{"type":"result","subtype":"success","is_error":false,"result":"Fallback answer"}\'',
-    '  exit 0',
-    'fi',
-    'if echo "$PROMPT" | grep -q "trigger-cancel"; then',
-    '  echo \'{"type":"system","subtype":"init","session_id":"bridge-sess"}\'',
-    '  sleep 30',
-    '  exit 0',
-    'fi',
-    'echo \'{"type":"system","subtype":"init","session_id":"bridge-sess"}\'',
-    'echo \'{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Checking args"}}}\'',
-    'echo \'{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read"}]}}\'',
-    'printf \'{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"OK:%s"}}}\\n\' "$ARGS"',
-    'echo \'{"type":"result","subtype":"success","is_error":false,"result":"done"}\'',
-  ].join('\n'), { mode: 0o755 });
-
-  // Seed a native Claude JSONL history file for session/list & session/load.
-  const nativeId = '11111111-2222-3333-4444-555555555555';
-  await writeFile(join(projectHistoryDir, `${nativeId}.jsonl`), [
-    JSON.stringify({ type: 'user', sessionId: nativeId, cwd: workspace, message: { role: 'user', content: 'Fix login bug' } }),
-    JSON.stringify({ type: 'assistant', sessionId: nativeId, cwd: workspace, message: { role: 'assistant', content: [{ type: 'text', text: 'Login bug fixed.' }] } }),
-  ].join('\n') + '\n');
-
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: root,
-    PATH: '/usr/bin:/bin',
-    CLAUDE_BIN: fakeClaude,
-    CLAUDE_CONFIG_DIR: configDir,
-    ANTHROPIC_API_KEY: 'sk-ant-fixture',
-  };
-
-  // Diagnose check
-  const diag = await getAgentAdapter('claude').diagnose(env);
-  assert.equal(diag.installed, true);
-  assert.equal(diag.status, 'ok');
-  assert.equal(diag.authStatus, 'authenticated');
-  assert.match(diag.version ?? '', /2\.1\.0/);
-
-  const manager = new SessionManager({ workspace, env });
-  t.after(() => closeAndRemove(manager, root));
-
-  // Create session & verify config options + skills
-  const session = await manager.create('claude');
-  assert.equal(session.status, 'idle');
-  assert.ok(session.configOptions?.some((o) => o.id === 'model'));
-  assert.ok(session.configOptions?.some((o) => o.id === 'mode'));
-
-  const updated = await manager.setConfigOption(session.id, 'model', 'opus');
-  assert.equal(updated.configOptions?.find((o) => o.id === 'model')?.currentValue, 'opus');
-  await manager.setConfigOption(session.id, 'mode', 'acceptEdits');
-
-  const skills = await manager.listAgentSkills('claude', workspace, session.id);
-  assert.ok(skills.some((s) => s.name === 'ship' && s.invocation === '/ship'));
-
-  // Turn 1: should use --session-id, --model opus, --permission-mode acceptEdits
-  manager.prompt(session.id, 'claude_turn_001', 'hello claude');
-  await until(() => manager.get(session.id).status === 'idle');
-  const afterTurn1 = manager.get(session.id);
-  assert.ok(afterTurn1.timeline.some((item) => item.kind === 'thought' && item.text.includes('Checking args')));
-  assert.ok(afterTurn1.timeline.some((item) => item.kind === 'tool' && item.text.includes('Read')));
-  const firstReply = afterTurn1.timeline.find((item) => item.kind === 'assistant')?.text ?? '';
-  assert.match(firstReply, /--session-id/);
-  assert.match(firstReply, /--model opus/);
-  assert.match(firstReply, /--permission-mode acceptEdits/);
-
-  // Turn 2: should switch to --resume
-  manager.prompt(session.id, 'claude_turn_002', 'follow up');
-  await until(() => manager.get(session.id).status === 'idle');
-  const replies = manager.get(session.id).timeline.filter((item) => item.kind === 'assistant');
-  assert.match(replies.at(-1)?.text ?? '', /--resume/);
-
-  // Auth error maps cleanly to login rejection while keeping session usable
-  manager.prompt(session.id, 'claude_turn_003', 'trigger-auth-error');
-  await until(() => manager.get(session.id).status === 'idle');
-  assert.match(manager.get(session.id).error ?? '', /登录状态/);
-
-  // Result-only fallback emits assistant text when no assistant/delta blocks arrived
-  manager.prompt(session.id, 'claude_turn_004', 'trigger-result-fallback');
-  await until(() => manager.get(session.id).status === 'idle');
-  assert.ok(manager.get(session.id).timeline.some((item) => item.kind === 'assistant' && item.text.includes('Fallback answer')));
-
-  // Cancellation interrupts running claude subprocess and returns to idle
-  manager.prompt(session.id, 'claude_turn_005', 'trigger-cancel');
-  await until(() => manager.get(session.id).status === 'dispatching' || manager.get(session.id).status === 'running');
-  manager.cancel(session.id);
-  await until(() => manager.get(session.id).status === 'idle');
-  assert.ok(manager.get(session.id).timeline.some((item) => item.code === 'turn.cancelled'));
-
-  // Native session discovery & import
-  const discovered = await manager.discoverNativeSessions({ agent: 'claude', workspace, refresh: true });
-  const candidate = discovered.nativeSessions.find((item) => item.agentSessionId === nativeId);
-  assert.ok(candidate);
-  assert.equal(candidate.title, 'Fix login bug');
-
-  const imported = await manager.importNativeSession({
-    agent: 'claude',
-    agentSessionId: candidate.agentSessionId,
-    workspace: candidate.workspace,
-    title: candidate.title,
-    updatedAt: candidate.updatedAt,
-    keepAlive: false,
+  const claudeAdapter = getAgentAdapter('claude');
+  const cmd = claudeAdapter.resolveCommand({});
+  const client = new AcpClient({
+    ...cmd,
+    cwd: workspace,
+    env: {
+      PATH: process.env.PATH,
+      HOME: root,
+      USERPROFILE: root,
+      TMPDIR: root,
+      TEMP: root,
+      CLAUDE_CONFIG_DIR: configDir,
+      ELECTRON_RUN_AS_NODE: '1',
+    },
   });
-  assert.ok(imported.timeline.some((item) => item.kind === 'user' && item.text.includes('Fix login bug')));
-  assert.ok(imported.timeline.some((item) => item.kind === 'assistant' && item.text.includes('Login bug fixed.')));
+  t.after(() => client.close());
 
-  // Path traversal / invalid sessionId in session/load must be rejected
-  await assert.rejects(
-    () => manager.importNativeSession({
-      agent: 'claude',
-      agentSessionId: '../secret',
-      workspace,
-      keepAlive: false,
-    }),
-    /Invalid sessionId/,
-  );
-  await assert.rejects(
-    () => manager.importNativeSession({
-      agent: 'claude',
-      agentSessionId: 'dir/nested',
-      workspace,
-      keepAlive: false,
-    }),
-    /Invalid sessionId/,
-  );
+  const init = await client.initialize() as {
+    protocolVersion?: number;
+    agentInfo?: { name?: string };
+    agentCapabilities?: {
+      loadSession?: boolean;
+      promptCapabilities?: { image?: boolean };
+      sessionCapabilities?: { list?: unknown };
+    };
+  };
+  assert.equal(init.protocolVersion, 1);
+  assert.equal(init.agentInfo?.name, '@agentclientprotocol/claude-agent-acp');
+  assert.equal(init.agentCapabilities?.promptCapabilities?.image, true);
+  assert.equal(init.agentCapabilities?.loadSession, true);
+  assert.equal(typeof init.agentCapabilities?.sessionCapabilities?.list, 'object');
+
+  const listed = await client.request('session/list', { cwd: workspace }, 10_000) as { sessions?: unknown[] };
+  assert.ok(Array.isArray(listed.sessions));
+  assert.equal(listed.sessions.length, 0);
+
+  if (resolveBundledClaudeCli()) {
+    const diag = await claudeAdapter.diagnose({
+      PATH: process.env.PATH,
+      HOME: root,
+      USERPROFILE: root,
+      CLAUDE_CONFIG_DIR: configDir,
+    });
+    assert.equal(diag.status, 'ok');
+    assert.equal(diag.installed, true);
+    assert.ok(diag.version && diag.version.length > 0);
+  }
 });

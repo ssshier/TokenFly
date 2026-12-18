@@ -288,7 +288,7 @@ export function resolveSystemCodexBinary(env: NodeJS.ProcessEnv): string | undef
 }
 
 export function resolveClaudeBinary(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string | undefined {
-  const override = env.CLAUDE_BIN?.trim() || env.CLAUDE_PATH?.trim();
+  const override = env.CLAUDE_CODE_EXECUTABLE?.trim() || env.CLAUDE_BIN?.trim() || env.CLAUDE_PATH?.trim();
   if (override) return override;
   const home = resolveUserHome(env, platform);
   return findCliBinary('claude', env, {

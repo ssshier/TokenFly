@@ -78,6 +78,7 @@ try {
   assert.ok(Number(nodeVersion.slice(1).split('.')[0]) >= 24, `Expected Electron built-in Node >= 24, got ${nodeVersion}`);
   await assert.rejects(access(join(coreDir, 'bin', 'node')), 'standalone bin/node should not be bundled');
   await assert.rejects(access(join(coreDir, 'node_modules', '@openai', 'codex')), 'bundled @openai/codex should be excluded');
+  await assert.rejects(access(join(coreDir, 'node_modules', '@anthropic-ai', `claude-agent-sdk-darwin-${process.arch}`)), 'bundled Claude Code native binary should be excluded');
   const moduleRoot = await realpath(join(coreDir, 'node_modules'));
   const checkLinks = async (directory) => {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
@@ -97,9 +98,10 @@ try {
   const coreProbe = `
     import { fileURLToPath } from 'node:url';
     import { existsSync } from 'node:fs';
-    for (const name of ['ws', 'qrcode', 'sharp', '@agentclientprotocol/sdk', '@agentclientprotocol/codex-acp', '@noble/ciphers/chacha.js', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
+    for (const name of ['ws', 'qrcode', 'sharp', '@agentclientprotocol/sdk', '@agentclientprotocol/claude-agent-acp', '@agentclientprotocol/codex-acp', '@anthropic-ai/claude-agent-sdk', '@noble/ciphers/chacha.js', '@openma/pi-acp', '@earendil-works/pi-coding-agent', 'node-datachannel']) {
       if (!fileURLToPath(import.meta.resolve(name)).startsWith(process.cwd() + '/node_modules/')) throw new Error(name + ' resolved outside the bundle');
     }
+    if (!existsSync(fileURLToPath(new URL('./index.js', import.meta.resolve('@agentclientprotocol/claude-agent-acp'))))) throw new Error('Claude ACP executable missing');
     if (!existsSync(fileURLToPath(new URL('./bin.js', import.meta.resolve('@openma/pi-acp'))))) throw new Error('Pi ACP executable missing');
     const { default: sharp } = await import('sharp');
     const preview = await sharp({ create: { width: 16, height: 8, channels: 3, background: '#3a83f7' } }).webp().toBuffer();
