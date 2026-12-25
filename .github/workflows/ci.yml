@@ -3,8 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
 
 permissions:
   contents: read
@@ -17,21 +23,22 @@ jobs:
   verify-core-and-desktop:
     name: Verify Core, Relay & Desktop (macOS)
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             package-lock.json
             apps/desktop/package-lock.json
 
       - name: Cache Electron binary
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/Library/Caches/electron
           key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
@@ -43,23 +50,27 @@ jobs:
         run: npm run verify
 
   verify-android:
-    name: Verify Android (Kotlin, Lint & APKs)
+    name: Verify Android (Lint, R8 Release & Test APKs)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: "17"
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+          cache-cleanup: on-success
 
-      - name: Compile Release Kotlin, Run Release Lint & Assemble Test APKs
+      - name: Run Release Lint, R8 Release Build & Assemble Test APKs
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew :app:compileReleaseKotlin :app:lintRelease :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace
+          ./gradlew --build-cache :app:lintRelease :app:assembleRelease :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon --stacktrace

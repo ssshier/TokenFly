@@ -3,48 +3,70 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag override (defaults to ref name)'
+        description: "Optional version label for manual dispatch (e.g. v0.2.0)"
         required: false
         type: string
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   verify:
     name: Pre-release Verification
     runs-on: macos-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             package-lock.json
             apps/desktop/package-lock.json
+
+      - name: Cache Electron binary
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/electron
+          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
+
       - run: npm run setup
       - run: npm run verify
 
   package-desktop-mac:
-    name: Package macOS Desktop
+    name: Build macOS Desktop (arm64 DMG & ZIP)
     needs: verify
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             package-lock.json
             apps/desktop/package-lock.json
+
+      - name: Cache Electron binary
+        uses: actions/cache@v5
+        with:
+          path: ~/Library/Caches/electron
+          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
+
       - run: npm run setup
+
       - name: Build macOS DMG & ZIP
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
@@ -53,8 +75,12 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: npm run package:mac
+
+      - name: Verify packaged macOS DMG
+        run: npm run test:mac-package
+
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-mac
           path: |
@@ -64,26 +90,37 @@ jobs:
           if-no-files-found: error
 
   package-desktop-win:
-    name: Package Windows Desktop
+    name: Build Windows Desktop (x64 Setup)
     needs: verify
     runs-on: windows-latest
+    timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             package-lock.json
             apps/desktop/package-lock.json
+
+      - name: Cache Electron binary
+        uses: actions/cache@v5
+        with:
+          path: ~\AppData\Local\electron\Cache
+          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
+
       - run: npm run setup
+
       - name: Build Windows NSIS installer
         env:
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
         run: npm run package:win
+
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-win
           path: |
@@ -92,25 +129,37 @@ jobs:
           if-no-files-found: error
 
   package-android:
-    name: Package Android Release APK
+    name: Build Android (Release APK)
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Decode Android release keystore (if configured)
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: false
+          cache-cleanup: on-success
+
+      - name: Decode optional Android release keystore
         id: keystore
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
             echo "store_file=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_RELEASE_KEYSTORE_B64 not set; release APK will fall back to debug signing."
           fi
+
       - name: Assemble Android Release APK
         env:
           TOKENFLY_RELEASE_STORE_FILE: ${{ steps.keystore.outputs.store_file }}
@@ -118,11 +167,13 @@ jobs:
           TOKENFLY_RELEASE_KEY_ALIAS: ${{ secrets.TOKENFLY_RELEASE_KEY_ALIAS }}
           TOKENFLY_RELEASE_KEY_PASSWORD: ${{ secrets.TOKENFLY_RELEASE_KEY_PASSWORD }}
         run: |
+          chmod +x android/gradlew
           bash scripts/build-android.sh release
           VERSION="$(node -p "require('./package.json').version")"
           cp android/app/build/outputs/apk/release/app-release.apk "TokenFly-${VERSION}-android-release.apk"
+
       - name: Upload Android APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-android
           path: TokenFly-*-android-release.apk
@@ -132,13 +183,23 @@ jobs:
     name: Build & Push Relay Docker Image
     needs: verify
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v6
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Resolve image metadata
         id: meta
         env:
@@ -148,42 +209,54 @@ jobs:
           OWNER_LOWER="$(printf '%s' "$RAW_OWNER" | tr '[:upper:]' '[:lower:]')"
           echo "owner=${OWNER_LOWER}" >> "$GITHUB_OUTPUT"
           echo "tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+
       - name: Build and push Relay image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: deploy/Dockerfile
           push: ${{ startsWith(github.ref, 'refs/tags/v') }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
           tags: |
             ghcr.io/${{ steps.meta.outputs.owner }}/tokenfly-relay:${{ steps.meta.outputs.tag }}
             ghcr.io/${{ steps.meta.outputs.owner }}/tokenfly-relay:latest
 
   publish-release:
-    name: Create Draft GitHub Release
+    name: Assemble Draft GitHub Release
     needs:
       - package-desktop-mac
       - package-desktop-win
       - package-android
       - publish-relay-image
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
       - name: Download all release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
-          path: dist-release
+          path: release-assets
           merge-multiple: true
+
       - name: Generate SHA256SUMS.txt
-        working-directory: dist-release
+        working-directory: release-assets
         run: |
           sha256sum -- * > SHA256SUMS.txt
           ls -lh
-      - name: Publish Draft GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: |
-          gh release create "$RELEASE_TAG" dist-release/* \
-            --draft \
-            --generate-notes \
-            --title "TokenFly $RELEASE_TAG"
+
+      - name: Create Draft GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          generate_release_notes: true
+          name: TokenFly ${{ github.ref_name }}
+          files: release-assets/*
+          body: |
+            ### Platform Notes
+            - **macOS (`arm64` DMG / ZIP)**: When built without Apple signing/notarization secrets, the app is ad-hoc signed. If Gatekeeper blocks first launch, right-click → Open or run `xattr -cr /Applications/TokenFly.app`.
+            - **Windows (`x64` NSIS Setup)**: Unsigned unless `WIN_CSC_LINK` is configured. SmartScreen may show an unknown-publisher warning — click *More info* → *Run anyway*.
+            - **Android (Release APK)**: Signed with the repository release keystore when `ANDROID_RELEASE_KEYSTORE_B64` is configured; otherwise falls back to debug signing.
+            - **Self-Hosted Relay**: Published as `ghcr.io/${{ github.repository_owner }}/tokenfly-relay:${{ github.ref_name }}` (Docker / VPS), or deploy via `npm run deploy:relay:cf` (Cloudflare Workers + D1 + Durable Objects).
