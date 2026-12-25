@@ -285,15 +285,23 @@ try {
   })()`));
   // Exercise Chromium's range control, including pointer capture and drag release.
   const effort = async (index) => {
+    await waitFor(`Boolean(document.querySelector('.effort-track input'))`, 'effort slider');
+    await new Promise((resolve, reject) => {
+      const id = ++requestId;
+      requests.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method: 'Page.bringToFront', params: {} }));
+    });
     const { left, y, width, current, max } = await evaluate(`(() => {
       const input = document.querySelector('.effort-track input');
       const rect = input.getBoundingClientRect();
       return { left: rect.left + 14, y: rect.top + rect.height / 2, width: rect.width - 28,
         current: input.valueAsNumber, max: Number(input.max) };
     })()`);
-    await mouse('mousePressed', left + width * current / max, y);
-    await mouse('mouseMoved', left + width * index / max, y);
-    await mouse('mouseReleased', left + width * index / max, y);
+    const startX = left + width * current / max;
+    const targetX = left + width * index / max;
+    await mouse('mousePressed', startX, y);
+    await mouse('mouseMoved', targetX, y);
+    await mouse('mouseReleased', targetX, y);
   };
   await effort(0);
   await waitFor(`document.querySelector('.model-pill').innerText.includes('Low')`, 'low effort');

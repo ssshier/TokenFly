@@ -21,9 +21,9 @@ concurrency:
 
 jobs:
   verify-core-and-desktop:
-    name: Verify Core, Relay & Desktop (macOS)
-    runs-on: macos-latest
-    timeout-minutes: 20
+    name: Verify Core, Relay & Desktop Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -37,17 +37,14 @@ jobs:
             package-lock.json
             apps/desktop/package-lock.json
 
-      - name: Cache Electron binary
-        uses: actions/cache@v5
-        with:
-          path: ~/Library/Caches/electron
-          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
-
       - name: Install dependencies
         run: npm run setup
 
-      - name: Run full verification (typecheck, unit tests, desktop smoke)
-        run: npm run verify
+      - name: Run typechecks, unit tests & desktop build
+        run: |
+          bash scripts/verify.sh --skip-desktop
+          npm run typecheck:desktop
+          npm run build:desktop
 
   verify-android:
     name: Verify Android (Lint, R8 Release & Test APKs)

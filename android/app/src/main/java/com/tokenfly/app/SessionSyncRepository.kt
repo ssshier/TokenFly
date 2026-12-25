@@ -71,9 +71,8 @@ internal class SessionSyncRepository(
     ): SessionListSyncResult = coroutineScope {
         val existingById = existingSessions.associateBy { it.id }
         val cached = existingById[selectedId]
-        val shouldSpeculate = selectedId != null && cached != null && loadedSessionId != selectedId
         val listDeferred = async { client.sessionsWithTombstones(lastTombstoneCursor) }
-        val selectedDeferred = if (shouldSpeculate && selectedId != null && cached != null) {
+        val selectedDeferred = if (selectedId != null && cached != null && loadedSessionId != selectedId) {
             async { runCatching { syncSingleSession(client, cached, pageSize) }.getOrNull() }
         } else null
 

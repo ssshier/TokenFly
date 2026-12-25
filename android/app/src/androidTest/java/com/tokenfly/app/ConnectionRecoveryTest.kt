@@ -239,7 +239,7 @@ class ConnectionRecoveryTest {
             delay(1_500L)
             assertEquals(ConnectionStatus.Unpaired, holder.second.state.value.connection)
         } finally {
-            runCatching { http("POST", "/bridge/start") }
+            ignoreErrors { http("POST", "/bridge/start") }
             onMain { holder.second.onBackground(); holder.first.clear() }
             keys.clearAll()
             application.deleteSharedPreferences(prefsName)

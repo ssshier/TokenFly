@@ -484,7 +484,7 @@ internal class RemoteClient(
         if (info.lanEndpoints.isEmpty() || info.lanEndpoints == device.lanEndpoints) return device
         val updated = device.copy(lanEndpoints = info.lanEndpoints)
         activeDevice = updated
-        runCatching { keyStore.savePinnedDevice(updated) }
+        ignoreErrors { keyStore.savePinnedDevice(updated) }
         onDeviceUpdated(updated)
         return updated
     }
@@ -664,7 +664,7 @@ internal class RemoteClient(
                                     scope.launch {
                                         val params = JSONObject().put("candidate", cand).put("sdpMid", safeMid)
                                         if (idx != null) params.put("sdpMLineIndex", idx)
-                                        runCatching { callOverRelay("transport.webrtcCandidate", params, timeoutMs = 8_000L) }
+                                        ignoreErrors { callOverRelay("transport.webrtcCandidate", params, timeoutMs = 8_000L) }
                                     }
                                 }
                             }

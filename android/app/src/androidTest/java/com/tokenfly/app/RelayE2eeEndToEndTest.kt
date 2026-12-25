@@ -69,7 +69,7 @@ class RelayE2eeEndToEndTest {
             client.sessions()
             Unit
         } finally {
-            runCatching { http("POST", "/relay/online") }
+            ignoreErrors { http("POST", "/relay/online") }
             client.close()
         }
     }
@@ -97,7 +97,7 @@ class RelayE2eeEndToEndTest {
             assertTrue(withTimeout(5_000L) { disconnected.await() }.isNotBlank())
             assertTrue(!client.isTransportHealthy())
         } finally {
-            runCatching { http("POST", "/relay/online") }
+            ignoreErrors { http("POST", "/relay/online") }
             client.close()
         }
     }

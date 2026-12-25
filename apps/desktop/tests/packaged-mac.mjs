@@ -36,6 +36,7 @@ const delay = (ms) => new Promise((resolveDelay) => setTimeout(resolveDelay, ms)
 const relay = createAuthenticatedDevelopmentRelay({ adminToken, adminAccount: { username: adminUser, password: adminPass } });
 let mounted = false;
 let appProcess;
+let consoleProcess;
 let corePid;
 let debugSocket;
 let pairSocket;
@@ -155,7 +156,7 @@ try {
   assert.equal(createdAccount.status, 201);
   await writeFile(config, `workspace = ${JSON.stringify(workspace)}\n`, { mode: 0o600 });
 
-  const debugPort = await new Promise((resolvePort, reject) => {
+  const reservePort = () => new Promise((resolvePort, reject) => {
     const server = net.createServer();
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
@@ -163,54 +164,61 @@ try {
       server.close(() => resolvePort(port));
     });
   });
-  appProcess = spawn(join(app, 'Contents', 'MacOS', 'TokenFly'), [
-    `--remote-debugging-port=${debugPort}`,
-    `--user-data-dir=${join(scratch, 'electron')}`,
-  ], { cwd: scratch, env, stdio: ['ignore', 'ignore', 'pipe'] });
-  appProcess.stderr.on('data', (buffer) => { stderr = (stderr + String(buffer)).slice(-4000); });
-
-  let target;
-  for (let attempt = 0; attempt < 160 && !target; attempt++) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${debugPort}/json/list`);
-      target = (await response.json()).find((item) => item.type === 'page');
-    } catch { /* The app is starting. */ }
-    if (appProcess.exitCode !== null) throw new Error(`Installed app exited during startup: ${stderr}`);
-    if (!target) await delay(250);
-  }
-  assert.ok(target, `Installed app did not open a window: ${stderr}`);
-  debugSocket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((resolveOpen, reject) => {
-    debugSocket.addEventListener('open', resolveOpen, { once: true });
-    debugSocket.addEventListener('error', reject, { once: true });
-  });
-  let nextId = 0;
-  const pending = new Map();
-  debugSocket.addEventListener('message', (event) => {
-    const message = JSON.parse(String(event.data));
-    const request = pending.get(message.id);
-    if (!request) return;
-    pending.delete(message.id);
-    if (message.error) request.reject(new Error(message.error.message));
-    else request.resolve(message.result);
-  });
-  const evaluate = async (expression) => {
-    const result = await new Promise((resolveEval, reject) => {
-      const id = ++nextId;
-      pending.set(id, { resolve: resolveEval, reject });
-      debugSocket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
-    });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
-    return result.result.value;
-  };
-  const waitFor = async (expression, label) => {
-    const deadline = Date.now() + 20_000;
-    while (Date.now() < deadline) {
-      if (await evaluate(expression)) return;
-      await delay(100);
+  const launchAndConnect = async (launchEnv, userDataDir) => {
+    const port = await reservePort();
+    const proc = spawn(join(app, 'Contents', 'MacOS', 'TokenFly'), [
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${userDataDir}`,
+    ], { cwd: scratch, env: launchEnv, stdio: ['ignore', 'ignore', 'pipe'] });
+    proc.stderr.on('data', (buffer) => { stderr = (stderr + String(buffer)).slice(-4000); });
+    let pageTarget;
+    for (let attempt = 0; attempt < 160 && !pageTarget; attempt++) {
+      try {
+        const response = await fetch(`http://127.0.0.1:${port}/json/list`);
+        pageTarget = (await response.json()).find((item) => item.type === 'page');
+      } catch { /* The app is starting. */ }
+      if (proc.exitCode !== null) throw new Error(`Installed app exited during startup: ${stderr}`);
+      if (!pageTarget) await delay(250);
     }
-    throw new Error(`Timed out waiting for ${label}: ${await evaluate('document.body.innerText')}\n${stderr}`);
+    assert.ok(pageTarget, `Installed app did not open a window: ${stderr}`);
+    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl);
+    await new Promise((resolveOpen, reject) => {
+      ws.addEventListener('open', resolveOpen, { once: true });
+      ws.addEventListener('error', reject, { once: true });
+    });
+    let reqId = 0;
+    const reqPending = new Map();
+    ws.addEventListener('message', (event) => {
+      const message = JSON.parse(String(event.data));
+      const request = reqPending.get(message.id);
+      if (!request) return;
+      reqPending.delete(message.id);
+      if (message.error) request.reject(new Error(message.error.message));
+      else request.resolve(message.result);
+    });
+    const evalExpr = async (expression) => {
+      const result = await new Promise((resolveEval, reject) => {
+        const id = ++reqId;
+        reqPending.set(id, { resolve: resolveEval, reject });
+        ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, returnByValue: true, awaitPromise: true } }));
+      });
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.text);
+      return result.result.value;
+    };
+    const waitExpr = async (expression, label) => {
+      const deadline = Date.now() + 20_000;
+      while (Date.now() < deadline) {
+        if (await evalExpr(expression)) return;
+        await delay(100);
+      }
+      throw new Error(`Timed out waiting for ${label}: ${await evalExpr('document.body.innerText')}\n${stderr}`);
+    };
+    return { proc, ws, evaluate: evalExpr, waitFor: waitExpr };
   };
+
+  let evaluate;
+  let waitFor;
+  ({ proc: appProcess, ws: debugSocket, evaluate, waitFor } = await launchAndConnect(env, join(scratch, 'electron')));
   const click = async (text) => {
     const found = await evaluate(`(() => { const button = [...document.querySelectorAll('button')].find((item) => item.textContent.trim() === ${JSON.stringify(text)}); if (!button) return false; button.click(); return true; })()`);
     assert.ok(found, `Button not found: ${text}`);
@@ -341,7 +349,14 @@ try {
   assert.equal(status.enabled, true, 'saved account should reconnect after core restart');
   console.log('Installed app restarted the bundled core and restored the saved conversation.');
 
-  await evaluate(`window.location.assign(${JSON.stringify(relayUrl)})`);
+  // Open the relay console in a dedicated Electron window via ELECTRON_RENDERER_URL
+  // so mainWindow's external will-navigate guard stays enforced for the desktop UI.
+  debugSocket.close();
+  debugSocket = undefined;
+  ({ proc: consoleProcess, ws: debugSocket, evaluate, waitFor } = await launchAndConnect(
+    { ...env, ELECTRON_RENDERER_URL: relayUrl },
+    join(scratch, 'electron-console'),
+  ));
   await waitFor(`document.readyState === 'complete' && Boolean(document.querySelector('#login-form'))`, 'relay console');
   await evaluate(`(() => {
     document.querySelector('#login-username').value = ${JSON.stringify(adminUser)};
@@ -422,6 +437,7 @@ try {
   pairSession?.close();
   debugSocket?.close();
   if (corePid) { try { process.kill(corePid, 'SIGTERM'); } catch { /* already stopped */ } }
+  if (consoleProcess && consoleProcess.exitCode === null) consoleProcess.kill();
   if (appProcess && appProcess.exitCode === null) appProcess.kill();
   await delay(500);
   if (mounted) { try { execFileSync('/usr/bin/hdiutil', ['detach', '-quiet', mount]); } catch { /* report through hdiutil */ } }

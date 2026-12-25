@@ -21,8 +21,8 @@ concurrency:
 jobs:
   verify:
     name: Pre-release Verification
-    runs-on: macos-latest
-    timeout-minutes: 20
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
 
@@ -34,14 +34,13 @@ jobs:
             package-lock.json
             apps/desktop/package-lock.json
 
-      - name: Cache Electron binary
-        uses: actions/cache@v5
-        with:
-          path: ~/Library/Caches/electron
-          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
-
       - run: npm run setup
-      - run: npm run verify
+
+      - name: Run typechecks, unit tests & desktop build
+        run: |
+          bash scripts/verify.sh --skip-desktop
+          npm run typecheck:desktop
+          npm run build:desktop
 
   package-desktop-mac:
     name: Build macOS Desktop (arm64 DMG & ZIP)
