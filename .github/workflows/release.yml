@@ -42,51 +42,52 @@ jobs:
           npm run typecheck:desktop
           npm run build:desktop
 
-  package-desktop-mac:
-    name: Build macOS Desktop (arm64 DMG & ZIP)
-    needs: verify
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            apps/desktop/package-lock.json
-
-      - name: Cache Electron binary
-        uses: actions/cache@v5
-        with:
-          path: ~/Library/Caches/electron
-          key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
-
-      - run: npm run setup
-
-      - name: Build macOS DMG & ZIP
-        env:
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        run: npm run package:mac
-
-      - name: Verify packaged macOS DMG
-        run: npm run test:mac-package
-
-      - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: release-mac
-          path: |
-            apps/desktop/dist/*.dmg
-            apps/desktop/dist/*.zip
-            apps/desktop/dist/latest-mac.yml
-          if-no-files-found: error
+  # Temporarily disabled to conserve GitHub macOS runner minutes; build locally via `npm run package:mac`.
+  # package-desktop-mac:
+  #   name: Build macOS Desktop (arm64 DMG & ZIP)
+  #   needs: verify
+  #   runs-on: macos-latest
+  #   timeout-minutes: 30
+  #   steps:
+  #     - uses: actions/checkout@v6
+  #
+  #     - uses: actions/setup-node@v6
+  #       with:
+  #         node-version: "24"
+  #         cache: npm
+  #         cache-dependency-path: |
+  #           package-lock.json
+  #           apps/desktop/package-lock.json
+  #
+  #     - name: Cache Electron binary
+  #       uses: actions/cache@v5
+  #       with:
+  #         path: ~/Library/Caches/electron
+  #         key: ${{ runner.os }}-electron-${{ hashFiles('apps/desktop/package-lock.json') }}
+  #
+  #     - run: npm run setup
+  #
+  #     - name: Build macOS DMG & ZIP
+  #       env:
+  #         CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+  #         CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+  #         APPLE_ID: ${{ secrets.APPLE_ID }}
+  #         APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+  #         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+  #       run: npm run package:mac
+  #
+  #     - name: Verify packaged macOS DMG
+  #       run: npm run test:mac-package
+  #
+  #     - name: Upload macOS artifacts
+  #       uses: actions/upload-artifact@v7
+  #       with:
+  #         name: release-mac
+  #         path: |
+  #           apps/desktop/dist/*.dmg
+  #           apps/desktop/dist/*.zip
+  #           apps/desktop/dist/latest-mac.yml
+  #         if-no-files-found: error
 
   package-desktop-win:
     name: Build Windows Desktop (x64 Setup)
@@ -224,7 +225,7 @@ jobs:
   publish-release:
     name: Assemble Draft GitHub Release
     needs:
-      - package-desktop-mac
+      # - package-desktop-mac
       - package-desktop-win
       - package-android
       - publish-relay-image
