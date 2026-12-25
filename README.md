@@ -11,7 +11,7 @@ A local-first, end-to-end encrypted multi-agent coding workbench & mobile remote
 
 **English** | [简体中文](README.zh-CN.md)
 
-Node.js 24+ · TypeScript · Electron · Android · Noise_XX E2EE · WebRTC · macOS · Windows
+[License: MIT](LICENSE) · Node.js 24+ · TypeScript · Electron · Android · Noise_XX E2EE · WebRTC · macOS · Windows
 
 </div>
 
@@ -178,3 +178,7 @@ npm run theme:generate
 
 - Multi-agent integration is built on the **Agent Client Protocol (ACP)**.
 - Code & file syntax highlighting is powered by **Shiki**, UI icons by **Lucide**, and agent brand icons by **Magpie**.
+
+## License
+
+TokenFly is licensed under the MIT License. See [LICENSE](LICENSE).

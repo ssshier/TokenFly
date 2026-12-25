@@ -11,7 +11,7 @@
 
 [English](README.md) | **简体中文**
 
-Node.js 24+ · TypeScript · Electron · Android · Noise_XX E2EE · WebRTC · macOS · Windows
+[许可证：MIT](LICENSE) · Node.js 24+ · TypeScript · Electron · Android · Noise_XX E2EE · WebRTC · macOS · Windows
 
 </div>
 
@@ -178,3 +178,7 @@ npm run theme:generate
 
 - 多 Agent 接入基于 **Agent Client Protocol（ACP）**。
 - 代码与文件语法高亮基于 **Shiki**，界面图标基于 **Lucide**，Agent 品牌图标来自 **Magpie**。
+
+## 许可证
+
+TokenFly 采用 MIT 许可证授权，详见 [LICENSE](LICENSE)。
