@@ -8,6 +8,7 @@ directories:
   output: dist
   buildResources: build
 beforePack: scripts/prepare-pack.cjs
+afterPack: scripts/after-pack.cjs
 files:
   - out/**/*
   - package.json
